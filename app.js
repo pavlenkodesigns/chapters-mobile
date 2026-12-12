@@ -20,6 +20,10 @@ const sz = b => (b >= 1e6 ? (b / 1e6).toFixed(1) + ' МБ' : Math.max(1, Math.ro
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const standalone = window.navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
 
+/* ---------- Google Drive (хмарне дзеркало) ---------- */
+const CLOUD = window.GoogleDriveProvider ? window.GoogleDriveProvider.create({ clientId: CFG.googleClientId || '', redirectUri: CFG.googleRedirectUri || '' }) : null;
+const dest = () => (CLOUD && CLOUD.isSignedIn() && ls.get('lf_dest', 'telegram') === 'drive') ? 'drive' : 'telegram';
+
 let toastT;
 function toast(t) { const e = $('#toast'); e.textContent = t; e.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { e.hidden = true; }, 3500); }
 
@@ -48,6 +52,7 @@ function banner(html, onBtn, btnText) {
 }
 function setNet(s) { const d = $('#net'); d.className = 'dot' + (s === 'ok' ? ' ok' : s === 'off' ? ' off' : ''); }
 function refreshBanner() {
+  if (dest() === 'drive') return banner('');
   if (!GW || GW.includes('ВАШ-')) return banner('Не вказано адресу Worker. Відкрийте файл config.js і вставте адресу вашого Worker.');
   if (isIOS && !standalone) return banner('Спочатку додайте застосунок на екран «Додому»: кнопка «Поділитися» → «На екран “Додому”». Відкрийте його з іконки й тоді підключайте телефон: у Safari і в іконці окреме сховище.');
   if (!token()) return banner('Телефон не підключено.', openSheet, 'Підключити');
@@ -158,6 +163,7 @@ async function filePart(it, caption, date, mode, i) {
 async function save() {
   const text = $('#txt').value.trim(), files = tray.slice();
   if (!text && !files.length) { toast('Додайте текст або файл.'); return; }
+  if (dest() === 'drive') return saveDrive(text, files);
   if (!token()) { toast('Спочатку підключіть телефон.'); openSheet(); return; }
   $('#send').disabled = true;
   try {
@@ -171,6 +177,16 @@ async function save() {
     tray = []; drawTray(); $('#txt').value = ''; $('#day').value = isoDay(new Date());
     await render(); flush();
   } catch (x) { toast('Не вдалося зберегти запис на телефоні. Спробуйте ще раз.'); }
+  finally { $('#send').disabled = false; }
+}
+async function saveDrive(text, files) {
+  $('#send').disabled = true;
+  try {
+    await CLOUD.saveEntry({ date: $('#day').value || isoDay(new Date()), text, files: files.map(x => x.file), useFileDate: $('#fdate').checked });
+    files.forEach(it => it.url && URL.revokeObjectURL(it.url));
+    tray = []; drawTray(); $('#txt').value = ''; $('#day').value = isoDay(new Date());
+    toast('Збережено. Піде в Google Drive, щойно буде зв’язок.');
+  } catch (x) { toast(x.message || 'Не вдалося зберегти запис.'); }
   finally { $('#send').disabled = false; }
 }
 $('#send').onclick = save;
@@ -308,3 +324,39 @@ addEventListener('online', () => { ping(); flush(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { ping(); flush(); } });
 setInterval(() => { if (!document.hidden) flush(); }, 30000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+/* ---------- Google Drive: вкладки, вхід, архів, налаштування ---------- */
+function showTab(t) {
+  $('#tab-write').hidden = t !== 'write'; $('#tab-arch').hidden = t !== 'arch';
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  if (t === 'arch' && window.CSView) window.scrollTo(0, 0);
+}
+function initCloud() {
+  $('#tabs').hidden = false; $('#cloudset').hidden = false;
+  document.querySelectorAll('#tabs button').forEach(b => { b.onclick = () => showTab(b.dataset.t); });
+  CSAuth.mount({ cloud: CLOUD, gate: $('#gate'), bar: $('#cbar') });
+  const view = CSView.mount({ cloud: CLOUD, root: $('#archive'), openComposer: d => { $('#day').value = d; showTab('write'); $('#txt').focus(); } });
+  let prev = '';
+  const apply = s => {
+    const out = s.status === 'signed_out' || s.status === 'signing_in';
+    $('#gate').hidden = !out; $('#archive').hidden = out; $('#cbar').hidden = out;
+    if (!out && (prev === '' || prev === 'signed_out' || prev === 'signing_in')) {
+      view.show();
+      if (prev && ls.get('lf_dest', null) === null) { toast('Готово. Нові записи можна надсилати в Google Drive: Налаштування → Куди надсилати.'); }
+    }
+    if (prev !== s.status) refreshBanner();
+    prev = s.status;
+    $('#dest').value = ls.get('lf_dest', 'telegram'); $('#dest').querySelector('option[value=drive]').disabled = !CLOUD.isSignedIn();
+    $('#cloudline').textContent = s.status === 'ok' ? `Google Drive: ${s.email || 'підключено'}` : s.status === 'expired' ? 'Google Drive: потрібно знову увійти у вкладці «Архів».' : 'Google Drive: не підключено. Увійди у вкладці «Архів».';
+    $('#crev').hidden = !CLOUD.isSignedIn();
+  };
+  CLOUD.onChange(apply);
+  $('#dest').onchange = e => { ls.set('lf_dest', e.target.value); refreshBanner(); toast(e.target.value === 'drive' ? 'Нові записи йдуть у Google Drive.' : 'Нові записи йдуть у Telegram.'); };
+  $('#crev').onclick = () => { if (confirm('Вийти й відкликати доступ застосунку до Google Drive? Наступного разу доведеться підтверджувати доступ заново.')) { ls.set('lf_dest', 'telegram'); CLOUD.signOut({ revoke: true }); } };
+  CLOUD.init().then(apply);
+  addEventListener('online', () => { CLOUD.setOnline(true); CLOUD.flush(); CLOUD.refresh().then(() => view.refresh()).catch(() => {}); });
+  addEventListener('offline', () => CLOUD.setOnline(false));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && CLOUD.isSignedIn()) { CLOUD.flush(); CLOUD.refresh().then(() => view.refresh()).catch(() => {}); } });
+  setInterval(() => { if (!document.hidden && CLOUD.isSignedIn()) CLOUD.flush(); }, 30000);
+}
+if (CLOUD && window.CSAuth && window.CSView) initCloud();

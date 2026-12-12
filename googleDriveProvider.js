@@ -1,0 +1,518 @@
+/* Chapters (мобільний): провайдер Google Drive.
+   Читає легке хмарне дзеркало, яке будує ПК (manifest.json, calendar.json, days/…, search/…, media/…),
+   і надсилає нові записи та зміни в inbox/ (оригінали фото й файлів у transit/). У days/, search/ і calendar.json телефон НІКОЛИ не пише:
+   їх збирає лише ПК, тож гонок запису немає. Доступ: scope drive.file. Без власного сервера.
+   Підключення: window.GoogleDriveProvider.create({clientId, redirectUri}) -> об’єкт провайдера (див. return у кінці). */
+(function (root) {
+'use strict';
+const SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const API = 'https://www.googleapis.com/drive/v3', UP = 'https://www.googleapis.com/upload/drive/v3/files';
+const FOLDER = 'application/vnd.google-apps.folder';
+const ROOT_NAME = 'Chapters';
+const MAX_FILE = 200e6;            // стільки приймає ПК з transit/
+const SIMPLE_MAX = 4 * 1024 * 1024; // більше цього вантажимо через resumable
+const DAY = 86400000;
+const MSG = {
+  auth: 'Сесія Google завершилась. Натисни «Продовжити», щоб увійти знову.',
+  offline: 'Немає зв’язку. Показую збережене, нові записи підуть, коли з’явиться інтернет.',
+  noroot: 'Не бачу папку «Chapters» у цьому Google Drive. Підключи Google Drive Sync на комп’ютері тим самим акаунтом і зроби першу синхронізацію.',
+  full: 'У Google Drive закінчилося місце.',
+  rate: 'Google тимчасово обмежив запити. Спробуй за хвилину.',
+  forbidden: 'Google не дав доступу. Увійди знову й підтверди доступ до файлів.',
+  scope: 'Не надано доступ до файлів Drive. Увійди ще раз і залиши позначку дозволу.',
+  denied: 'Вхід скасовано.',
+  gis: 'Не вдалося завантажити вхід Google. Перевір інтернет.',
+  popup: 'Вікно входу не відкрилося. Спробуй варіант через перенаправлення.',
+  closed: 'Вікно входу закрито.',
+  config: 'Не вказано Google Client ID. Відкрий config.js і встав його.',
+  toobig: 'Файл завеликий (максимум 200 МБ).',
+  error: 'Щось пішло не так із Google Drive.'
+};
+class CloudError extends Error { constructor(code, msg) { super(msg || MSG[code] || MSG.error); this.code = code; } }
+
+const pad = n => String(n).padStart(2, '0');
+const isoDay = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const hmsOf = d => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+const isoZ = t => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const qs = p => new URLSearchParams(p).toString();
+const qesc = s => String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+const extOf = n => (String(n).includes('.') ? '.' + String(n).split('.').pop().toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) : '');
+const IMG = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif'], VID = ['mp4', 'mov', 'webm', 'm4v'], AUD = ['mp3', 'wav', 'm4a', 'ogg', 'flac', 'aac', 'opus'];
+function classify(name, type) {
+  const e = extOf(name).slice(1), t = String(type || '').toLowerCase();
+  if (t.startsWith('image/') || IMG.includes(e) || ['heic', 'heif'].includes(e)) return 'image';
+  if (t.startsWith('video/') || VID.includes(e)) return 'video';
+  if (t.startsWith('audio/') || AUD.includes(e)) return 'audio';
+  return 'file';
+}
+const uuid = c => (c && c.randomUUID ? c.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, ch => { const r = Math.random() * 16 | 0; return (ch === 'x' ? r : (r & 3 | 8)).toString(16); }));
+
+/* ---------- SHA-256 для великих файлів без завантаження всього в памʼять ---------- */
+const K = new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
+const sha = { init: () => ({ h: new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]), b: new Uint8Array(64), n: 0, len: 0, w: new Uint32Array(64) }) };
+function shaBlock(s, p, o) {
+  const w = s.w, h = s.h;
+  for (let i = 0; i < 16; i++) { const j = o + i * 4; w[i] = (p[j] << 24 | p[j + 1] << 16 | p[j + 2] << 8 | p[j + 3]) >>> 0; }
+  for (let i = 16; i < 64; i++) {
+    const x = w[i - 15], y = w[i - 2];
+    const s0 = ((x >>> 7 | x << 25) ^ (x >>> 18 | x << 14) ^ (x >>> 3)) >>> 0, s1 = ((y >>> 17 | y << 15) ^ (y >>> 19 | y << 13) ^ (y >>> 10)) >>> 0;
+    w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+  }
+  let a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
+  for (let i = 0; i < 64; i++) {
+    const S1 = ((e >>> 6 | e << 26) ^ (e >>> 11 | e << 21) ^ (e >>> 25 | e << 7)) >>> 0, ch = ((e & f) ^ (~e & g)) >>> 0;
+    const t1 = (hh + S1 + ch + K[i] + w[i]) >>> 0, S0 = ((a >>> 2 | a << 30) ^ (a >>> 13 | a << 19) ^ (a >>> 22 | a << 10)) >>> 0;
+    const mj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0, t2 = (S0 + mj) >>> 0;
+    hh = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+  }
+  h[0] = (h[0] + a) >>> 0; h[1] = (h[1] + b) >>> 0; h[2] = (h[2] + c) >>> 0; h[3] = (h[3] + d) >>> 0;
+  h[4] = (h[4] + e) >>> 0; h[5] = (h[5] + f) >>> 0; h[6] = (h[6] + g) >>> 0; h[7] = (h[7] + hh) >>> 0;
+}
+function shaUpdate(s, d) {
+  s.len += d.length; let i = 0;
+  if (s.n) { while (i < d.length && s.n < 64) s.b[s.n++] = d[i++]; if (s.n === 64) { shaBlock(s, s.b, 0); s.n = 0; } }
+  for (; i + 64 <= d.length; i += 64) shaBlock(s, d, i);
+  while (i < d.length) s.b[s.n++] = d[i++];
+}
+function shaEnd(s) {
+  const bits = s.len * 8, hi = Math.floor(bits / 4294967296), lo = bits >>> 0;
+  s.b[s.n++] = 0x80;
+  if (s.n > 56) { while (s.n < 64) s.b[s.n++] = 0; shaBlock(s, s.b, 0); s.n = 0; }
+  while (s.n < 56) s.b[s.n++] = 0;
+  for (let i = 0; i < 4; i++) { s.b[56 + i] = hi >>> (24 - 8 * i) & 255; s.b[60 + i] = lo >>> (24 - 8 * i) & 255; }
+  shaBlock(s, s.b, 0);
+  return Array.from(s.h, x => x.toString(16).padStart(8, '0')).join('');
+}
+async function sha256Blob(blob, cr) {
+  if (blob.size <= 32 * 1024 * 1024 && cr && cr.subtle) {
+    return Array.from(new Uint8Array(await cr.subtle.digest('SHA-256', await blob.arrayBuffer())), b => b.toString(16).padStart(2, '0')).join('');
+  }
+  const s = sha.init(), CH = 4 * 1024 * 1024;
+  for (let p = 0; p < blob.size; p += CH) shaUpdate(s, new Uint8Array(await blob.slice(p, p + CH).arrayBuffer()));
+  return shaEnd(s);
+}
+
+/* ---------- провайдер ---------- */
+function create(opts) {
+  const o = Object.assign({ fetch: root.fetch && root.fetch.bind(root), idb: root.indexedDB, ls: root.localStorage, loc: root.location,
+    hist: root.history, doc: root.document, crypto: root.crypto, now: () => Date.now(), redirectUri: '' }, opts || {});
+
+  /* --- IndexedDB: kv, docs (кеш JSON), blobs (кеш превʼю), ops (черга й надіслане) --- */
+  let dbp;
+  const db = () => dbp || (dbp = new Promise((res, rej) => {
+    const r = o.idb.open('chapters-cloud', 1);
+    r.onupgradeneeded = () => { const d = r.result; ['kv', 'docs', 'blobs'].forEach(n => d.createObjectStore(n)); d.createObjectStore('ops', { keyPath: 'opid' }); };
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+  const tx = (store, mode, fn) => db().then(d => new Promise((res, rej) => {
+    const t = d.transaction(store, mode), rq = fn(t.objectStore(store));
+    t.oncomplete = () => res(rq && rq.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+  }));
+  const kvGet = k => tx('kv', 'readonly', s => s.get(k)), kvSet = (k, v) => tx('kv', 'readwrite', s => s.put(v, k));
+  const putOp = x => tx('ops', 'readwrite', s => s.put(x)), delOp = id => tx('ops', 'readwrite', s => s.delete(id));
+  const allOps = () => tx('ops', 'readonly', s => s.getAll()).then(a => (a || []).sort((x, y) => x.created - y.created));
+
+  /* --- сесія й стан --- */
+  const SKEY = 'cs_gd';
+  const lsGet = k => { try { return o.ls.getItem(k); } catch (e) { return null; } };
+  const lsSet = (k, v) => { try { o.ls.setItem(k, v); } catch (e) {} };
+  const lsDel = k => { try { o.ls.removeItem(k); } catch (e) {} };
+  let sess = (() => { try { return JSON.parse(lsGet(SKEY)) || {}; } catch (e) { return {}; } })();
+  const saveSess = () => lsSet(SKEY, JSON.stringify(sess));
+  const st = { status: 'signed_out', email: '', online: true, error: null, folder: 'unknown', syncedAt: 0, pending: 0, failed: 0, busy: false };
+  const subs = new Set();
+  const snapshot = () => Object.assign({}, st);
+  const emit = () => subs.forEach(f => { try { f(snapshot()); } catch (e) {} });
+  const set = p => { Object.assign(st, p); emit(); };
+  const sessionStatus = () => !sess.token ? 'signed_out' : sess.exp - o.now() > 60000 ? 'ok' : 'expired';
+  const setErr = e => set({ error: e ? { code: e.code || 'error', msg: e.message } : null });
+  async function countOps() { const a = await allOps(); set({ pending: a.filter(x => x.state !== 'failed').length, failed: a.filter(x => x.state === 'failed').length }); return a; }
+
+  /* --- вхід: Google Identity Services (вікно) або перенаправлення (implicit) --- */
+  let gisP = null;
+  function loadGis() {
+    if (root.google && root.google.accounts && root.google.accounts.oauth2) return Promise.resolve();
+    if (gisP) return gisP;
+    gisP = new Promise((res, rej) => {
+      if (!o.doc) return rej(new CloudError('gis'));
+      const s = o.doc.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.async = true;
+      const t = setTimeout(() => { gisP = null; rej(new CloudError('gis')); }, 10000);
+      s.onload = () => { clearTimeout(t); res(); }; s.onerror = () => { clearTimeout(t); gisP = null; rej(new CloudError('gis')); };
+      o.doc.head.appendChild(s);
+    });
+    return gisP;
+  }
+  function gisToken(prompt) {
+    return loadGis().then(() => new Promise((res, rej) => {
+      const g = root.google.accounts.oauth2;
+      const tc = g.initTokenClient({
+        client_id: o.clientId, scope: SCOPE, hint: sess.email || undefined,
+        callback: r => r.error ? rej(new CloudError(r.error === 'access_denied' ? 'denied' : 'error')) : !g.hasGrantedAllScopes(r, SCOPE) ? rej(new CloudError('scope')) : res(r),
+        error_callback: e => rej(new CloudError(e && e.type === 'popup_failed_to_open' ? 'popup' : e && e.type === 'popup_closed' ? 'closed' : 'error'))
+      });
+      tc.requestAccessToken({ prompt });
+    }));
+  }
+  const redirectUri = () => o.redirectUri || (o.loc.origin + o.loc.pathname.replace(/index\.html$/, ''));
+  function redirectLogin(prompt) {
+    const state = uuid(o.crypto); lsSet('cs_gd_state', state);
+    const p = { client_id: o.clientId, redirect_uri: redirectUri(), response_type: 'token', scope: SCOPE, state, include_granted_scopes: 'true' };
+    if (sess.email) p.login_hint = sess.email; if (prompt) p.prompt = prompt;
+    o.loc.assign('https://accounts.google.com/o/oauth2/v2/auth?' + qs(p));
+  }
+  function takeRedirect() {
+    const h = String(o.loc.hash || '').replace(/^#/, ''); if (!h) return;
+    const p = new URLSearchParams(h); if (!p.has('access_token') && !p.has('error')) return;
+    const want = lsGet('cs_gd_state'); lsDel('cs_gd_state');
+    if (o.hist) o.hist.replaceState(null, '', o.loc.pathname + (o.loc.search || ''));
+    if (!want || p.get('state') !== want) return setErr(new CloudError('error', 'Вхід не завершено: невірний стан. Спробуй ще раз.'));
+    if (p.has('error')) return setErr(new CloudError(p.get('error') === 'access_denied' ? 'denied' : 'error'));
+    if (!String(p.get('scope') || '').includes('drive.file')) return setErr(new CloudError('scope'));
+    setToken({ access_token: p.get('access_token'), expires_in: +p.get('expires_in') || 3600 }, 'redirect');
+  }
+  function setToken(r, mode) { sess = Object.assign({}, sess, { token: r.access_token, exp: o.now() + (+r.expires_in || 3600) * 1000, mode: mode || sess.mode || 'popup' }); saveSess(); }
+
+  let tokenP = null, lastSilent = 0;
+  async function ensureToken() {
+    if (sess.token && sess.exp - o.now() > 60000) return sess.token;
+    if (!sess.token) throw new CloudError('auth');
+    if (tokenP) return tokenP;
+    tokenP = (async () => {
+      const visible = !o.doc || !o.doc.hidden;
+      if (sess.mode !== 'redirect' && visible && o.now() - lastSilent > 60000 && o.clientId) {
+        lastSilent = o.now();  // тиха спроба; без жесту користувача браузер часто блокує вікно
+        try { const r = await Promise.race([gisToken(''), sleep(8000).then(() => { throw new CloudError('closed'); })]); setToken(r, 'popup'); set({ status: 'ok', error: null }); return sess.token; } catch (e) {}
+      }
+      set({ status: 'expired', error: { code: 'auth', msg: MSG.auth } });
+      throw new CloudError('auth');
+    })().finally(() => { tokenP = null; });
+    return tokenP;
+  }
+
+  async function signIn(a) {
+    a = a || {};
+    if (!o.clientId || /ВСТАВ|YOUR|<.*>/i.test(o.clientId)) { const e = new CloudError('config'); setErr(e); throw e; }
+    set({ status: 'signing_in', error: null });
+    try {
+      if (a.mode === 'redirect') { redirectLogin(a.prompt); return; }
+      setToken(await gisToken(a.prompt || ''), 'popup');
+      await afterAuth();
+    } catch (e) { set({ status: sessionStatus() === 'ok' ? 'ok' : (sess.token ? 'expired' : 'signed_out') }); setErr(e); throw e; }
+  }
+  const resume = () => signIn({ mode: sess.mode || 'popup', prompt: '' });
+  async function afterAuth() {
+    set({ status: 'ok', error: null });
+    if (!sess.email) { try { const j = await (await gfetch(`${API}/about?` + qs({ fields: 'user(emailAddress)' }))).json(); if (!sess.token) return; sess.email = (j.user || {}).emailAddress || ''; saveSess(); } catch (e) {} }
+    if (!sess.token) return;  // користувач встиг вийти, поки йшов запит
+    set({ email: sess.email || '' });
+    refresh().catch(() => {}); flush().catch(() => {});
+  }
+  async function signOut(a) {
+    a = a || {};
+    if (a.revoke && sess.token) { try { await o.fetch('https://oauth2.googleapis.com/revoke?' + qs({ token: sess.token }), { method: 'POST' }); } catch (e) {} }
+    sess = {}; saveSess(); lsDel('cs_gd_state'); dirs = {};
+    await Promise.all([tx('docs', 'readwrite', s => s.clear()), tx('blobs', 'readwrite', s => s.clear()), tx('kv', 'readwrite', s => s.clear())]).catch(() => {});
+    set({ status: 'signed_out', email: '', error: null, folder: 'unknown', syncedAt: 0 });
+  }
+
+  /* --- HTTP до Drive: токен, повтори, зрозумілі помилки --- */
+  async function httpErr(r) {
+    let reason = '', j = {}; try { j = await r.json(); } catch (e) {}
+    const er = j && j.error; reason = er && er.errors && er.errors[0] ? er.errors[0].reason : '';
+    if (r.status === 401) return new CloudError('auth');
+    if (reason === 'storageQuotaExceeded') return new CloudError('full');
+    if (r.status === 404) return new CloudError('notfound', 'Файл або папку не знайдено в Google Drive.');
+    if (r.status === 429 || ['rateLimitExceeded', 'userRateLimitExceeded', 'backendError'].includes(reason) || r.status >= 500) return new CloudError('rate');
+    if (r.status === 403) return new CloudError('forbidden');
+    return new CloudError('error', `Google Drive повернув помилку ${r.status}.`);
+  }
+  async function gfetch(url, init) {
+    for (let n = 0; ; n++) {
+      const tok = await ensureToken();
+      let r;
+      try { r = await o.fetch(url, Object.assign({}, init, { headers: Object.assign({}, init && init.headers, { Authorization: 'Bearer ' + tok }) })); }
+      catch (e) { set({ online: false }); throw new CloudError('offline'); }
+      if (!st.online) set({ online: true });
+      if (r.ok) return r;
+      const e = await httpErr(r);
+      if (e.code === 'auth') { sess.exp = 0; saveSess(); set({ status: 'expired', error: { code: 'auth', msg: MSG.auth } }); throw e; }
+      if (e.code === 'rate' && n < 3) { await sleep(700 * 2 ** n); continue; }
+      throw e;
+    }
+  }
+
+  /* --- папки й файли за шляхами --- */
+  let dirs = {};
+  const persistDirs = () => kvSet('dirs', dirs).catch(() => {});
+  async function list(parentId, extra) {
+    let out = [], tok;
+    do {
+      const r = await gfetch(`${API}/files?` + qs(Object.assign({ q: `'${parentId}' in parents and trashed=false${extra || ''}`, fields: 'nextPageToken,files(id,name,size,modifiedTime,mimeType)', pageSize: 1000 }, tok ? { pageToken: tok } : {})));
+      const j = await r.json(); out = out.concat(j.files || []); tok = j.nextPageToken;
+    } while (tok);
+    return out;
+  }
+  const child = async (parentId, name, folder) => (await list(parentId, ` and name='${qesc(name)}' and mimeType${folder ? '=' : '!='}'${FOLDER}'`))[0] || null;
+  async function rootId() {
+    if (dirs['']) return dirs[''];
+    const r = await gfetch(`${API}/files?` + qs({ q: `name='${ROOT_NAME}' and 'root' in parents and mimeType='${FOLDER}' and trashed=false`, fields: 'files(id)', orderBy: 'createdTime', pageSize: 5 }));
+    const f = (await r.json()).files || [];
+    if (!f.length) { set({ folder: 'missing' }); throw new CloudError('noroot'); }
+    dirs[''] = f[0].id; persistDirs(); set({ folder: 'ok' }); return dirs[''];
+  }
+  async function dirId(parts, create) {
+    const key = parts.join('/'); if (dirs[key]) return dirs[key];
+    const parent = parts.length ? await dirId(parts.slice(0, -1), create) : await rootId();
+    if (!parent) return null;
+    if (!parts.length) return parent;
+    let f = await child(parent, parts[parts.length - 1], true);
+    if (!f && create) {
+      const r = await gfetch(`${API}/files?fields=id`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: parts[parts.length - 1], mimeType: FOLDER, parents: [parent] }) });
+      f = await r.json();
+    }
+    if (!f) return null;
+    dirs[key] = f.id; persistDirs(); return f.id;
+  }
+  async function viaDirs(fn) {  // якщо збережений id папки застарів (404), забуваємо їх і пробуємо один раз ще
+    try { return await fn(); } catch (e) { if (e.code !== 'notfound') throw e; dirs = {}; await persistDirs(); return fn(); }
+  }
+  const split = path => { const p = path.split('/'); return [p.slice(0, -1), p[p.length - 1]]; };
+  const findFile = path => viaDirs(async () => { const [d, name] = split(path), id = await dirId(d, false); return id ? child(id, name, false) : null; });
+
+  /* --- читання JSON із кешем (offline: віддаємо збережене) --- */
+  async function readJson(path, a) {
+    a = a || {}; const ttl = a.ttl == null ? 30000 : a.ttl;
+    const c = await tx('docs', 'readonly', s => s.get(path));
+    if (c && !a.force && o.now() - c.t < ttl) return { data: c.data, cached: true };
+    try {
+      let r = null, id = c && c.fileId;
+      if (id) { try { r = await gfetch(`${API}/files/${id}?alt=media`); } catch (e) { if (e.code !== 'notfound') throw e; id = null; } }
+      if (!r) {
+        const f = await findFile(path);
+        if (!f) { await tx('docs', 'readwrite', s => s.put({ data: null, fileId: null, t: o.now() }, path)); return { data: null }; }
+        id = f.id; r = await gfetch(`${API}/files/${id}?alt=media`);
+      }
+      const data = await r.json();
+      await tx('docs', 'readwrite', s => s.put({ data, fileId: id, t: o.now() }, path));
+      return { data };
+    } catch (e) {
+      if (c && ['offline', 'auth', 'rate', 'noroot'].includes(e.code)) return { data: c.data, stale: true, cached: true, error: e };
+      throw e;
+    }
+  }
+
+  /* --- медіа: превʼю з кешем (LRU) --- */
+  async function getMedia(path) {
+    const c = await tx('blobs', 'readonly', s => s.get(path));
+    if (c) { const idx = (await kvGet('blobidx')) || {}; idx[path] = { t: o.now(), s: c.size }; kvSet('blobidx', idx); return c.blob; }
+    const f = await findFile(path); if (!f) throw new CloudError('notfound', 'Файл превʼю не знайдено в хмарі.');
+    const blob = await (await gfetch(`${API}/files/${f.id}?alt=media`)).blob();
+    await tx('blobs', 'readwrite', s => s.put({ blob, size: blob.size }, path));
+    const idx = (await kvGet('blobidx')) || {}; idx[path] = { t: o.now(), s: blob.size };
+    let total = 0; const keys = Object.keys(idx).sort((a, b) => idx[a].t - idx[b].t); keys.forEach(k => total += idx[k].s);
+    while (keys.length > 1 && (total > 150e6 || keys.length > 500)) { const k = keys.shift(); total -= idx[k].s; delete idx[k]; await tx('blobs', 'readwrite', s => s.delete(k)); }
+    await kvSet('blobidx', idx); return blob;
+  }
+
+  /* --- завантаження файлів (inbox/, transit/): знайти за імʼям і оновити, щоб повтор не створював дублів --- */
+  async function upload(dirParts, name, blob, mime) {
+    return viaDirs(async () => {
+      const dir = await dirId(dirParts, true), old = await child(dir, name, false);
+      const method = old ? 'PATCH' : 'POST', url = old ? `${UP}/${old.id}` : UP, meta = old ? { name } : { name, parents: [dir] };
+      if (blob.size <= SIMPLE_MAX) {
+        const bd = 'cs' + uuid(o.crypto).replace(/-/g, '');
+        const body = new Blob([`--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${bd}\r\nContent-Type: ${mime}\r\n\r\n`, blob, `\r\n--${bd}--`]);
+        return gfetch(url + '?uploadType=multipart&fields=id', { method, headers: { 'Content-Type': 'multipart/related; boundary=' + bd }, body });
+      }
+      const r = await gfetch(url + '?uploadType=resumable&fields=id', { method, headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': mime, 'X-Upload-Content-Length': String(blob.size) }, body: JSON.stringify(meta) });
+      const loc = r.headers.get('Location'); if (!loc) throw new CloudError('error', 'Google не повернув адресу завантаження.');
+      let p; try { p = await o.fetch(loc, { method: 'PUT', headers: { 'Content-Type': mime }, body: blob }); } catch (e) { set({ online: false }); throw new CloudError('offline'); }
+      if (!p.ok) throw await httpErr(p); return p;
+    });
+  }
+
+  /* --- нормалізація записів --- */
+  function normRemote(e) {
+    return { id: e.id, date: e.date, time: e.time || '00:00:00', kind: e.kind, text: e.text || '', caption: e.caption || '', links: e.links || [], private: !!e.private,
+      updated_at: e.updated_at, hasOriginalOnDesktop: !!e.hasOriginalOnDesktop, cloudPreviewOnly: !!e.cloudPreviewOnly, pending: null,
+      media: (e.media || []).map(m => Object.assign({}, m)) };
+  }
+  function fromAdd(x) {
+    const p = x.op;
+    return { id: p.id, date: p.date, time: p.time, kind: p.kind, text: p.kind === 'note' || p.kind === 'post' ? p.text || '' : '', caption: p.caption || '', links: [], private: !!p.private,
+      updated_at: p.updated_at, hasOriginalOnDesktop: false, cloudPreviewOnly: false, pending: x.state,
+      media: (x.files || []).map(f => ({ id: f.mid, name: f.name, kind: f.kind, size: f.size, title: f.title || '', blob: f.blob || null, thumb: null, view: null, full: null })) };
+  }
+  function overlay(remote, ops, date) {
+    const by = new Map(remote.map(e => [e.id, e]));
+    for (const x of ops) {
+      const p = x.op;
+      if (p.op === 'add' && p.date === date && !by.has(p.id)) by.set(p.id, fromAdd(x));
+      else if (p.op === 'edit' && by.has(p.id)) { const e = by.get(p.id); if (p.text != null) e.text = p.text; if (p.caption != null) e.caption = p.caption; if ('private' in p) e.private = !!p.private; e.pending = x.state; }
+      else if (p.op === 'delete' || (p.op === 'move' && p.to !== date)) by.delete(p.id);
+      else if (p.op === 'move' && p.to === date && !by.has(p.id) && x.snap) by.set(p.id, Object.assign({}, x.snap, { date, pending: x.state }));
+    }
+    return [...by.values()].sort((a, b) => (a.time + a.id).localeCompare(b.time + b.id));
+  }
+
+  /* --- публічне читання --- */
+  const dayPath = d => `days/${d.slice(0, 4)}/${d}.json`;
+  const errInfo = e => e ? { code: e.code || 'error', msg: e.message } : null;
+  async function getDay(date, a) {
+    let doc = null, stale = false, err = null;
+    try { const r = await readJson(dayPath(date), a); doc = r.data; stale = !!r.stale; if (r.error) err = r.error; } catch (e) { err = e; }
+    const remote = ((doc && doc.entries) || []).filter(e => !e.deleted).map(normRemote);
+    return { date, entries: overlay(remote, await allOps(), date), stale, error: errInfo(err) };
+  }
+  async function listMonth(y, m, a) {
+    let cal = {}, err = null;
+    try { const r = await readJson('calendar.json', a); cal = r.data || {}; if (r.error) err = r.error; } catch (e) { err = e; }
+    const pre = `${y}-${pad(m)}-`, out = {};
+    for (const d of Object.keys(cal)) if (d.startsWith(pre) && cal[d] > 0) out[+d.slice(8)] = cal[d];
+    for (const x of await allOps()) if (x.op.op === 'add' && x.op.date.startsWith(pre)) out[+x.op.date.slice(8)] = (out[+x.op.date.slice(8)] || 0) + 1;
+    return { days: out, error: errInfo(err) };
+  }
+  const norm = s => String(s || '').toLowerCase();
+  async function search(q) {
+    const terms = norm(q).split(/\s+/).filter(Boolean); if (!terms.length) return { results: [], error: null };
+    const ops = await allOps(); let years = new Set(), err = null;
+    try { Object.keys((await readJson('calendar.json', {})).data || {}).forEach(d => years.add(d.slice(0, 4))); } catch (e) { err = e; }
+    ops.forEach(x => years.add(x.op.date.slice(0, 4)));
+    const res = [], snip = (t, w) => { const i = norm(t).indexOf(w); return t.slice(Math.max(0, i - 30), i + 90).replace(/\s+/g, ' '); };
+    for (const y of [...years].sort().reverse()) {
+      try { const r = await readJson(`search/${y}.json`, { ttl: 600000 }); for (const it of ((r.data || {}).items || [])) if (terms.every(t => norm(it.t).includes(t))) res.push({ id: it.id, date: it.d, snippet: snip(it.t, terms[0]) }); }
+      catch (e) { err = err || e; }
+    }
+    for (const x of ops) { const p = x.op, t = (p.text || '') + ' ' + (p.caption || ''); if (p.op === 'add' && terms.every(w => norm(t).includes(w))) res.push({ id: p.id, date: p.date, snippet: snip(t, terms[0]), pending: true }); }
+    res.sort((a, b) => b.date.localeCompare(a.date)); return { results: res.slice(0, 200), error: errInfo(err) };
+  }
+
+  /* --- підтвердження від ПК: запис «надіслано» зникає, коли ПК обробив його й оновив день --- */
+  function acked(p, docs, x) {
+    const find = (d, id) => (((docs[d] || {}).entries) || []).find(e => e.id === id);
+    if (p.op === 'add') { const e = find(p.date, p.id); return !!e && !e.deleted; }
+    if (p.op === 'edit') { const e = find(p.date, p.id); return (!!e && !e.deleted && e.updated_at >= p.updated_at) || o.now() - x.sentAt > 2 * DAY; }
+    if (p.op === 'delete') { const e = find(p.date, p.id); return !e || !!e.deleted; }
+    if (p.op === 'move') { const e = find(p.to, p.id); return !!e && !e.deleted; }
+    return false;
+  }
+  async function refreshAcks() {
+    const sent = (await allOps()).filter(x => x.state === 'sent'); if (!sent.length) return;
+    const dates = new Set(); sent.forEach(x => { dates.add(x.op.date); if (x.op.to) dates.add(x.op.to); });
+    const docs = {};
+    for (const d of dates) { try { docs[d] = (await readJson(dayPath(d), { force: true })).data; } catch (e) { return; } }
+    for (const x of sent) { if (acked(x.op, docs, x)) await delOp(x.opid); else if (o.now() - x.sentAt > 45 * DAY) { x.state = 'failed'; x.error = 'ПК не обробив запис за 45 днів.'; await putOp(x); } }
+    await countOps();
+  }
+  let refreshing = null;
+  function refresh() {  // оновити календар і підтвердження; викликати при відкритті й поверненні в застосунок
+    if (refreshing) return refreshing;
+    refreshing = (async () => {
+      if (sessionStatus() === 'signed_out') return;
+      set({ busy: true });
+      try { const r = await readJson('calendar.json', { force: true }); await refreshAcks(); set({ syncedAt: o.now(), error: null, folder: 'ok' }); return r.data; }
+      catch (e) { setErr(e); throw e; } finally { set({ busy: false }); refreshing = null; }
+    })();
+    return refreshing;
+  }
+
+  /* --- створення записів і змін (лише inbox/ і transit/) --- */
+  const dev = async () => { let d = await kvGet('device'); if (!d) { d = 'phone-' + uuid(o.crypto).slice(0, 6); await kvSet('device', d); } return d; };
+  async function toJpeg(file) {
+    const bmp = await createImageBitmap(file), c = o.doc.createElement('canvas'); c.width = bmp.width; c.height = bmp.height; c.getContext('2d').drawImage(bmp, 0, 0);
+    return new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('toBlob')), 'image/jpeg', 0.92));
+  }
+  async function prep(file, i, stamp) {
+    let blob = file, name = String(file.name || '').trim(), type = file.type || '';
+    if (['.heic', '.heif'].includes(extOf(name)) || /hei[cf]/i.test(type)) { try { blob = await toJpeg(file); name = (name.replace(/\.[^.]+$/, '') || 'photo') + '.jpg'; type = 'image/jpeg'; } catch (e) {} }
+    const kind = classify(name, type);
+    if (!name || /^(image|photo|video|blob|file|audio)\.\w+$/i.test(name)) name = `${kind === 'image' ? 'photo' : kind}_${stamp.replace(/:/g, '-')}_${i}${extOf(name) || (kind === 'image' ? '.jpg' : '')}`;
+    if (blob.size > MAX_FILE) throw new CloudError('toobig', `Файл «${name}» завеликий (максимум 200 МБ).`);
+    return { blob, name, kind, mime: type || 'application/octet-stream', size: blob.size, sha: await sha256Blob(blob, o.crypto) };
+  }
+  async function enqueue(op, files, extra) {
+    const x = Object.assign({ opid: op.opid, op, state: 'queued', created: o.now(), tries: 0, files: files || [], error: '' }, extra || {});
+    await putOp(x); await countOps(); flush().catch(() => {}); return x;
+  }
+  /* saveEntry({date, text, files:[File], useFileDate, private}): нотатка, фото/відео/аудіо/файл із підписом або допис із кількома файлами */
+  async function saveEntry(a) {
+    const now = new Date(o.now()), device = await dev(), text = String(a.text || '').trim().slice(0, 20000);
+    if (!text && !(a.files && a.files.length)) throw new CloudError('error', 'Додай текст або файл.');
+    const mk = (date, extra) => Object.assign({ opid: uuid(o.crypto), op: 'add', id: uuid(o.crypto), date, time: hmsOf(now), updated_at: isoZ(o.now()), device, private: !!a.private }, extra);
+    const groups = [];
+    if (a.useFileDate && a.files && a.files.length) {
+      if (text) groups.push({ date: a.date, text, files: [] });
+      a.files.forEach(f => groups.push({ date: f.lastModified ? isoDay(new Date(f.lastModified)) : a.date, text: '', files: [f] }));
+    } else groups.push({ date: a.date, text, files: a.files || [] });
+    const made = [];
+    for (const g of groups) {
+      const prepared = []; let i = 0; for (const f of g.files) prepared.push(await prep(f, ++i, hmsOf(now)));
+      const single = prepared.length === 1;
+      const op = !prepared.length ? mk(g.date, { kind: 'note', text: g.text }) : single ? mk(g.date, { kind: prepared[0].kind, caption: g.text }) : mk(g.date, { kind: 'post', text: g.text });
+      const files = prepared.map((p, n) => {
+        const mid = single ? op.id : `${op.id}-${n + 1}`, tn = `${mid}${extOf(p.name)}`;
+        return { mid, name: p.name, kind: p.kind, mime: p.mime, size: p.size, sha: p.sha, blob: p.blob, transitName: tn, done: false };
+      });
+      op.media = files.map(f => ({ id: f.mid, name: f.name, size: f.size, sha: f.sha, transit: 'transit/' + f.transitName }));
+      made.push(await enqueue(op, files));
+    }
+    return made.map(x => x.op.id);
+  }
+  const base = (entry, p) => Object.assign({ opid: uuid(o.crypto), id: entry.id, date: entry.date, kind: entry.kind, updated_at: isoZ(o.now()), device: '' }, p);
+  async function editEntry(entry, patch) {
+    const op = base(entry, { op: 'edit', device: await dev() });
+    if (patch.text != null) { if (entry.kind === 'note' || entry.kind === 'post') op.text = String(patch.text).slice(0, 20000); else op.caption = String(patch.text).slice(0, 5000); }
+    if ('private' in patch) op.private = !!patch.private;
+    return enqueue(op, []);
+  }
+  async function deleteEntry(entry) { return enqueue(base(entry, { op: 'delete', device: await dev() }), []); }
+  async function moveEntry(entry, to) { return enqueue(base(entry, { op: 'move', to, device: await dev() }), [], { snap: Object.assign({}, entry, { media: (entry.media || []).map(m => Object.assign({}, m, { blob: null })) }) }); }
+
+  /* --- відправка черги: спершу файли в transit/, потім сама дія в inbox/ (ПК не побачить дію без файлів) --- */
+  let flushing = null;
+  function flush() {
+    if (flushing) return flushing;
+    flushing = (async () => {
+      if (sessionStatus() !== 'ok') return;
+      const q = (await allOps()).filter(x => x.state === 'queued');
+      for (const x of q) {
+        try {
+          for (const f of x.files) if (!f.done) { await upload(['transit'], f.transitName, f.blob, f.mime || 'application/octet-stream'); f.done = true; await putOp(x); }
+          await upload(['inbox'], x.opid + '.json', new Blob([JSON.stringify(x.op)], { type: 'application/json' }), 'application/json');
+          x.state = 'sent'; x.sentAt = o.now(); x.error = ''; x.files.forEach(f => { if (f.kind !== 'image') f.blob = null; }); await putOp(x);
+        } catch (e) {
+          if (['auth', 'offline', 'rate', 'full', 'noroot', 'forbidden'].includes(e.code)) { setErr(e); break; }
+          x.tries = (x.tries || 0) + 1; x.error = e.message; if (x.tries >= 5) x.state = 'failed'; await putOp(x);
+        }
+      }
+      await countOps();
+    })().finally(() => { flushing = null; });
+    return flushing;
+  }
+  async function retryFailed() { for (const x of (await allOps()).filter(x => x.state === 'failed')) { x.state = 'queued'; x.tries = 0; await putOp(x); } await countOps(); return flush(); }
+  async function dropOp(id) { await delOp(id); await countOps(); }
+
+  async function init() {
+    try { dirs = (await kvGet('dirs')) || {}; } catch (e) {}
+    takeRedirect();
+    set({ status: sessionStatus(), email: sess.email || '' });
+    await countOps().catch(() => {});
+    if (o.clientId && !/ВСТАВ|YOUR|<.*>/i.test(o.clientId)) loadGis().catch(() => {});  // вхід у вікні має стартувати прямо з натискання, тож скрипт Google вантажимо заздалегідь
+    if (st.status === 'ok') afterAuth().catch(() => {});
+    return snapshot();
+  }
+
+  return {
+    init, signIn, resume, signOut, refresh, flush, retryFailed, dropOp,
+    getDay, listMonth, search, getMedia, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps,
+    onChange: f => { subs.add(f); return () => subs.delete(f); }, state: snapshot,
+    isSignedIn: () => !!sess.token, setOnline: v => set({ online: !!v }),
+    getManifest: () => readJson('manifest.json', { ttl: 3600000 }).then(r => r.data),
+    _test: { sha256Blob, classify }
+  };
+}
+
+const api = { create, CloudError, sha256Blob };
+if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.GoogleDriveProvider = api;
+})(typeof window !== 'undefined' ? window : globalThis);

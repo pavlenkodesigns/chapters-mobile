@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https://*.workers.dev; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https://*.workers.dev https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="theme-color" content="#1c1c1e">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -21,7 +21,8 @@
   <span id="net" class="dot" title="Зв’язок"></span>
   <button id="cfgb" class="icon" aria-label="Налаштування">⚙</button>
 </header>
-<main>
+<nav id="tabs" hidden><button type="button" data-t="write" class="on">Запис</button><button type="button" data-t="arch">Архів</button></nav>
+<main id="tab-write">
   <div id="banner" class="banner" hidden></div>
 
   <section class="card" id="composer">
@@ -46,6 +47,11 @@
     <div id="list"></div>
   </section>
 </main>
+<main id="tab-arch" hidden>
+  <section id="gate" class="gate" hidden></section>
+  <div id="cbar" class="cbar" hidden></div>
+  <section id="archive" hidden></section>
+</main>
 
 <div id="sheet" class="sheet" hidden>
   <div class="panel">
@@ -55,12 +61,22 @@
       <select id="pmode"><option value="original">Оригінал (як файл)</option><option value="compressed">Стиснуте (як фото)</option></select>
     </label>
     <p class="hint" id="pmhint"></p>
+    <div id="cloudset" hidden>
+      <label class="fl">Куди надсилати нові записи
+        <select id="dest"><option value="telegram">Telegram (як раніше)</option><option value="drive">Google Drive</option></select>
+      </label>
+      <p class="hint" id="cloudline"></p>
+      <button id="crev" class="link" type="button" hidden>Вийти й відкликати доступ Google</button>
+    </div>
     <p class="hint" id="ver"></p>
   </div>
 </div>
 <div id="toast" class="toast" hidden></div>
 
 <script src="config.js"></script>
+<script src="googleDriveProvider.js"></script>
+<script src="auth.js"></script>
+<script src="cloudview.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

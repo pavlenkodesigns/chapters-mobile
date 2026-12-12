@@ -1,9 +1,8 @@
 // Сервіс-воркер: зберігає оболонку застосунку, щоб він відкривався без мережі.
 // Запити до Worker (інший домен) сюди не потрапляють і ніколи не кешуються.
 const V = 'chapters-m-2';
-const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'manifest.webmanifest',
-  'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-512-maskable.png',
-  'icons/apple-touch-icon.png', 'icons/favicon-32.png'];
+const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'googleDriveProvider.js', 'auth.js', 'cloudview.js', 'manifest.webmanifest',
+  'icons/icon-192.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
