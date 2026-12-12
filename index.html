@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https://*.workers.dev; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#1c1c1e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Chapters">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="stylesheet" href="styles.css">
+<title>Chapters</title>
+</head>
+<body>
+<header id="top">
+  <h1>Chapters</h1>
+  <span id="net" class="dot" title="Зв’язок"></span>
+  <button id="cfgb" class="icon" aria-label="Налаштування">⚙</button>
+</header>
+<main>
+  <div id="banner" class="banner" hidden></div>
+
+  <section class="card" id="composer">
+    <textarea id="txt" rows="4" placeholder="Що сталося?"></textarea>
+    <div id="tray" class="tray"></div>
+    <div class="row">
+      <button id="bph" class="chip" type="button">Фото й відео</button>
+      <button id="bfi" class="chip" type="button">Файл</button>
+      <button id="brec" class="chip" type="button"><span id="rlab">Голос</span></button>
+    </div>
+    <div class="row">
+      <label class="dl">День <input id="day" type="date"></label>
+      <label class="ck"><input id="fdate" type="checkbox"> дата з файлу</label>
+    </div>
+    <input id="iph" type="file" accept="image/*,video/*" multiple hidden>
+    <input id="ifi" type="file" multiple hidden>
+    <button id="send" class="primary" type="button">Зберегти</button>
+  </section>
+
+  <section id="listw">
+    <div class="lh"><h2>Надіслано з телефона</h2><button id="retry" class="link" type="button" hidden>Надіслати знову</button></div>
+    <div id="list"></div>
+  </section>
+</main>
+
+<div id="sheet" class="sheet" hidden>
+  <div class="panel">
+    <div class="ph"><b>Налаштування</b><button id="shx" class="link" type="button">Закрити</button></div>
+    <div id="pair"></div>
+    <label class="fl">Фото
+      <select id="pmode"><option value="original">Оригінал (як файл)</option><option value="compressed">Стиснуте (як фото)</option></select>
+    </label>
+    <p class="hint" id="pmhint"></p>
+    <p class="hint" id="ver"></p>
+  </div>
+</div>
+<div id="toast" class="toast" hidden></div>
+
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
