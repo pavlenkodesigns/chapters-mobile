@@ -11,6 +11,7 @@ const FOLDER = 'application/vnd.google-apps.folder';
 const ROOT_NAME = 'Chapters';
 const MAX_FILE = 200e6;            // стільки приймає ПК з transit/
 const SIMPLE_MAX = 4 * 1024 * 1024; // більше цього вантажимо через resumable
+const CHUNK_SIZE = 4 * 1024 * 1024; // розмір фрагмента (кратний 256 КБ)
 const DAY = 86400000;
 const MSG = {
   auth: 'Сесія Google завершилась. Натисни «Продовжити», щоб увійти знову.',
@@ -120,14 +121,14 @@ function create(opts) {
   const lsDel = k => { try { o.ls.removeItem(k); } catch (e) {} };
   let sess = (() => { try { return JSON.parse(lsGet(SKEY)) || {}; } catch (e) { return {}; } })();
   const saveSess = () => lsSet(SKEY, JSON.stringify(sess));
-  const st = { status: 'signed_out', email: '', online: true, error: null, folder: 'unknown', syncedAt: 0, pending: 0, failed: 0, busy: false };
+  const st = { status: 'signed_out', email: '', online: true, error: null, folder: 'unknown', syncedAt: 0, pending: 0, failed: 0, busy: false, quota: null };
   const subs = new Set();
   const snapshot = () => Object.assign({}, st);
   const emit = () => subs.forEach(f => { try { f(snapshot()); } catch (e) {} });
   const set = p => { Object.assign(st, p); emit(); };
   const sessionStatus = () => !sess.token ? 'signed_out' : sess.exp - o.now() > 60000 ? 'ok' : 'expired';
   const setErr = e => set({ error: e ? { code: e.code || 'error', msg: e.message } : null });
-  async function countOps() { const a = await allOps(); set({ pending: a.filter(x => x.state !== 'failed').length, failed: a.filter(x => x.state === 'failed').length }); return a; }
+  async function countOps() { const a = await allOps(); set({ pending: a.filter(x => x.state === 'queued' || x.state === 'sending').length, failed: a.filter(x => x.state === 'failed').length }); return a; }
 
   /* --- вхід: Google Identity Services (вікно) або перенаправлення (implicit) --- */
   let gisP = null;
@@ -201,9 +202,27 @@ function create(opts) {
     } catch (e) { set({ status: sessionStatus() === 'ok' ? 'ok' : (sess.token ? 'expired' : 'signed_out') }); setErr(e); throw e; }
   }
   const resume = () => signIn({ mode: sess.mode || 'popup', prompt: '' });
+  function parseQuota(q) {
+    if (!q) return null;
+    const limit = q.limit != null ? +q.limit : null;
+    const usage = q.usage != null ? +q.usage : null;
+    const available = limit != null && usage != null ? Math.max(0, limit - usage) : null;
+    return { limit, usage, available };
+  }
+  async function refreshQuota() {
+    if (sessionStatus() !== 'ok') return null;
+    try {
+      const j = await (await gfetch(`${API}/about?` + qs({ fields: 'user(emailAddress),storageQuota(limit,usage,usageInDrive,usageInDriveTrash)' }))).json();
+      if (!sess.token) return null;
+      if (!sess.email && j.user && j.user.emailAddress) { sess.email = j.user.emailAddress; saveSess(); set({ email: sess.email }); }
+      const quota = parseQuota(j.storageQuota);
+      set({ quota });
+      return quota;
+    } catch (e) { return st.quota; }
+  }
   async function afterAuth() {
     set({ status: 'ok', error: null });
-    if (!sess.email) { try { const j = await (await gfetch(`${API}/about?` + qs({ fields: 'user(emailAddress)' }))).json(); if (!sess.token) return; sess.email = (j.user || {}).emailAddress || ''; saveSess(); } catch (e) {} }
+    await refreshQuota();
     if (!sess.token) return;  // користувач встиг вийти, поки йшов запит
     set({ email: sess.email || '' });
     refresh().catch(() => {}); flush().catch(() => {});
@@ -213,7 +232,7 @@ function create(opts) {
     if (a.revoke && sess.token) { try { await o.fetch('https://oauth2.googleapis.com/revoke?' + qs({ token: sess.token }), { method: 'POST' }); } catch (e) {} }
     sess = {}; saveSess(); lsDel('cs_gd_state'); dirs = {};
     await Promise.all([tx('docs', 'readwrite', s => s.clear()), tx('blobs', 'readwrite', s => s.clear()), tx('kv', 'readwrite', s => s.clear())]).catch(() => {});
-    set({ status: 'signed_out', email: '', error: null, folder: 'unknown', syncedAt: 0 });
+    set({ status: 'signed_out', email: '', error: null, folder: 'unknown', syncedAt: 0, quota: null });
   }
 
   /* --- HTTP до Drive: токен, повтори, зрозумілі помилки --- */
@@ -316,19 +335,71 @@ function create(opts) {
   }
 
   /* --- завантаження файлів (inbox/, transit/): знайти за імʼям і оновити, щоб повтор не створював дублів --- */
-  async function upload(dirParts, name, blob, mime) {
+  function parseRangeEnd(h) {
+    const m = /bytes=\d+-(\d+)/i.exec(String(h || ''));
+    return m ? Number(m[1]) + 1 : 0;
+  }
+  async function probeResumable(loc, total) {
+    let p;
+    try { p = await o.fetch(loc, { method: 'PUT', headers: { 'Content-Range': `bytes */${total}` } }); }
+    catch (e) { set({ online: false }); throw new CloudError('offline'); }
+    if (p.status === 200 || p.status === 201) return { done: true, res: p };
+    if (p.status === 308) return { done: false, offset: parseRangeEnd(p.headers && p.headers.get('Range')) };
+    if (p.status === 404 || p.status === 410) return { expired: true };
+    throw await httpErr(p);
+  }
+  async function upload(dirParts, name, blob, mime, stateObj, saveState) {
     return viaDirs(async () => {
-      const dir = await dirId(dirParts, true), old = await child(dir, name, false);
-      const method = old ? 'PATCH' : 'POST', url = old ? `${UP}/${old.id}` : UP, meta = old ? { name } : { name, parents: [dir] };
       if (blob.size <= SIMPLE_MAX) {
+        const dir = await dirId(dirParts, true), old = await child(dir, name, false);
+        const method = old ? 'PATCH' : 'POST', url = old ? `${UP}/${old.id}` : UP, meta = old ? { name } : { name, parents: [dir] };
         const bd = 'cs' + uuid(o.crypto).replace(/-/g, '');
         const body = new Blob([`--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${bd}\r\nContent-Type: ${mime}\r\n\r\n`, blob, `\r\n--${bd}--`]);
         return gfetch(url + '?uploadType=multipart&fields=id', { method, headers: { 'Content-Type': 'multipart/related; boundary=' + bd }, body });
       }
-      const r = await gfetch(url + '?uploadType=resumable&fields=id', { method, headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': mime, 'X-Upload-Content-Length': String(blob.size) }, body: JSON.stringify(meta) });
-      const loc = r.headers.get('Location'); if (!loc) throw new CloudError('error', 'Google не повернув адресу завантаження.');
-      let p; try { p = await o.fetch(loc, { method: 'PUT', headers: { 'Content-Type': mime }, body: blob }); } catch (e) { set({ online: false }); throw new CloudError('offline'); }
-      if (!p.ok) throw await httpErr(p); return p;
+      const stObj = stateObj || {};
+      const persist = saveState || (() => Promise.resolve());
+      for (let attempt = 0; attempt < 2; attempt++) {
+        let offset = 0;
+        if (stObj.uploadUrl) {
+          const pr = await probeResumable(stObj.uploadUrl, blob.size);
+          if (pr.done) { stObj.uploadUrl = null; stObj.offset = blob.size; await persist(); return pr.res; }
+          if (pr.expired) { stObj.uploadUrl = null; stObj.offset = 0; await persist(); }
+          else { offset = pr.offset; stObj.offset = offset; await persist(); }
+        }
+        if (!stObj.uploadUrl) {
+          const dir = await dirId(dirParts, true), old = await child(dir, name, false);
+          const method = old ? 'PATCH' : 'POST', url = old ? `${UP}/${old.id}` : UP, meta = old ? { name } : { name, parents: [dir] };
+          const r = await gfetch(url + '?uploadType=resumable&fields=id', { method, headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': mime, 'X-Upload-Content-Length': String(blob.size) }, body: JSON.stringify(meta) });
+          const loc = r.headers.get('Location'); if (!loc) throw new CloudError('error', 'Google не повернув адресу завантаження.');
+          stObj.uploadUrl = loc; stObj.offset = 0; await persist();
+        }
+        let restart = false;
+        while (offset < blob.size) {
+          const chunk = blob.slice(offset, Math.min(offset + CHUNK_SIZE, blob.size));
+          const end = offset + chunk.size - 1;
+          let p;
+          try {
+            p = await o.fetch(stObj.uploadUrl, {
+              method: 'PUT',
+              headers: { 'Content-Type': mime, 'Content-Range': `bytes ${offset}-${end}/${blob.size}` },
+              body: chunk
+            });
+          } catch (e) { set({ online: false }); throw new CloudError('offline'); }
+          if (!st.online) set({ online: true });
+          if (p.status === 308) {
+            offset = parseRangeEnd(p.headers && p.headers.get('Range')) || (end + 1);
+            stObj.offset = offset; await persist(); continue;
+          }
+          if (p.ok) { stObj.uploadUrl = null; stObj.offset = blob.size; await persist(); return p; }
+          if (p.status === 404 || p.status === 410) {
+            stObj.uploadUrl = null; stObj.offset = 0; await persist(); restart = true; break;
+          }
+          throw await httpErr(p);
+        }
+        if (!restart) break;
+      }
+      throw new CloudError('error', 'Не вдалося завершити завантаження файлу.');
     });
   }
 
@@ -389,19 +460,20 @@ function create(opts) {
   }
 
   /* --- підтвердження від ПК: запис «надіслано» зникає, коли ПК обробив його й оновив день --- */
-  function acked(p, docs, x) {
+  function acked(p, docs) {
+    const doc = docs[p.date];
     const find = (d, id) => (((docs[d] || {}).entries) || []).find(e => e.id === id);
-    if (p.op === 'add') { const e = find(p.date, p.id); return !!e && !e.deleted; }
-    if (p.op === 'edit') { const e = find(p.date, p.id); return (!!e && !e.deleted && e.updated_at >= p.updated_at) || o.now() - x.sentAt > 2 * DAY; }
-    if (p.op === 'delete') { const e = find(p.date, p.id); return !e || !!e.deleted; }
-    if (p.op === 'move') { const e = find(p.to, p.id); return !!e && !e.deleted; }
+    if (p.op === 'add') { if (!doc) return false; const e = find(p.date, p.id); return !!e && !e.deleted; }
+    if (p.op === 'edit') { if (!doc) return false; const e = find(p.date, p.id); return !!e && !e.deleted && e.updated_at >= p.updated_at; }
+    if (p.op === 'delete') { if (!doc) return false; const e = find(p.date, p.id); return !e || !!e.deleted; }
+    if (p.op === 'move') { if (!docs[p.to]) return false; const e = find(p.to, p.id); return !!e && !e.deleted; }
     return false;
   }
   async function refreshAcks() {
     const sent = (await allOps()).filter(x => x.state === 'sent'); if (!sent.length) return;
     const dates = new Set(); sent.forEach(x => { dates.add(x.op.date); if (x.op.to) dates.add(x.op.to); });
     const docs = {};
-    for (const d of dates) { try { docs[d] = (await readJson(dayPath(d), { force: true })).data; } catch (e) { return; } }
+    for (const d of dates) { try { const r = await readJson(dayPath(d), { force: true }); if (r.stale) return; docs[d] = r.data; } catch (e) { return; } }
     for (const x of sent) { if (acked(x.op, docs, x)) await delOp(x.opid); else if (o.now() - x.sentAt > 45 * DAY) { x.state = 'failed'; x.error = 'ПК не обробив запис за 45 днів.'; await putOp(x); } }
     await countOps();
   }
@@ -411,7 +483,7 @@ function create(opts) {
     refreshing = (async () => {
       if (sessionStatus() === 'signed_out') return;
       set({ busy: true });
-      try { const r = await readJson('calendar.json', { force: true }); await refreshAcks(); set({ syncedAt: o.now(), error: null, folder: 'ok' }); return r.data; }
+      try { const r = await readJson('calendar.json', { force: true }); await refreshAcks(); refreshQuota().catch(() => {}); set({ syncedAt: o.now(), error: null, folder: 'ok' }); return r.data; }
       catch (e) { setErr(e); throw e; } finally { set({ busy: false }); refreshing = null; }
     })();
     return refreshing;
@@ -474,29 +546,52 @@ function create(opts) {
   function flush() {
     if (flushing) return flushing;
     flushing = (async () => {
-      if (sessionStatus() !== 'ok') return;
-      const q = (await allOps()).filter(x => x.state === 'queued');
-      for (const x of q) {
-        try {
-          for (const f of x.files) if (!f.done) { await upload(['transit'], f.transitName, f.blob, f.mime || 'application/octet-stream'); f.done = true; await putOp(x); }
-          await upload(['inbox'], x.opid + '.json', new Blob([JSON.stringify(x.op)], { type: 'application/json' }), 'application/json');
-          x.state = 'sent'; x.sentAt = o.now(); x.error = ''; x.files.forEach(f => { if (f.kind !== 'image') f.blob = null; }); await putOp(x);
-        } catch (e) {
-          if (['auth', 'offline', 'rate', 'full', 'noroot', 'forbidden'].includes(e.code)) { setErr(e); break; }
-          x.tries = (x.tries || 0) + 1; x.error = e.message; if (x.tries >= 5) x.state = 'failed'; await putOp(x);
+      while (sessionStatus() === 'ok') {
+        const q = (await allOps()).filter(x => x.state === 'queued');
+        if (!q.length) break;
+        let stop = false;
+        for (const x of q) {
+          x.state = 'sending'; x.error = ''; await putOp(x); await countOps();
+          try {
+            for (const f of x.files) if (!f.done) {
+              await upload(['transit'], f.transitName, f.blob, f.mime || 'application/octet-stream', f, () => putOp(x));
+              f.done = true; f.uploadUrl = null; await putOp(x);
+            }
+            await upload(['inbox'], x.opid + '.json', new Blob([JSON.stringify(x.op)], { type: 'application/json' }), 'application/json');
+            x.state = 'sent'; x.sentAt = o.now(); x.error = ''; x.files.forEach(f => { if (f.kind !== 'image') f.blob = null; }); await putOp(x);
+          } catch (e) {
+            if (['offline', 'rate', 'auth'].includes(e.code)) {
+              x.state = 'queued'; x.error = e.message; await putOp(x); setErr(e); stop = true; break;
+            }
+            if (['full', 'noroot', 'forbidden', 'toobig'].includes(e.code)) {
+              x.state = 'failed'; x.error = e.message; await putOp(x); setErr(e);
+              if (e.code !== 'toobig') { stop = true; break; }
+              continue;
+            }
+            x.tries = (x.tries || 0) + 1; x.error = e.message; x.state = x.tries >= 5 ? 'failed' : 'queued'; await putOp(x);
+          }
         }
+        await countOps();
+        if (stop) break;
       }
       await countOps();
     })().finally(() => { flushing = null; });
     return flushing;
   }
-  async function retryFailed() { for (const x of (await allOps()).filter(x => x.state === 'failed')) { x.state = 'queued'; x.tries = 0; await putOp(x); } await countOps(); return flush(); }
+  async function retryFailed() { for (const x of (await allOps()).filter(x => x.state === 'failed')) { x.state = 'queued'; x.tries = 0; x.error = ''; await putOp(x); } await countOps(); return flush(); }
+  async function retryOp(opid) {
+    const x = await tx('ops', 'readonly', s => s.get(opid));
+    if (!x) return;
+    x.state = 'queued'; x.tries = 0; x.error = '';
+    await putOp(x); await countOps(); return flush();
+  }
   async function dropOp(id) { await delOp(id); await countOps(); }
 
   async function init() {
     try { dirs = (await kvGet('dirs')) || {}; } catch (e) {}
     takeRedirect();
     set({ status: sessionStatus(), email: sess.email || '' });
+    for (const x of await allOps().catch(() => [])) { if (x.state === 'sending') { x.state = 'queued'; await putOp(x).catch(() => {}); } }
     await countOps().catch(() => {});
     if (o.clientId && !/ВСТАВ|YOUR|<.*>/i.test(o.clientId)) loadGis().catch(() => {});  // вхід у вікні має стартувати прямо з натискання, тож скрипт Google вантажимо заздалегідь
     if (st.status === 'ok') afterAuth().catch(() => {});
@@ -504,10 +599,10 @@ function create(opts) {
   }
 
   return {
-    init, signIn, resume, signOut, refresh, flush, retryFailed, dropOp,
+    init, signIn, resume, signOut, refresh, flush, retryFailed, retryOp, dropOp, getQuota: () => st.quota, refreshQuota, MAX_FILE,
     getDay, listMonth, search, getMedia, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps,
     onChange: f => { subs.add(f); return () => subs.delete(f); }, state: snapshot,
-    isSignedIn: () => !!sess.token, setOnline: v => set({ online: !!v }),
+    isSignedIn: () => sessionStatus() === 'ok', hasSession: () => !!sess.token, setOnline: v => set({ online: !!v }),
     getManifest: () => readJson('manifest.json', { ttl: 3600000 }).then(r => r.data),
     _test: { sha256Blob, classify }
   };
