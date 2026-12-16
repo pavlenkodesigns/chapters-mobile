@@ -37,7 +37,7 @@ html, body {
 body {
   font: 16px/1.52 var(--font-sans);
   -webkit-font-smoothing: antialiased;
-  padding: 0 env(safe-area-inset-right) calc(env(safe-area-inset-bottom) + 98px) env(safe-area-inset-left);
+  padding: 0 env(safe-area-inset-right) calc(env(safe-area-inset-bottom) + 88px) env(safe-area-inset-left);
 }
 
 button, input, select, textarea {
@@ -1377,25 +1377,21 @@ input[type="checkbox"] {
 /* ---------- Liquid Glass Floating Bottom Nav & FAB ---------- */
 #bottom-nav {
   position: fixed;
-  left: 50%;
-  bottom: calc(env(safe-area-inset-bottom) + 12px);
-  transform: translateX(-50%);
-  width: calc(100% - 28px);
-  max-width: 440px;
+  left: 0;
+  right: 0;
+  bottom: 0;
   z-index: 15;
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 5px;
-  border-radius: 999px;
-  background: rgba(28, 28, 32, 0.56);
+  padding: 6px max(14px, calc((100% - 440px) / 2)) max(8px, env(safe-area-inset-bottom));
+  background: rgba(20, 20, 24, 0.72);
   -webkit-backdrop-filter: saturate(200%) blur(28px);
   backdrop-filter: saturate(200%) blur(28px);
-  border: 0.5px solid rgba(255, 255, 255, 0.16);
+  border-top: 0.5px solid rgba(255, 255, 255, 0.14);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.05),
-    0 14px 36px rgba(0, 0, 0, 0.55);
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 -8px 28px rgba(0, 0, 0, 0.45);
 }
 
 #bottom-nav button {
@@ -1438,7 +1434,7 @@ input[type="checkbox"] {
 .fab {
   position: fixed;
   right: max(18px, env(safe-area-inset-right));
-  bottom: calc(env(safe-area-inset-bottom) + 84px);
+  bottom: calc(env(safe-area-inset-bottom) + 74px);
   z-index: 16;
   width: 54px;
   height: 54px;
@@ -1587,7 +1583,7 @@ input[type="checkbox"] {
   position: fixed;
   left: 16px;
   right: 16px;
-  bottom: calc(env(safe-area-inset-bottom) + 90px);
+  bottom: calc(env(safe-area-inset-bottom) + 80px);
   z-index: 50;
   max-width: 480px;
   margin: 0 auto;
