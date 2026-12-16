@@ -103,8 +103,13 @@ function mount(a) {
     const lb = document.querySelector('#lightbox'), body = document.querySelector('#lb-body'), capEl = document.querySelector('#lb-cap');
     if (!lb || !body) return;
     body.textContent = '';
+    body.style.transition = '';
+    body.style.transform = '';
+    lb.style.transition = '';
+    lb.style.background = '';
     body.append(h('img', { src, alt: '' }));
     if (capEl) capEl.textContent = cap || '';
+    document.body.classList.add('lb-open');
     lb.hidden = false;
   }
 
@@ -404,7 +409,19 @@ function mount(a) {
     }
 
     const txt = e.kind === 'note' || e.kind === 'post' ? e.text : e.caption;
-    if (txt) body.append(h('div', { class: 'ctx', text: txt }));
+    if (txt) {
+      const ctxEl = h('div', { class: 'ctx', text: txt });
+      body.append(ctxEl);
+      requestAnimationFrame(() => {
+        if (ctxEl.scrollHeight > 142) {
+          ctxEl.classList.add('ctx-clamp');
+          ctxEl.onclick = ev => {
+            ev.stopPropagation();
+            ctxEl.classList.toggle('ctx-expanded');
+          };
+        }
+      });
+    }
     others.forEach(m => body.append(mediaEl(m, e, false)));
     (e.links || []).forEach(l => {
       if (/^https?:\/\//.test(l.url)) body.append(h('a', { class: 'clnk', href: l.url, target: '_blank', rel: 'noopener noreferrer', text: l.title || l.url }));
@@ -855,6 +872,62 @@ function mount(a) {
       grid.append(h('article', { class: 'ch-card' }, cov, h('div', { class: 'ch-body' }, h('b', { text: ch.title }), ch.subtitle ? h('small', { text: ch.subtitle }) : null, h('small', { text: `Записів: ${ch.count || (ch.days ? ch.days.reduce((s, d) => s + d.entries.length, 0) : 0)}` }), acts)));
     });
     a.chaptersRoot.append(grid);
+  }
+
+  /* ---------- Pull-to-refresh на Хронології ---------- */
+  let ptrStartY = 0, ptrDy = 0, ptrActive = false, ptrBusy = false;
+  const ptrBar = h('div', { class: 'ptr-bar', hidden: true }, h('span', { class: 'spinner', 'aria-label': 'Оновлення' }));
+  const tabArch = document.querySelector('#tab-arch');
+  if (tabArch && a.timeline) {
+    a.timeline.parentNode.insertBefore(ptrBar, a.timeline);
+    const resetPtr = () => {
+      ptrActive = false;
+      ptrDy = 0;
+      ptrBar.style.height = '';
+      ptrBar.style.opacity = '';
+      if (!ptrBusy) ptrBar.hidden = true;
+    };
+    window.addEventListener('touchstart', ev => {
+      if (ptrBusy || mode !== 'timeline' || a.timeline.hidden || tabArch.hidden) return;
+      if (document.body.classList.contains('lb-open')) return;
+      if (window.scrollY > 2 || ev.touches.length !== 1) return;
+      ptrStartY = ev.touches[0].clientY;
+      ptrDy = 0;
+      ptrActive = true;
+    }, { passive: true });
+    window.addEventListener('touchmove', ev => {
+      if (!ptrActive || ptrBusy || ev.touches.length !== 1) return;
+      const dy = ev.touches[0].clientY - ptrStartY;
+      if (dy <= 0 || window.scrollY > 2) {
+        if (dy < -10) resetPtr();
+        return;
+      }
+      ptrDy = Math.min(82, dy * 0.48);
+      if (ptrDy > 8) {
+        ptrBar.hidden = false;
+        ptrBar.style.height = ptrDy + 'px';
+        ptrBar.style.opacity = String(Math.min(1, ptrDy / 48));
+      }
+    }, { passive: true });
+    window.addEventListener('touchend', async () => {
+      if (!ptrActive || ptrBusy) return;
+      const shouldRefresh = ptrDy >= 52;
+      ptrActive = false;
+      if (!shouldRefresh) { resetPtr(); return; }
+      ptrBusy = true;
+      ptrBar.hidden = false;
+      ptrBar.style.height = '52px';
+      ptrBar.style.opacity = '1';
+      try {
+        await cloud.refresh();
+        tlDirty = true;
+        await drawTimeline(true);
+      } catch (e) {} finally {
+        ptrBusy = false;
+        resetPtr();
+      }
+    }, { passive: true });
+    window.addEventListener('touchcancel', resetPtr, { passive: true });
   }
 
   return {
