@@ -17,60 +17,151 @@
 </head>
 <body>
 <header id="top">
-  <h1>Chapters</h1>
+  <h1 id="page-title">Архів</h1>
   <span id="net" class="dot" title="Зв’язок"></span>
-  <button id="cfgb" class="icon" aria-label="Налаштування">⚙</button>
+  <button id="sync-top" class="icon" aria-label="Синхронізувати" title="Синхронізувати" hidden>↻</button>
 </header>
-<nav id="tabs" hidden><button type="button" data-t="write" class="on">Запис</button><button type="button" data-t="arch">Архів</button></nav>
-<main id="tab-write">
-  <div id="banner" class="banner" hidden></div>
 
-  <section class="card" id="composer">
-    <textarea id="txt" rows="4" placeholder="Що сталося?"></textarea>
-    <div id="tray" class="tray"></div>
-    <div class="row">
-      <button id="bph" class="chip" type="button">Фото й відео</button>
-      <button id="bfi" class="chip" type="button">Файл</button>
-      <button id="brec" class="chip" type="button"><span id="rlab">Голос</span></button>
-    </div>
-    <div class="row">
-      <label class="dl">День <input id="day" type="date"></label>
-      <label class="ck"><input id="fdate" type="checkbox"> дата з файлу</label>
-    </div>
-    <input id="iph" type="file" accept="image/*,video/*" multiple hidden>
-    <input id="ifi" type="file" multiple hidden>
-    <button id="send" class="primary" type="button">Зберегти</button>
-  </section>
+<div id="banner" class="banner wrap" hidden></div>
 
-  <section id="listw">
-    <div class="lh"><h2>Надіслано з телефона</h2><button id="retry" class="link" type="button" hidden>Надіслати знову</button></div>
-    <div id="list"></div>
-  </section>
-</main>
-<main id="tab-arch" hidden>
+<!-- 1. АРХІВ (Головний екран: Хронологія за замовчуванням + День) -->
+<main id="tab-arch" class="screen">
   <section id="gate" class="gate" hidden></section>
   <div id="cbar" class="cbar" hidden></div>
+  <div id="arch-modes" class="seg" hidden>
+    <button type="button" data-m="timeline" class="on">Хронологія</button>
+    <button type="button" data-m="day">День</button>
+  </div>
+  <section id="timeline" hidden></section>
   <section id="archive" hidden></section>
 </main>
 
-<div id="sheet" class="sheet" hidden>
-  <div class="panel">
-    <div class="ph"><b>Налаштування</b><button id="shx" class="link" type="button">Закрити</button></div>
-    <div id="pair"></div>
-    <label class="fl">Фото
+<!-- 2. CHAPTERS (Бібліотека глав) -->
+<main id="tab-chapters" class="screen" hidden>
+  <section id="chapters-view"></section>
+</main>
+
+<!-- 3. ПОШУК -->
+<main id="tab-search" class="screen" hidden>
+  <section id="search-view"></section>
+</main>
+
+<!-- 4. НАЛАШТУВАННЯ -->
+<main id="tab-settings" class="screen" hidden>
+  <section class="card" id="cloudset" hidden>
+    <h2>Google Drive</h2>
+    <p class="hint" id="cloudline"></p>
+    <p class="hint" id="quotaline" hidden></p>
+    <div class="row">
+      <button id="sync-now" class="chip" type="button">Синхронізувати зараз</button>
+      <button id="crev" class="link" type="button" hidden>Вийти й відкликати доступ Google</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Сховище та якість</h2>
+    <div id="dest-wrap" hidden>
+      <label class="fl">Куди надсилати нові записи
+        <select id="dest"><option value="drive">Google Drive</option><option value="telegram">Telegram</option></select>
+      </label>
+    </div>
+    <label class="fl">Фото (для Telegram)
       <select id="pmode"><option value="original">Оригінал (як файл)</option><option value="compressed">Стиснуте (як фото)</option></select>
     </label>
     <p class="hint" id="pmhint"></p>
-    <div id="cloudset" hidden>
-      <label class="fl">Куди надсилати нові записи
-        <select id="dest"><option value="telegram">Telegram (як раніше)</option><option value="drive">Google Drive</option></select>
-      </label>
-      <p class="hint" id="cloudline"></p>
-      <button id="crev" class="link" type="button" hidden>Вийти й відкликати доступ Google</button>
+  </section>
+
+  <section class="card">
+    <h2>Telegram-шлюз</h2>
+    <div id="pair"></div>
+  </section>
+
+  <section id="listw">
+    <div class="lh"><h2>Черга і надіслане з телефона</h2><button id="retry" class="link" type="button" hidden>Надіслати знову</button></div>
+    <div id="list"></div>
+  </section>
+
+  <p class="hint center" id="ver"></p>
+</main>
+
+<!-- Нижня навігація -->
+<nav id="bottom-nav" aria-label="Основна навігація">
+  <button type="button" data-nav="arch" class="on">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M8 2v4M16 2v4"/></svg>
+    <span>Архів</span>
+  </button>
+  <button type="button" data-nav="chapters">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+    <span>Chapters</span>
+  </button>
+  <button type="button" data-nav="search">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+    <span>Пошук</span>
+  </button>
+  <button type="button" data-nav="settings">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    <span>Налаштування</span>
+  </button>
+</nav>
+
+<!-- Плаваюча кнопка «+» -->
+<button id="fab-add" type="button" aria-label="Додати в архів">+</button>
+
+<!-- Компактне меню вибору типу -->
+<div id="add-menu" class="sheet" hidden>
+  <div class="panel add-panel">
+    <div class="ph"><b>Додати в архів</b><button id="amx" class="link" type="button">Закрити</button></div>
+    <div class="add-grid">
+      <button type="button" data-add="note"><span>✎</span><b>Замітка</b></button>
+      <button type="button" data-add="photo"><span>🖼</span><b>Фото</b></button>
+      <button type="button" data-add="video"><span>▶</span><b>Відео</b></button>
+      <button type="button" data-add="voice"><span>🎙</span><b>Голос</b></button>
+      <button type="button" data-add="audio"><span>♪</span><b>Музика / аудіо</b></button>
+      <button type="button" data-add="file"><span>📎</span><b>Файл</b></button>
     </div>
-    <p class="hint" id="ver"></p>
   </div>
 </div>
+
+<!-- Форма додавання / редактор -->
+<div id="composer-sheet" class="sheet" hidden>
+  <div class="panel">
+    <div class="ph"><b id="comp-title">Новий запис</b><button id="cmx" class="link" type="button">Закрити</button></div>
+    <div id="voice-box" class="vbox" hidden>
+      <button id="brec" class="chip" type="button"><span id="rlab">Почати запис</span></button>
+      <audio id="vprev" controls hidden></audio>
+    </div>
+    <textarea id="txt" rows="4" placeholder="Опис або текст спогаду…"></textarea>
+    <div id="tray" class="tray"></div>
+    <div class="row" id="comp-attach-row">
+      <button id="bph" class="chip" type="button">+ Фото</button>
+      <button id="bvid" class="chip" type="button">+ Відео</button>
+      <button id="baud" class="chip" type="button">+ Аудіо</button>
+      <button id="bfi" class="chip" type="button">+ Файл</button>
+    </div>
+    <div class="row">
+      <label class="dl">Дата <input id="day" type="date"></label>
+      <label class="ck"><input id="fdate" type="checkbox"> дата з файлу</label>
+    </div>
+    <input id="iph" type="file" accept="image/*" multiple hidden>
+    <input id="ivid" type="file" accept="video/*" multiple hidden>
+    <input id="iaud" type="file" accept="audio/*" multiple hidden>
+    <input id="ifi" type="file" multiple hidden>
+    <button id="send" class="primary" type="button">Зберегти в архів</button>
+  </div>
+</div>
+
+<!-- Лайтбокс для перегляду медіа -->
+<div id="lightbox" class="lb" hidden>
+  <button id="lbx" class="lb-x" type="button" aria-label="Закрити">✕</button>
+  <div id="lb-body" class="lb-body"></div>
+  <p id="lb-cap" class="lb-cap"></p>
+</div>
+
+<!-- Модалка Chapters (створення / перегляд / редагування) -->
+<div id="ch-modal" class="sheet" hidden>
+  <div class="panel ch-panel" id="ch-panel"></div>
+</div>
+
 <div id="toast" class="toast" hidden></div>
 
 <script src="config.js"></script>
