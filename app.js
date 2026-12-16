@@ -542,7 +542,7 @@ function initCloud() {
     openComposer: d => openComposer('note', d),
     onOpenDay: () => showNav('arch')
   });
-  let prev = '';
+  let prev = '', prevFolder = '', prevOnline = null;
   const apply = s => {
     const out = s.status === 'signed_out' || s.status === 'signing_in';
     $('#gate').hidden = !out;
@@ -552,8 +552,8 @@ function initCloud() {
     if (!out && (prev === '' || prev === 'signed_out' || prev === 'signing_in')) {
       cloudViewRef.show();
     }
-    if (prev !== s.status) { refreshBanner(); ping(); }
-    prev = s.status;
+    if (prev !== s.status || prevFolder !== s.folder || prevOnline !== s.online) { refreshBanner(); ping(); }
+    prev = s.status; prevFolder = s.folder; prevOnline = s.online;
     $('#dest').value = ls.get('lf_dest', 'drive');
     $('#cloudline').textContent = s.status === 'ok' ? `Підключено: ${s.email || 'Google Drive'}` : s.status === 'expired' ? 'Сесія завершилась — увійдіть у розділі «Архів».' : 'Не підключено. Увійдіть у розділі «Архів».';
     const q = s.quota;
@@ -581,7 +581,10 @@ function initCloud() {
   $('#sync-now').onclick = doManualSync;
   $('#dest').onchange = e => { ls.set('lf_dest', e.target.value); refreshBanner(); ping(); drawTray(); toast(e.target.value === 'drive' ? 'Нові записи йдуть у Google Drive.' : 'Нові записи йдуть у Telegram.'); };
   $('#crev').onclick = () => { if (confirm('Вийти й відкликати доступ до Google Drive?')) CLOUD.signOut({ revoke: true }); };
-  CLOUD.init().then(apply);
+  CLOUD.init().then(apply).catch(err => {
+    $('#gate').hidden = false;
+    banner((err && err.message) || 'Не вдалося ініціалізувати Google Drive.', () => CLOUD.init().then(apply).catch(() => {}), 'Повторити');
+  });
   addEventListener('online', () => { CLOUD.setOnline(true); CLOUD.flush(); CLOUD.refresh().then(() => cloudViewRef.refresh()).catch(() => {}); });
   addEventListener('offline', () => CLOUD.setOnline(false));
   document.addEventListener('visibilitychange', () => { if (!document.hidden && CLOUD.isSignedIn()) { CLOUD.flush(); CLOUD.refresh().then(() => cloudViewRef.refresh()).catch(() => {}); } });
