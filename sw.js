@@ -1,17 +1,24 @@
 // Сервіс-воркер: зберігає статичну оболонку застосунку, щоб він відкривався без мережі.
 // Запити до Google API / Worker (інший домен) і динамічні запити не кешуються.
-const V = 'chapters-m-6';
-const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'googleDriveProvider.js', 'auth.js', 'cloudview.js', 'manifest.webmanifest',
-  'icons/icon-192.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png'];
+const V = 'chapters-m-7';
+const CORE_SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'googleDriveProvider.js', 'auth.js', 'cloudview.js', 'manifest.webmanifest'];
+const OPT_SHELL = ['icons/icon-192.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png'];
+const ALL_SHELL = CORE_SHELL.concat(OPT_SHELL);
 
 function isShellRequest(url) {
   const base = self.location.href.replace(/[^/]*$/, '');
   const rel = url.href.startsWith(base) ? url.href.slice(base.length).split('?')[0].split('#')[0] : '';
-  return SHELL.includes(rel || './');
+  return ALL_SHELL.includes(rel || './');
 }
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(V).then(async c => {
+    await c.addAll(CORE_SHELL);
+    await Promise.allSettled(OPT_SHELL.map(async u => {
+      const res = await fetch(u);
+      if (res.ok) await c.put(u, res);
+    }));
+  }).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
