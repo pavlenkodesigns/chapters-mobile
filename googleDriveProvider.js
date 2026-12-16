@@ -235,7 +235,7 @@ function create(opts) {
   async function signOut(a) {
     a = a || {};
     if (a.revoke && sess.token) { try { await o.fetch('https://oauth2.googleapis.com/revoke?' + qs({ token: sess.token }), { method: 'POST' }); } catch (e) {} }
-    sess = {}; saveSess(); lsDel('cs_gd_state'); dirs = {};
+    sess = {}; saveSess(); lsDel('cs_gd_state'); dirs = {}; rootP = null;
     await Promise.all([tx('docs', 'readwrite', s => s.clear()), tx('blobs', 'readwrite', s => s.clear()), tx('kv', 'readwrite', s => s.clear())]).catch(() => {});
     set({ status: 'signed_out', email: '', error: null, folder: 'unknown', syncedAt: 0, quota: null });
   }
@@ -278,12 +278,26 @@ function create(opts) {
     return out;
   }
   const child = async (parentId, name, folder) => (await list(parentId, ` and name='${qesc(name)}' and mimeType${folder ? '=' : '!='}'${FOLDER}'`))[0] || null;
+  let rootP = null;
   async function rootId() {
     if (dirs['']) return dirs[''];
-    const r = await gfetch(`${API}/files?` + qs({ q: `name='${ROOT_NAME}' and 'root' in parents and mimeType='${FOLDER}' and trashed=false`, fields: 'files(id)', orderBy: 'createdTime', pageSize: 5 }));
-    const f = (await r.json()).files || [];
-    if (!f.length) { set({ folder: 'missing' }); throw new CloudError('noroot'); }
-    dirs[''] = f[0].id; persistDirs(); set({ folder: 'ok' }); return dirs[''];
+    if (rootP) return rootP;
+    rootP = (async () => {
+      const r = await gfetch(`${API}/files?` + qs({ q: `name='${ROOT_NAME}' and 'root' in parents and mimeType='${FOLDER}' and trashed=false`, fields: 'files(id)', orderBy: 'createdTime', pageSize: 5 }));
+      const f = (await r.json()).files || [];
+      if (f.length) {
+        dirs[''] = f[0].id; persistDirs(); set({ folder: 'ok' }); return dirs[''];
+      }
+      const cr = await gfetch(`${API}/files?fields=id`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: ROOT_NAME, mimeType: FOLDER, parents: ['root'] })
+      });
+      const created = await cr.json();
+      if (!created || !created.id) { set({ folder: 'missing' }); throw new CloudError('noroot'); }
+      dirs[''] = created.id; persistDirs(); set({ folder: 'ok' }); return dirs[''];
+    })().finally(() => { rootP = null; });
+    return rootP;
   }
   async function dirId(parts, create) {
     const key = parts.join('/'); if (dirs[key]) return dirs[key];
