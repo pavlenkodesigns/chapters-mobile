@@ -1,4 +1,4 @@
-const V = 'chapters-m-11';
+const V = 'chapters-m-12';
 
 const CORE_SHELL = [
   './',
@@ -68,7 +68,5 @@ self.addEventListener('fetch', (event) => {
       }
       return Response.error();
     }
-  })());
-});
   })());
 });
