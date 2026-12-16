@@ -51,6 +51,28 @@
 /* Екрани «Архів» (Хронологія + День), «Chapters» і «Пошук». Працює через провайдера (cloud). Весь текст через textContent. */
 (function () {
 'use strict';
+/* Локальний список видалених записів (щоб записи в статусі «чекає на ПК» не повертались після оновлення) */
+const DEL_KEY = 'cs_deleted_ids';
+function getDeletedMap() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DEL_KEY) || '{}');
+    const now = Date.now(), out = {};
+    for (const [k, t] of Object.entries(raw)) if (now - t < 60 * 86400000) out[k] = t;
+    return out;
+  } catch (e) { return {}; }
+}
+function markDeletedLocal(id) {
+  if (!id) return;
+  try {
+    const m = getDeletedMap();
+    m[id] = Date.now();
+    localStorage.setItem(DEL_KEY, JSON.stringify(m));
+  } catch (e) {}
+}
+function isDeletedLocal(id) {
+  return !!getDeletedMap()[id];
+}
+
 const h = (tag, props, ...kids) => {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {
@@ -393,7 +415,7 @@ function mount(a) {
     const act = h('div', { class: 'cact', hidden: true });
     const menu = h('div', { class: 'more-menu', hidden: true },
       h('button', { type: 'button', text: 'Змінити', onclick: () => { menu.hidden = true; editEntryInline(e, body, act, onMutate); } }),
-      h('button', { class: 'danger', type: 'button', text: 'Видалити', onclick: async () => { menu.hidden = true; if (!confirm('Видалити запис? На ПК він піде в кошик.')) return; await cloud.deleteEntry(e); onMutate(); } })
+      h('button', { class: 'danger', type: 'button', text: 'Видалити', onclick: async () => { menu.hidden = true; if (!confirm('Видалити запис? На ПК він піде в кошик.')) return; markDeletedLocal(e.id); await cloud.deleteEntry(e); onMutate(); } })
     );
     const dotsSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     dotsSvg.setAttribute('viewBox', '0 0 24 24'); dotsSvg.setAttribute('width', '16'); dotsSvg.setAttribute('height', '16');
@@ -439,15 +461,16 @@ function mount(a) {
   async function loadMoreTimeline() {
     if (tlBusy || tlCursor >= tlDates.length) return;
     tlBusy = true;
-    const moreBtn = a.timeline.querySelector('.tl-more');
-    if (moreBtn) { moreBtn.disabled = true; moreBtn.textContent = 'Завантаження…'; }
+    const sent = a.timeline.querySelector('#tl-sentinel');
+    if (sent) { sent.hidden = false; }
     try {
       const slice = tlDates.slice(tlCursor, tlCursor + TL_BATCH);
       tlCursor += slice.length;
       const frag = document.createDocumentFragment();
       for (const item of slice) {
         const d = await cloud.getDay(item.date);
-        if (!d.entries || !d.entries.length) continue;
+        const visible = (d.entries || []).filter(e => !isDeletedLocal(e.id));
+        if (!visible.length) continue;
         const y = +item.date.slice(0, 4), m = +item.date.slice(5, 7);
         if (y !== tlLastY) { frag.append(h('div', { class: 'tl-year', text: String(y) })); tlLastY = y; tlLastM = null; }
         if (m !== tlLastM) { frag.append(h('div', { class: 'tl-month', text: MN[m - 1] })); tlLastM = m; }
@@ -458,16 +481,11 @@ function mount(a) {
             h('button', { class: 'link', type: 'button', text: 'Відкрити день', onclick: () => openDayMode(item.date) })
           )
         );
-        d.entries.forEach(e => dayBox.append(entryEl(e, () => drawTimeline(false))));
+        visible.forEach(e => dayBox.append(entryEl(e, () => drawTimeline(false))));
         frag.append(dayBox);
       }
-      const sent = a.timeline.querySelector('#tl-sentinel');
       if (sent) a.timeline.insertBefore(frag, sent); else a.timeline.append(frag);
-      if (moreBtn) {
-        moreBtn.disabled = false;
-        moreBtn.hidden = tlCursor >= tlDates.length;
-        moreBtn.textContent = 'Завантажити ще';
-      }
+      if (sent) sent.hidden = tlCursor >= tlDates.length;
     } finally {
       tlBusy = false;
     }
@@ -478,18 +496,20 @@ function mount(a) {
     freeUrls();
     a.timeline.textContent = '';
     tlLastY = null; tlLastM = null; tlCursor = 0;
+    const initLoader = h('div', { class: 'tl-loader' }, h('span', { class: 'spinner', 'aria-label': 'Завантаження' }));
+    a.timeline.append(initLoader);
     const ld = await cloud.listDates({ force });
+    initLoader.remove();
     tlDates = ld.dates || [];
     if (!tlDates.length) {
       a.timeline.append(h('p', { class: 'empty', text: ld.error ? ld.error.msg : 'В архіві ще немає записів. Натисніть «+», щоб додати перший спогад.' }));
       return;
     }
-    const sent = h('div', { id: 'tl-sentinel' });
-    const moreBtn = h('button', { class: 'chip tl-more', type: 'button', text: 'Завантажити ще', onclick: loadMoreTimeline });
-    a.timeline.append(sent, moreBtn);
+    const sent = h('div', { id: 'tl-sentinel', class: 'tl-loader' }, h('span', { class: 'spinner', 'aria-label': 'Завантаження' }));
+    a.timeline.append(sent);
     await loadMoreTimeline();
     if ('IntersectionObserver' in window) {
-      tlObs = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) loadMoreTimeline(); }, { rootMargin: '300px' });
+      tlObs = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) loadMoreTimeline(); }, { rootMargin: '350px' });
       tlObs.observe(sent);
     }
   }
@@ -540,10 +560,11 @@ function mount(a) {
         h('button', { class: 'chip', type: 'button', text: 'Додати в цей день', onclick: () => a.openComposer(sel) })
       )
     );
+    const dayEntries = (d.entries || []).filter(e => !isDeletedLocal(e.id));
     if (d.stale) day.append(h('p', { class: 'cnote', text: 'Показано збережену копію, свіжих даних немає.' }));
-    if (d.error && !d.entries.length && !d.stale) day.append(h('p', { class: 'cnote', text: d.error.msg }));
-    if (!d.entries.length && !d.error) day.append(h('p', { class: 'empty', text: 'У цей день записів немає.' }));
-    d.entries.forEach(e => day.append(entryEl(e, () => drawDay())));
+    if (d.error && !dayEntries.length && !d.stale) day.append(h('p', { class: 'cnote', text: d.error.msg }));
+    if (!dayEntries.length && !d.error) day.append(h('p', { class: 'empty', text: 'У цей день записів немає.' }));
+    dayEntries.forEach(e => day.append(entryEl(e, () => drawDay())));
     const f = day.querySelector('.focus'); if (f && f.scrollIntoView) f.scrollIntoView({ block: 'center' });
   }
 
@@ -706,11 +727,11 @@ function mount(a) {
     a.chaptersRoot.append(
       h('div', { class: 'ch-top' },
         h('p', { text: all.length ? `Глав у бібліотеці: ${all.length}` : 'Збирайте вибрані періоди життя в окремі історії.' }),
-        h('button', { class: 'chip', type: 'button', text: '+ Створити', onclick: () => editOrCreateChapter(null) })
+        h('button', { class: 'ch-create-btn', type: 'button', text: 'Створити', onclick: () => editOrCreateChapter(null) })
       )
     );
     if (!all.length) {
-      a.chaptersRoot.append(h('p', { class: 'empty', text: 'Поки немає жодного Chapter. Натисніть «+ Створити», щоб зібрати главу за обраний період із вашого архіву.' }));
+      a.chaptersRoot.append(h('p', { class: 'empty', text: 'Поки немає жодного Chapter. Натисніть «Створити», щоб зібрати главу за обраний період із вашого архіву.' }));
       return;
     }
     const grid = h('div', { class: 'ch-grid' });
