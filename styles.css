@@ -566,6 +566,38 @@ input[type="checkbox"] {
   display: none;
 }
 
+.ctx-clamp {
+  max-height: 132px;
+  overflow: hidden;
+  position: relative;
+  cursor: pointer;
+}
+.ctx-clamp::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 46px;
+  background: linear-gradient(to bottom, rgba(22, 22, 24, 0), var(--s1) 92%);
+  pointer-events: none;
+}
+.ctx-clamp.ctx-expanded {
+  max-height: none;
+}
+.ctx-clamp.ctx-expanded::after {
+  display: none;
+}
+
+.ptr-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 0;
+  overflow: hidden;
+  transition: height 0.2s ease, opacity 0.2s ease;
+}
+
 .ctx {
   white-space: pre-wrap;
   word-break: break-word;
@@ -1699,11 +1731,18 @@ input[type="checkbox"] {
 }
 
 /* ---------- Lightbox & Toast ---------- */
+body.lb-open {
+  overflow: hidden;
+  touch-action: none;
+}
+
 .lightbox {
   position: fixed;
   inset: 0;
   z-index: 40;
   background: rgba(0, 0, 0, 0.95);
+  touch-action: none;
+  overscroll-behavior: none;
   display: flex;
   flex-direction: column;
   align-items: center;
