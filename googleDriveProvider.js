@@ -102,8 +102,13 @@ function create(opts) {
   /* --- IndexedDB: kv, docs (кеш JSON), blobs (кеш превʼю), ops (черга й надіслане) --- */
   let dbp;
   const db = () => dbp || (dbp = new Promise((res, rej) => {
-    const r = o.idb.open('chapters-cloud', 1);
-    r.onupgradeneeded = () => { const d = r.result; ['kv', 'docs', 'blobs'].forEach(n => d.createObjectStore(n)); d.createObjectStore('ops', { keyPath: 'opid' }); };
+    const r = o.idb.open('chapters-cloud', 2);
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      ['kv', 'docs', 'blobs'].forEach(n => { if (!d.objectStoreNames.contains(n)) d.createObjectStore(n); });
+      if (!d.objectStoreNames.contains('ops')) d.createObjectStore('ops', { keyPath: 'opid' });
+      if (!d.objectStoreNames.contains('chapters')) d.createObjectStore('chapters', { keyPath: 'id' });
+    };
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   }));
   const tx = (store, mode, fn) => db().then(d => new Promise((res, rej) => {
@@ -458,6 +463,63 @@ function create(opts) {
     for (const x of ops) { const p = x.op, t = (p.text || '') + ' ' + (p.caption || ''); if (p.op === 'add' && terms.every(w => norm(t).includes(w))) res.push({ id: p.id, date: p.date, snippet: snip(t, terms[0]), pending: true }); }
     res.sort((a, b) => b.date.localeCompare(a.date)); return { results: res.slice(0, 200), error: errInfo(err) };
   }
+  async function listDates(a) {
+    let cal = {}, err = null, stale = false;
+    try { const r = await readJson('calendar.json', a); cal = r.data || {}; stale = !!r.stale; if (r.error) err = r.error; } catch (e) { err = e; }
+    const map = {};
+    for (const d of Object.keys(cal)) if (cal[d] > 0) map[d] = cal[d];
+    for (const x of await allOps()) {
+      const p = x.op;
+      if (p.op === 'add') map[p.date] = (map[p.date] || 0) + 1;
+      else if (p.op === 'move' && p.to) map[p.to] = (map[p.to] || 0) + 1;
+    }
+    const dates = Object.keys(map).sort((x, y) => y.localeCompare(x)).map(d => ({ date: d, count: map[d] }));
+    return { dates, stale, error: errInfo(err) };
+  }
+  const MN_SEARCH = [['січ', 'янв', '01'], ['лют', 'фев', '02'], ['бер', 'мар', '03'], ['кві', 'апр', '04'], ['тра', 'май', '05'], ['чер', 'июн', '06'], ['лип', 'июл', '07'], ['сер', 'авг', '08'], ['вер', 'сен', '09'], ['жов', 'окт', '10'], ['лис', 'ноя', '11'], ['гру', 'дек', '12']];
+  async function searchArchive(q) {
+    const raw = String(q || '').trim();
+    if (!raw) return { results: [], error: null };
+    const textRes = await search(raw);
+    const seen = new Set(textRes.results.map(r => r.date + '|' + r.id));
+    const low = norm(raw);
+    let datePrefix = '';
+    const ym = /^(\d{4})[-./](\d{1,2})(?:[-./](\d{1,2}))?$/.exec(low);
+    if (ym) datePrefix = ym[1] + '-' + pad(+ym[2]) + (ym[3] ? '-' + pad(+ym[3]) : '');
+    else if (/^\d{4}$/.test(low)) datePrefix = low;
+    else {
+      const mhit = MN_SEARCH.find(m => low.includes(m[0]) || low.includes(m[1]));
+      const yhit = /\b(20\d{2}|19\d{2})\b/.exec(low);
+      if (mhit && yhit) datePrefix = yhit[1] + '-' + mhit[2];
+      else if (mhit) datePrefix = '-' + mhit[2] + '-';
+    }
+    if (datePrefix) {
+      const ld = await listDates();
+      const matchedDays = ld.dates.filter(d => datePrefix.startsWith('-') ? d.date.includes(datePrefix) : d.date.startsWith(datePrefix)).slice(0, 30);
+      for (const md of matchedDays) {
+        const dayData = await getDay(md.date).catch(() => ({ entries: [] }));
+        for (const e of dayData.entries || []) {
+          const key = e.date + '|' + e.id;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const snip = (e.text || e.caption || (e.media && e.media[0] && e.media[0].name) || 'Запис за дату').slice(0, 120);
+          textRes.results.push({ id: e.id, date: e.date, snippet: snip, pending: !!e.pending });
+        }
+      }
+      textRes.results.sort((a, b) => b.date.localeCompare(a.date));
+    }
+    return textRes;
+  }
+  async function listChapters() {
+    try {
+      const r = await readJson('chapters/index.json', { ttl: 60000 });
+      if (r.data && Array.isArray(r.data.chapters)) return r.data.chapters.map(c => Object.assign({}, c, { source: 'cloud' }));
+    } catch (e) {}
+    return [];
+  }
+  const listLocalChapters = () => tx('chapters', 'readonly', s => s.getAll()).then(a => (a || []).sort((x, y) => (y.created || 0) - (x.created || 0)));
+  const saveLocalChapter = ch => tx('chapters', 'readwrite', s => s.put(ch));
+  const deleteLocalChapter = id => tx('chapters', 'readwrite', s => s.delete(id));
 
   /* --- підтвердження від ПК: запис «надіслано» зникає, коли ПК обробив його й оновив день --- */
   function acked(p, docs) {
@@ -600,7 +662,7 @@ function create(opts) {
 
   return {
     init, signIn, resume, signOut, refresh, flush, retryFailed, retryOp, dropOp, getQuota: () => st.quota, refreshQuota, MAX_FILE,
-    getDay, listMonth, search, getMedia, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps,
+    getDay, listMonth, listDates, search, searchArchive, listChapters, listLocalChapters, saveLocalChapter, deleteLocalChapter, getMedia, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps,
     onChange: f => { subs.add(f); return () => subs.delete(f); }, state: snapshot,
     isSignedIn: () => sessionStatus() === 'ok', hasSession: () => !!sess.token, setOnline: v => set({ online: !!v }),
     getManifest: () => readJson('manifest.json', { ttl: 3600000 }).then(r => r.data),
