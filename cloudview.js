@@ -21,6 +21,10 @@ function mount(a) {
   let V = { y: T.getFullYear(), m: T.getMonth() + 1 }, sel = today, urls = [], focusId = null;
 
   const keep = u => { urls.push(u); return u; };
+  const closeAllMenus = except => {
+    document.querySelectorAll('.more-menu').forEach(m => { if (m !== except) m.hidden = true; });
+  };
+  document.addEventListener('click', () => closeAllMenus(null));
   const freeUrls = () => { urls.forEach(u => URL.revokeObjectURL(u)); urls = []; };
 
   function openLightbox(src, cap) {
@@ -55,9 +59,9 @@ function mount(a) {
     const seedStr = String(m.id || m.name || 'voice');
     let seed = 0; for (let i = 0; i < seedStr.length; i++) seed = (seed * 31 + seedStr.charCodeAt(i)) >>> 0;
     const bars = [];
-    for (let i = 0; i < 34; i++) {
+    for (let i = 0; i < 44; i++) {
       seed = (seed * 1664525 + 1013904223) >>> 0;
-      const pct = 24 + (seed % 76);
+      const pct = 20 + (seed % 80);
       const bar = h('span', { class: 'vp-bar' });
       bar.style.height = pct + '%';
       bars.push(bar);
@@ -298,15 +302,38 @@ function mount(a) {
 
     const pLabel = e.pending === 'queued' ? 'очікує відправки' : e.pending === 'sending' ? 'надсилається' : e.pending === 'sent' ? 'надіслано, чекає на ПК' : e.pending === 'failed' ? 'помилка відправки' : '';
     const meta = [e.time ? e.time.slice(0, 5) : '', e.private ? '🔒' : '', pLabel].filter(Boolean).join(' · ');
-    const act = h('div', { class: 'cact' },
-      h('button', { class: 'link', type: 'button', text: 'Змінити', onclick: () => editEntryInline(e, body, act, onMutate) }),
-      h('button', { class: 'link', type: 'button', text: 'Видалити', onclick: async () => { if (!confirm('Видалити запис? На ПК він піде в кошик.')) return; await cloud.deleteEntry(e); onMutate(); } })
+    const act = h('div', { class: 'cact', hidden: true });
+    const menu = h('div', { class: 'more-menu', hidden: true },
+      h('button', { type: 'button', text: 'Змінити', onclick: () => { menu.hidden = true; editEntryInline(e, body, act, onMutate); } }),
+      h('button', { class: 'danger', type: 'button', text: 'Видалити', onclick: async () => { menu.hidden = true; if (!confirm('Видалити запис? На ПК він піде в кошик.')) return; await cloud.deleteEntry(e); onMutate(); } })
     );
-    el.append(h('div', { class: 'cmeta', text: meta }), body, act);
+    const dotsSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    dotsSvg.setAttribute('viewBox', '0 0 24 24'); dotsSvg.setAttribute('width', '16'); dotsSvg.setAttribute('height', '16');
+    dotsSvg.setAttribute('fill', 'currentColor'); dotsSvg.setAttribute('aria-hidden', 'true');
+    [5, 12, 19].forEach(cx => {
+      const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      c.setAttribute('cx', String(cx)); c.setAttribute('cy', '12'); c.setAttribute('r', '1.8');
+      dotsSvg.append(c);
+    });
+    const moreBtn = h('button', {
+      class: 'more-btn', type: 'button', 'aria-label': 'Дії з записом',
+      onclick: ev => {
+        ev.stopPropagation();
+        const open = menu.hidden;
+        closeAllMenus(menu);
+        menu.hidden = !open;
+      }
+    }, dotsSvg);
+    const topRow = h('div', { class: 'cen-top' },
+      h('div', { class: 'cmeta', text: meta }),
+      h('div', { class: 'more-wrap' }, moreBtn, menu)
+    );
+    el.append(topRow, body, act);
     return el;
   }
 
   function editEntryInline(e, body, act, onMutate) {
+    act.hidden = false;
     const old = e.kind === 'note' || e.kind === 'post' ? e.text : e.caption;
     const ta = h('textarea', { rows: '4' }); ta.value = old || '';
     body.textContent = ''; body.append(ta); act.textContent = '';
