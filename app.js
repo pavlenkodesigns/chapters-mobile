@@ -235,10 +235,10 @@ if ($('#bcircle')) {
   };
 }
 const closeAttach = () => { if ($('#attach-menu')) { $('#attach-menu').hidden = true; $('#battach').setAttribute('aria-expanded', 'false'); } };
-$('#bph').onclick = () => { closeAttach(); $('#iph').click(); };
-$('#bvid').onclick = () => { closeAttach(); $('#ivid').click(); };
-$('#baud').onclick = () => { closeAttach(); $('#iaud').click(); };
-$('#bfi').onclick = () => { closeAttach(); $('#ifi').click(); };
+if ($('#bph')) $('#bph').onclick = () => { closeAttach(); $('#iph').click(); };
+if ($('#bvid')) $('#bvid').onclick = () => { closeAttach(); $('#ivid').click(); };
+if ($('#baud')) $('#baud').onclick = () => { closeAttach(); $('#iaud').click(); };
+if ($('#bfi')) $('#bfi').onclick = () => { closeAttach(); $('#ifi').click(); };
 ['#iph', '#ivid', '#iaud', '#ifi'].forEach(s => {
   $(s).onchange = e => {
     const files = Array.from(e.target.files);
@@ -894,7 +894,7 @@ function initCloud() {
   $('#sync-now').onclick = doManualSync;
   $('#dest').onchange = e => { ls.set('lf_dest', e.target.value); refreshBanner(); ping(); drawTray(); toast(e.target.value === 'drive' ? 'Нові записи йдуть у Google Drive.' : 'Нові записи йдуть у Telegram.'); };
   $('#crev').onclick = () => { if (confirm('Вийти й відкликати доступ до Google Drive?')) CLOUD.signOut({ revoke: true }); };
-  CLOUD.init().then(apply);
+  CLOUD.init().then(apply).catch(() => { try { apply(CLOUD.state()); } catch (e) {} });
   addEventListener('online', () => { CLOUD.setOnline(true); CLOUD.flush(); CLOUD.refresh().then(() => cloudViewRef && (cloudViewRef.syncQuiet ? cloudViewRef.syncQuiet() : cloudViewRef.refresh())).catch(() => {}); });
   addEventListener('offline', () => CLOUD.setOnline(false));
   document.addEventListener('visibilitychange', () => { if (!document.hidden && CLOUD.isSignedIn()) { CLOUD.flush(); CLOUD.refresh().then(() => cloudViewRef && (cloudViewRef.syncQuiet ? cloudViewRef.syncQuiet() : cloudViewRef.refresh())).catch(() => {}); } });
