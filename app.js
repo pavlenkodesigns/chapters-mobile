@@ -29,7 +29,7 @@ let toastT;
 function toast(t) { const e = $('#toast'); e.textContent = t; e.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { e.hidden = true; }, 4000); }
 
 /* ---------- навігація (4 розділи) ---------- */
-const TITLES = { arch: 'Архів', chapters: 'Chapters', search: 'Пошук', settings: 'Налаштування' };
+const TITLES = { arch: 'Chapters', chapters: 'Chapters', search: 'Пошук', settings: 'Налаштування' };
 let currentNav = 'arch';
 function showNav(name) {
   currentNav = name;
@@ -306,10 +306,10 @@ async function saveDrive(text, files) {
     await CLOUD.saveEntry({ date: $('#day').value || isoDay(new Date()), text, files: files.map(x => x.file), useFileDate: $('#fdate').checked });
     resetComposerState(files);
     const cs = CLOUD.state();
-    if (cs.status === 'signed_out') toast('Збережено на телефоні. Увійдіть у Google Drive, щоб надіслати.');
-    else if (cs.status === 'expired') toast('Збережено на телефоні. Сесія Google завершилась — увійдіть знову.');
-    else if (!navigator.onLine || !cs.online) toast('Збережено на телефоні. Піде в Google Drive, щойно буде мережа.');
-    else toast('Збережено на телефоні. Надсилається в Google Drive…');
+    if (cs.status === 'signed_out') toast('Збережено на пристрої. Увійдіть у Google Drive, щоб надіслати.');
+    else if (cs.status === 'expired') toast('Збережено на пристрої. Сесія Google завершилась — увійдіть знову.');
+    else if (!navigator.onLine || !cs.online) toast('Збережено на пристрої. Піде в Google Drive, щойно буде мережа.');
+    else toast('Збережено в архів.');
     refreshBanner();
     await render();
     if (cloudViewRef) cloudViewRef.show();
@@ -385,14 +385,14 @@ function tgStatus(e) {
   return { icon: '✓', text: 'Успішно збережено в Telegram', kind: 'done' };
 }
 function driveStatus(x) {
-  if (x.state === 'sending') return { icon: '↻', text: 'Надсилається в Google Drive…', kind: 'sending' };
+  if (x.state === 'sending') return { icon: '↻', text: 'Надсилається…', kind: 'sending' };
   if (x.state === 'failed') return { icon: '⚠️', text: 'Помилка відправки', kind: 'fail' };
   if (x.state === 'queued') {
     const cs = CLOUD ? CLOUD.state() : { status: 'signed_out', online: false };
     const saved = !navigator.onLine || !cs.online || cs.status !== 'ok';
-    return { icon: saved ? '💾' : '⏳', text: saved ? 'Збережено на телефоні' : 'Збережено на телефоні (очікує відправки)', kind: 'wait' };
+    return { icon: saved ? '💾' : '⏳', text: saved ? 'Збережено на пристрої' : 'Очікує відправки', kind: 'wait' };
   }
-  return { icon: '☁️', text: 'Відправлено в Google Drive (чекає на ПК)', kind: 'done' };
+  return { icon: '✓', text: 'Успішно збережено в Google Drive', kind: 'done' };
 }
 async function render() {
   const tgAll = (await dbAll()).map(e => ({ src: 'tg', created: e.created, raw: e }));
@@ -495,7 +495,7 @@ async function recoverSending() {
 }
 drawPair();
 refreshBanner();
-recoverSending().catch(() => {}).then(() => render()).catch(() => {}).then(() => ping()).then(flush);
+recoverSending().then(() => render()).then(() => ping()).then(flush);
 addEventListener('online', () => { ping(); flush(); render(); });
 addEventListener('offline', () => { ping(); render(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { ping(); flush(); } });
@@ -523,7 +523,7 @@ function initCloud() {
   const apply = s => {
     const out = s.status === 'signed_out' || s.status === 'signing_in';
     $('#gate').hidden = !out;
-    if (out) $('#cbar').hidden = true;
+    $('#cbar').hidden = out;
     $('#arch-modes').hidden = out;
     if (out) { $('#timeline').hidden = true; $('#archive').hidden = true; }
     if (!out && (prev === '' || prev === 'signed_out' || prev === 'signing_in')) {
@@ -558,10 +558,7 @@ function initCloud() {
   $('#sync-now').onclick = doManualSync;
   $('#dest').onchange = e => { ls.set('lf_dest', e.target.value); refreshBanner(); ping(); drawTray(); toast(e.target.value === 'drive' ? 'Нові записи йдуть у Google Drive.' : 'Нові записи йдуть у Telegram.'); };
   $('#crev').onclick = () => { if (confirm('Вийти й відкликати доступ до Google Drive?')) CLOUD.signOut({ revoke: true }); };
-  CLOUD.init().then(apply).catch(err => {
-    $('#gate').hidden = false;
-    banner((err && err.message) || 'Не вдалося ініціалізувати Google Drive.', () => CLOUD.init().then(apply).catch(() => {}), 'Повторити');
-  });
+  CLOUD.init().then(apply);
   addEventListener('online', () => { CLOUD.setOnline(true); CLOUD.flush(); CLOUD.refresh().then(() => cloudViewRef.refresh()).catch(() => {}); });
   addEventListener('offline', () => CLOUD.setOnline(false));
   document.addEventListener('visibilitychange', () => { if (!document.hidden && CLOUD.isSignedIn()) { CLOUD.flush(); CLOUD.refresh().then(() => cloudViewRef.refresh()).catch(() => {}); } });
