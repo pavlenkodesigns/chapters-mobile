@@ -495,7 +495,7 @@ async function recoverSending() {
 }
 drawPair();
 refreshBanner();
-recoverSending().then(() => render()).then(() => ping()).then(flush);
+recoverSending().catch(() => {}).then(() => render()).catch(() => {}).then(() => ping()).then(flush);
 addEventListener('online', () => { ping(); flush(); render(); });
 addEventListener('offline', () => { ping(); render(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { ping(); flush(); } });
@@ -558,7 +558,10 @@ function initCloud() {
   $('#sync-now').onclick = doManualSync;
   $('#dest').onchange = e => { ls.set('lf_dest', e.target.value); refreshBanner(); ping(); drawTray(); toast(e.target.value === 'drive' ? 'Нові записи йдуть у Google Drive.' : 'Нові записи йдуть у Telegram.'); };
   $('#crev').onclick = () => { if (confirm('Вийти й відкликати доступ до Google Drive?')) CLOUD.signOut({ revoke: true }); };
-  CLOUD.init().then(apply);
+  CLOUD.init().then(apply).catch(err => {
+    $('#gate').hidden = false;
+    banner((err && err.message) || 'Не вдалося ініціалізувати Google Drive.', () => CLOUD.init().then(apply).catch(() => {}), 'Повторити');
+  });
   addEventListener('online', () => { CLOUD.setOnline(true); CLOUD.flush(); CLOUD.refresh().then(() => cloudViewRef.refresh()).catch(() => {}); });
   addEventListener('offline', () => CLOUD.setOnline(false));
   document.addEventListener('visibilitychange', () => { if (!document.hidden && CLOUD.isSignedIn()) { CLOUD.flush(); CLOUD.refresh().then(() => cloudViewRef.refresh()).catch(() => {}); } });
