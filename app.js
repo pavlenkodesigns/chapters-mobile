@@ -590,9 +590,12 @@ async function saveDrive(text, files) {
     else toast('Збережено в архів.');
     refreshBanner();
     await render();
-    if (cloudViewRef) cloudViewRef.show();
+    if (cloudViewRef) {
+      if (cloudViewRef.invalidate) cloudViewRef.invalidate();
+      cloudViewRef.show();
+    }
     if (cs.status === 'ok' && navigator.onLine && CLOUD.flush) {
-      CLOUD.flush().then(() => cloudViewRef && cloudViewRef.refresh()).catch(() => {});
+      CLOUD.flush().then(() => cloudViewRef && (cloudViewRef.syncQuiet ? cloudViewRef.syncQuiet() : cloudViewRef.refresh())).catch(() => {});
     }
   } catch (x) { toast(x.message || 'Не вдалося зберегти запис.'); }
   finally { $('#send').disabled = false; }
@@ -822,7 +825,7 @@ function initCloud() {
       $('#quotaline').hidden = true;
     }
     $('#crev').hidden = !(CLOUD.hasSession ? CLOUD.hasSession() : CLOUD.isSignedIn());
-    if (prevPending !== -1 && prevPending !== s.pending && cloudViewRef) cloudViewRef.refresh();
+    if (prevPending !== -1 && prevPending !== s.pending && cloudViewRef) (cloudViewRef.syncQuiet ? cloudViewRef.syncQuiet() : cloudViewRef.refresh());
     prevPending = s.pending;
     render();
   };
@@ -842,9 +845,9 @@ function initCloud() {
   $('#dest').onchange = e => { ls.set('lf_dest', e.target.value); refreshBanner(); ping(); drawTray(); toast(e.target.value === 'drive' ? 'Нові записи йдуть у Google Drive.' : 'Нові записи йдуть у Telegram.'); };
   $('#crev').onclick = () => { if (confirm('Вийти й відкликати доступ до Google Drive?')) CLOUD.signOut({ revoke: true }); };
   CLOUD.init().then(apply);
-  addEventListener('online', () => { CLOUD.setOnline(true); CLOUD.flush(); CLOUD.refresh().then(() => cloudViewRef.refresh()).catch(() => {}); });
+  addEventListener('online', () => { CLOUD.setOnline(true); CLOUD.flush(); CLOUD.refresh().then(() => cloudViewRef && (cloudViewRef.syncQuiet ? cloudViewRef.syncQuiet() : cloudViewRef.refresh())).catch(() => {}); });
   addEventListener('offline', () => CLOUD.setOnline(false));
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && CLOUD.isSignedIn()) { CLOUD.flush(); CLOUD.refresh().then(() => cloudViewRef.refresh()).catch(() => {}); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && CLOUD.isSignedIn()) { CLOUD.flush(); CLOUD.refresh().then(() => cloudViewRef && (cloudViewRef.syncQuiet ? cloudViewRef.syncQuiet() : cloudViewRef.refresh())).catch(() => {}); } });
   setInterval(() => { if (!document.hidden && CLOUD.isSignedIn()) CLOUD.flush(); }, 30000);
 }
 if (CLOUD && window.CSAuth && window.CSView) initCloud();
