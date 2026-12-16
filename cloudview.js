@@ -149,8 +149,7 @@ function mount(a) {
   }
 
   function circleVideoEl(m, e) {
-    const speeds = [1, 1.5, 2];
-    let spIdx = 0, vid = null, loading = false, muted = false;
+    let vid = null, loadingPromise = null;
     const wrap = h('div', { class: 'vcircle-wrap' });
     const circle = h('div', { class: 'vcircle' });
     const R = 109, C = 2 * Math.PI * R;
@@ -165,74 +164,89 @@ function mount(a) {
 
     const poster = h('img', { class: 'vc-poster', alt: '' });
     if (m.thumb) {
-      cloud.getMedia(m.thumb).then(b => { poster.src = keep(URL.createObjectURL(b)); }).catch(() => {});
+      cloud.getMedia(m.thumb).then(b => {
+        poster.src = keep(URL.createObjectURL(b));
+        circle.classList.add('ready');
+      }).catch(() => {});
     }
-    const overlay = h('div', { class: 'vc-overlay' }, h('div', { class: 'vc-play-ic' }, svgIcon(PLAY_D, 22)));
-    circle.append(poster, ringSvg, overlay);
-
-    const timeBadge = h('span', { class: 'vc-badge', text: m.duration ? fmtSec(m.duration) : 'Кружок' });
-    const muteBtn = h('button', { class: 'vc-btn', type: 'button', text: '🔊 Звук' });
-    const spdBtn = h('button', { class: 'vc-btn', type: 'button', text: '1×' });
-    const ctrls = h('div', { class: 'vc-controls' }, timeBadge, muteBtn, spdBtn);
-    wrap.append(circle, ctrls);
+    circle.append(poster, ringSvg);
+    wrap.append(circle);
 
     const updateRing = () => {
       if (!vid || !isFinite(vid.duration) || vid.duration <= 0) return;
       const frac = Math.min(1, Math.max(0, vid.currentTime / vid.duration));
       cFg.setAttribute('stroke-dashoffset', String(C * (1 - frac)));
-      timeBadge.textContent = `${fmtSec(vid.currentTime)} / ${fmtSec(vid.duration)}`;
     };
 
-    const loadVideo = async () => {
-      if (vid) return vid;
-      if (loading) return null;
-      loading = true;
-      timeBadge.textContent = 'Завантаження…';
-      try {
+    const loadVideo = () => {
+      if (vid) return Promise.resolve(vid);
+      if (loadingPromise) return loadingPromise;
+      loadingPromise = (async () => {
         const srcPath = m.full || m.view;
         let url = '';
         if (m.blob) url = keep(URL.createObjectURL(m.blob));
         else if (srcPath) url = keep(URL.createObjectURL(await cloud.getMedia(srcPath)));
-        else throw new Error('pc-only');
-        vid = h('video', { src: url, playsinline: true, loop: true });
-        vid.muted = muted;
-        vid.playbackRate = speeds[spIdx];
-        vid.addEventListener('loadedmetadata', updateRing);
-        vid.addEventListener('timeupdate', updateRing);
-        poster.replaceWith(vid);
-        return vid;
-      } finally {
-        loading = false;
-      }
+        else {
+          const gw = String((window.CHAPTERS_CONFIG && window.CHAPTERS_CONFIG.gateway) || '').replace(/\/+$/, '');
+          let tok = ''; try { tok = JSON.parse(localStorage.getItem('lf_token') || '""'); } catch (ex) {}
+          if (!gw || !tok) throw new Error('pc-only');
+          const qs = new URLSearchParams({ date: e.date || '', time: e.time || '', name: m.name || '' });
+          if (m.tgFileId) qs.set('file_id', m.tgFileId);
+          const r = await fetch(`${gw}/tg/circle?${qs}`, { headers: { Authorization: 'Bearer ' + tok } });
+          if (!r.ok) throw new Error('tg-not-found');
+          url = keep(URL.createObjectURL(await r.blob()));
+        }
+        const v = h('video', { src: url + '#t=0.05', playsinline: true, preload: 'auto' });
+        v.loop = false;
+        v.muted = false;
+        v.addEventListener('loadeddata', () => { circle.classList.add('ready'); updateRing(); });
+        v.addEventListener('timeupdate', updateRing);
+        v.addEventListener('ended', () => {
+          circle.classList.remove('playing');
+          cFg.setAttribute('stroke-dashoffset', String(C));
+          try { v.currentTime = 0.05; } catch (ex) {}
+        });
+        poster.replaceWith(v);
+        vid = v;
+        return v;
+      })();
+      loadingPromise.catch(() => { loadingPromise = null; });
+      return loadingPromise;
     };
 
+    if (!m.thumb && (m.blob || m.full || m.view)) {
+      if ('IntersectionObserver' in window) {
+        const io = new IntersectionObserver(entries => {
+          if (entries.some(en => en.isIntersecting)) {
+            io.disconnect();
+            loadVideo().catch(() => {});
+          }
+        }, { rootMargin: '220px' });
+        io.observe(circle);
+      } else {
+        loadVideo().catch(() => {});
+      }
+    }
+
     circle.onclick = async () => {
+      circle.classList.remove('vc-tap');
+      void circle.offsetWidth;
+      circle.classList.add('vc-tap');
       try {
         const v = await loadVideo();
         if (!v) return;
         if (v.paused) {
+          v.muted = false;
+          if (v.ended || (isFinite(v.duration) && v.currentTime >= v.duration - 0.1)) {
+            v.currentTime = 0;
+          }
           await v.play();
           circle.classList.add('playing');
         } else {
           v.pause();
           circle.classList.remove('playing');
         }
-      } catch (err) {
-        timeBadge.textContent = 'Оригінал на ПК';
-      }
-    };
-
-    muteBtn.onclick = () => {
-      muted = !muted;
-      muteBtn.textContent = muted ? '🔇 Без звуку' : '🔊 Звук';
-      if (vid) vid.muted = muted;
-    };
-
-    spdBtn.onclick = () => {
-      spIdx = (spIdx + 1) % speeds.length;
-      const r = speeds[spIdx];
-      spdBtn.textContent = r + '×';
-      if (vid) vid.playbackRate = r;
+      } catch (err) {}
     };
 
     return wrap;
