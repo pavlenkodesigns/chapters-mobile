@@ -147,7 +147,7 @@ function drawTray() {
     const warn = fileLimitError(it);
     const row = document.createElement('div'); row.className = 'ti' + (warn ? ' warn' : '');
     if (it.kind === 'image') { const im = document.createElement('img'); im.src = it.url; im.alt = ''; row.append(im); }
-    else { const ic = document.createElement('div'); ic.className = 'ic'; ic.textContent = it.kind === 'video' ? 'Відео' : it.kind === 'audio' ? 'Аудіо' : 'Файл'; row.append(ic); }
+    else { const ic = document.createElement('div'); ic.className = 'ic'; ic.textContent = it.kind === 'video' ? (/^circle_/i.test(it.file.name || '') ? 'Кружок' : 'Відео') : it.kind === 'audio' ? 'Аудіо' : 'Файл'; row.append(ic); }
     const sp = document.createElement('span'); sp.textContent = it.file.name || 'файл';
     const sm = document.createElement('small'); sm.textContent = ' · ' + sz(it.file.size); sp.append(sm);
     if (warn) { const tw = document.createElement('small'); tw.className = 'tw'; tw.textContent = warn; sp.append(tw); }
@@ -177,11 +177,13 @@ function openComposer(mode, presetDate) {
   const titles = { note: 'Нова замітка', voice: 'Голосовий запис', media: 'Додати матеріали' };
   $('#comp-title').textContent = titles[mode] || 'Новий запис';
   $('#voice-box').hidden = mode !== 'voice';
+  if ($('#circle-box')) $('#circle-box').hidden = true;
   $('#composer-sheet').hidden = false;
   if (mode === 'note') setTimeout(() => $('#txt').focus(), 50);
 }
 function closeComposer() {
   if (rec) { try { rec.mr.stop(); } catch (e) {} }
+  stopCircleRec(true);
   if ($('#attach-menu')) { $('#attach-menu').hidden = true; $('#battach').setAttribute('aria-expanded', 'false'); }
   $('#composer-sheet').hidden = true;
 }
@@ -226,6 +228,13 @@ if ($('#bmic')) {
     toggleRec();
   };
 }
+if ($('#bcircle')) {
+  $('#bcircle').onclick = () => {
+    $('#voice-box').hidden = true;
+    $('#circle-box').hidden = false;
+    toggleCircleRec();
+  };
+}
 const closeAttach = () => { if ($('#attach-menu')) { $('#attach-menu').hidden = true; $('#battach').setAttribute('aria-expanded', 'false'); } };
 $('#bph').onclick = () => { closeAttach(); $('#iph').click(); };
 $('#bvid').onclick = () => { closeAttach(); $('#ivid').click(); };
@@ -268,6 +277,143 @@ async function toggleRec() {
 }
 $('#brec').onclick = toggleRec;
 
+/* ---------- запис відео-кружечка ---------- */
+const CIRCLE_MAX_SEC = 60;
+const CIRCLE_RING_C = 2 * Math.PI * 103;
+let crec = null, circlePreviewUrl = '', circleFacing = 'user', circleFileIdx = -1;
+
+function setCircleRing(sec) {
+  const frac = Math.min(1, Math.max(0, sec / CIRCLE_MAX_SEC));
+  if ($('#cring')) $('#cring').setAttribute('stroke-dashoffset', String(CIRCLE_RING_C * (1 - frac)));
+  if ($('#ctimer')) $('#ctimer').textContent = `${Math.floor(sec / 60)}:${pad(sec % 60)}`;
+}
+
+function stopCircleStream() {
+  if (crec && crec.stream) {
+    crec.stream.getTracks().forEach(x => x.stop());
+  }
+}
+
+function stopCircleRec(discard) {
+  if (crec) {
+    crec.discard = !!discard;
+    clearInterval(crec.t);
+    try { if (crec.mr && crec.mr.state !== 'inactive') crec.mr.stop(); } catch (e) {}
+    stopCircleStream();
+    if (discard) crec = null;
+  }
+  if (discard) {
+    const cv = $('#cprev');
+    if (cv) { cv.srcObject = null; cv.removeAttribute('src'); cv.controls = false; }
+    if (circlePreviewUrl) { URL.revokeObjectURL(circlePreviewUrl); circlePreviewUrl = ''; }
+    if ($('#bcircle')) $('#bcircle').classList.remove('on');
+    if ($('#crec')) $('#crec').classList.remove('on');
+    if ($('#circle-box')) $('#circle-box').hidden = true;
+    setCircleRing(0);
+  }
+}
+
+async function toggleCircleRec() {
+  if (crec && crec.mr && crec.mr.state === 'recording') {
+    crec.mr.stop();
+    return;
+  }
+  if (!navigator.mediaDevices || !window.MediaRecorder) {
+    toast('Запис кружечків тут недоступний.');
+    if ($('#circle-box')) $('#circle-box').hidden = true;
+    return;
+  }
+  try {
+    if (circlePreviewUrl) { URL.revokeObjectURL(circlePreviewUrl); circlePreviewUrl = ''; }
+    const s = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: circleFacing, width: { ideal: 640 }, height: { ideal: 640 } },
+      audio: true
+    });
+    const cv = $('#cprev');
+    cv.controls = false;
+    cv.muted = true;
+    cv.classList.toggle('mirror', circleFacing === 'user');
+    cv.srcObject = s;
+    cv.play().catch(() => {});
+
+    const candidates = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm'];
+    const mt = candidates.find(t => MediaRecorder.isTypeSupported(t)) || '';
+    const mr = new MediaRecorder(s, mt ? { mimeType: mt } : undefined);
+    const chunks = [];
+    mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    mr.onstop = () => {
+      const wasDiscard = crec && crec.discard;
+      if (crec) clearInterval(crec.t);
+      s.getTracks().forEach(x => x.stop());
+      crec = null;
+      if ($('#crec')) $('#crec').classList.remove('on');
+      if ($('#bcircle')) $('#bcircle').classList.remove('on');
+      if (wasDiscard) return;
+
+      $('#crlab').textContent = 'Перезаписати';
+      const rawType = mr.mimeType || mt || 'video/mp4';
+      const type = rawType.split(';')[0];
+      const ext = type.includes('webm') ? 'webm' : 'mp4';
+      if (chunks.length) {
+        const f = new File(chunks, `circle_${hms(new Date())}.${ext}`, { type });
+        if (circleFileIdx >= 0 && tray[circleFileIdx]) {
+          if (tray[circleFileIdx].url) URL.revokeObjectURL(tray[circleFileIdx].url);
+          tray.splice(circleFileIdx, 1);
+        }
+        circleFileIdx = tray.length;
+        addFiles([f], false);
+        circlePreviewUrl = URL.createObjectURL(f);
+        cv.srcObject = null;
+        cv.classList.remove('mirror');
+        cv.muted = false;
+        cv.controls = true;
+        cv.src = circlePreviewUrl;
+        setCircleRing(0);
+      }
+    };
+    mr.start(250);
+    setCircleRing(0);
+    crec = {
+      mr,
+      stream: s,
+      discard: false,
+      t0: Date.now(),
+      t: setInterval(() => {
+        if (!crec) return;
+        const x = Math.floor((Date.now() - crec.t0) / 1000);
+        setCircleRing(x);
+        $('#crlab').textContent = `Зупинити ${Math.floor(x / 60)}:${pad(x % 60)}`;
+        if (x >= CIRCLE_MAX_SEC && crec.mr.state === 'recording') crec.mr.stop();
+      }, 250)
+    };
+    $('#crec').classList.add('on');
+    if ($('#bcircle')) $('#bcircle').classList.add('on');
+    $('#crlab').textContent = 'Зупинити 0:00';
+  } catch (e) {
+    toast('Немає доступу до камери чи мікрофона. Дозвольте їх у налаштуваннях.');
+    if ($('#circle-box')) $('#circle-box').hidden = true;
+  }
+}
+
+if ($('#crec')) $('#crec').onclick = toggleCircleRec;
+if ($('#cflip')) $('#cflip').onclick = async () => {
+  circleFacing = circleFacing === 'user' ? 'environment' : 'user';
+  if (crec && crec.mr && crec.mr.state === 'recording') {
+    stopCircleRec(true);
+    $('#circle-box').hidden = false;
+  }
+  await toggleCircleRec();
+};
+if ($('#ccancel')) $('#ccancel').onclick = () => {
+  if (circleFileIdx >= 0 && tray[circleFileIdx] && /^circle_/i.test(tray[circleFileIdx].file.name)) {
+    if (tray[circleFileIdx].url) URL.revokeObjectURL(tray[circleFileIdx].url);
+    tray.splice(circleFileIdx, 1);
+    circleFileIdx = -1;
+    drawTray();
+  }
+  stopCircleRec(true);
+};
+
 /* ---------- лайтбокс ---------- */
 $('#lbx').onclick = () => { $('#lightbox').hidden = true; };
 $('#lightbox').onclick = e => { if (e.target.id === 'lightbox') $('#lightbox').hidden = true; };
@@ -280,7 +426,7 @@ async function filePart(it, caption, date, mode, i) {
     if (mode === 'compressed' && e !== 'gif') {
       try { const b = await Promise.race([compress(f), new Promise((_, rj) => setTimeout(() => rj(new Error('timeout')), 15000))]); if (b.size <= TG_MAX_PHOTO) { blob = b; type = 'image/jpeg'; name = name.replace(/\.[^.]+$/, '') + '.jpg'; kind = 'photo'; } } catch (x) {}
     }
-  } else if (it.kind === 'video') { if (type === 'video/mp4' || e === 'mp4' || e === 'm4v') { kind = 'video'; type = 'video/mp4'; } }
+  } else if (it.kind === 'video') { if (type === 'video/mp4' || e === 'mp4' || e === 'm4v') { kind = 'video'; type = 'video/mp4'; } else if (e === 'webm' && /^circle_/i.test(name)) { kind = 'video'; type = 'video/webm'; } }
   else if (it.kind === 'audio') { if (['m4a', 'mp3', 'mp4'].includes(e) || /audio\/(mp4|mpeg|x-m4a)/.test(type)) kind = 'audio'; }
   const fd = $('#fdate').checked && f.lastModified ? isoDay(new Date(f.lastModified)) : date;
   return { rid: uid(), kind, name, type, blob, size: blob.size, caption: caption || '', date: fd && fd !== isoDay(new Date()) ? fd : null, status: 'wait', error: '' };
@@ -542,7 +688,7 @@ function initCloud() {
     openComposer: d => openComposer('note', d),
     onOpenDay: () => showNav('arch')
   });
-  let prev = '', prevFolder = '', prevOnline = null;
+  let prev = '';
   const apply = s => {
     const out = s.status === 'signed_out' || s.status === 'signing_in';
     $('#gate').hidden = !out;
@@ -552,8 +698,8 @@ function initCloud() {
     if (!out && (prev === '' || prev === 'signed_out' || prev === 'signing_in')) {
       cloudViewRef.show();
     }
-    if (prev !== s.status || prevFolder !== s.folder || prevOnline !== s.online) { refreshBanner(); ping(); }
-    prev = s.status; prevFolder = s.folder; prevOnline = s.online;
+    if (prev !== s.status) { refreshBanner(); ping(); }
+    prev = s.status;
     $('#dest').value = ls.get('lf_dest', 'drive');
     $('#cloudline').textContent = s.status === 'ok' ? `Підключено: ${s.email || 'Google Drive'}` : s.status === 'expired' ? 'Сесія завершилась — увійдіть у розділі «Архів».' : 'Не підключено. Увійдіть у розділі «Архів».';
     const q = s.quota;
@@ -581,10 +727,7 @@ function initCloud() {
   $('#sync-now').onclick = doManualSync;
   $('#dest').onchange = e => { ls.set('lf_dest', e.target.value); refreshBanner(); ping(); drawTray(); toast(e.target.value === 'drive' ? 'Нові записи йдуть у Google Drive.' : 'Нові записи йдуть у Telegram.'); };
   $('#crev').onclick = () => { if (confirm('Вийти й відкликати доступ до Google Drive?')) CLOUD.signOut({ revoke: true }); };
-  CLOUD.init().then(apply).catch(err => {
-    $('#gate').hidden = false;
-    banner((err && err.message) || 'Не вдалося ініціалізувати Google Drive.', () => CLOUD.init().then(apply).catch(() => {}), 'Повторити');
-  });
+  CLOUD.init().then(apply);
   addEventListener('online', () => { CLOUD.setOnline(true); CLOUD.flush(); CLOUD.refresh().then(() => cloudViewRef.refresh()).catch(() => {}); });
   addEventListener('offline', () => CLOUD.setOnline(false));
   document.addEventListener('visibilitychange', () => { if (!document.hidden && CLOUD.isSignedIn()) { CLOUD.flush(); CLOUD.refresh().then(() => cloudViewRef.refresh()).catch(() => {}); } });
