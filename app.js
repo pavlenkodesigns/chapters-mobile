@@ -248,18 +248,90 @@ $('#bfi').onclick = () => { closeAttach(); $('#ifi').click(); };
   };
 });
 
+/* ---------- обробка голосу (шумодав + фільтр + компресор) ---------- */
+const VOICE_AUDIO_OPTS = {
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+  channelCount: 1,
+  sampleRate: { ideal: 48000 }
+};
+
+async function createVoiceChain(rawStream) {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  const tracks = rawStream && rawStream.getAudioTracks ? rawStream.getAudioTracks() : [];
+  if (!AC || !tracks.length) return { stream: rawStream, close: () => {} };
+  let ctx = null, src = null;
+  try {
+    try { ctx = new AC({ sampleRate: 48000 }); } catch (e) { ctx = new AC(); }
+    if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
+    src = ctx.createMediaStreamSource(new MediaStream(tracks));
+
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 95;
+    hp.Q.value = 0.7;
+
+    const lowMid = ctx.createBiquadFilter();
+    lowMid.type = 'peaking';
+    lowMid.frequency.value = 260;
+    lowMid.Q.value = 1.0;
+    lowMid.gain.value = -2.5;
+
+    const presence = ctx.createBiquadFilter();
+    presence.type = 'peaking';
+    presence.frequency.value = 3000;
+    presence.Q.value = 0.9;
+    presence.gain.value = 3.5;
+
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -22;
+    comp.knee.value = 12;
+    comp.ratio.value = 4;
+    comp.attack.value = 0.003;
+    comp.release.value = 0.18;
+
+    const gain = ctx.createGain();
+    gain.gain.value = 1.3;
+
+    const dest = ctx.createMediaStreamDestination();
+    src.connect(hp);
+    hp.connect(lowMid);
+    lowMid.connect(presence);
+    presence.connect(comp);
+    comp.connect(gain);
+    gain.connect(dest);
+
+    return {
+      stream: dest.stream,
+      close: () => {
+        try { src.disconnect(); } catch (e) {}
+        try { ctx.close(); } catch (e) {}
+      }
+    };
+  } catch (e) {
+    if (ctx) try { ctx.close(); } catch (ex) {}
+    return { stream: rawStream, close: () => {} };
+  }
+}
+
 /* ---------- голос з прослуховуванням перед збереженням ---------- */
 let rec = null, voicePreviewUrl = '';
 async function toggleRec() {
   if (rec) { rec.mr.stop(); return; }
   if (!navigator.mediaDevices || !window.MediaRecorder) { toast('Запис голосу тут недоступний.'); return; }
   try {
-    const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const s = await navigator.mediaDevices.getUserMedia({ audio: VOICE_AUDIO_OPTS });
+    const chain = await createVoiceChain(s);
     const mt = MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : (MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '');
-    const mr = new MediaRecorder(s, mt ? { mimeType: mt } : undefined), chunks = [];
+    const opts = Object.assign({ audioBitsPerSecond: 128000 }, mt ? { mimeType: mt } : {});
+    let mr;
+    try { mr = new MediaRecorder(chain.stream, opts); }
+    catch (e) { mr = new MediaRecorder(chain.stream, mt ? { mimeType: mt } : undefined); }
+    const chunks = [];
     mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
     mr.onstop = () => {
-      clearInterval(rec.t); s.getTracks().forEach(x => x.stop());
+      clearInterval(rec.t); chain.close(); s.getTracks().forEach(x => x.stop());
       const type = mr.mimeType || mt || 'audio/mp4', ext = type.includes('webm') ? 'webm' : 'm4a';
       rec = null; $('#brec').classList.remove('on'); if ($('#bmic')) $('#bmic').classList.remove('on'); $('#rlab').textContent = 'Перезаписати голос';
       if (chunks.length) {
@@ -289,8 +361,9 @@ function setCircleRing(sec) {
 }
 
 function stopCircleStream() {
-  if (crec && crec.stream) {
-    crec.stream.getTracks().forEach(x => x.stop());
+  if (crec) {
+    if (crec.chain) crec.chain.close();
+    if (crec.stream) crec.stream.getTracks().forEach(x => x.stop());
   }
 }
 
@@ -330,8 +403,10 @@ async function toggleCircleRec() {
     if (circlePreviewUrl) { URL.revokeObjectURL(circlePreviewUrl); circlePreviewUrl = ''; }
     const s = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: circleFacing, width: { ideal: 480 }, height: { ideal: 480 } },
-      audio: true
+      audio: VOICE_AUDIO_OPTS
     });
+    const chain = await createVoiceChain(s);
+    const recStream = new MediaStream([...s.getVideoTracks(), ...chain.stream.getAudioTracks()]);
 
     const cv = $('#cprev');
     cv.controls = false;
@@ -345,12 +420,16 @@ async function toggleCircleRec() {
 
     const candidates = ['video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm'];
     const mt = candidates.find(t => MediaRecorder.isTypeSupported(t)) || '';
-    const mr = new MediaRecorder(s, mt ? { mimeType: mt } : undefined);
+    const opts = Object.assign({ audioBitsPerSecond: 128000 }, mt ? { mimeType: mt } : {});
+    let mr;
+    try { mr = new MediaRecorder(recStream, opts); }
+    catch (e) { mr = new MediaRecorder(recStream, mt ? { mimeType: mt } : undefined); }
     const chunks = [];
     mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
     mr.onstop = () => {
       const wasDiscard = crec && crec.discard;
       if (crec) clearInterval(crec.t);
+      chain.close();
       s.getTracks().forEach(x => x.stop());
       crec = null;
       if ($('#crec')) $('#crec').classList.remove('on');
@@ -386,6 +465,7 @@ async function toggleCircleRec() {
     crec = {
       mr,
       stream: s,
+      chain,
       discard: false,
       t0: Date.now(),
       t: setInterval(() => {
