@@ -306,10 +306,10 @@ async function saveDrive(text, files) {
     await CLOUD.saveEntry({ date: $('#day').value || isoDay(new Date()), text, files: files.map(x => x.file), useFileDate: $('#fdate').checked });
     resetComposerState(files);
     const cs = CLOUD.state();
-    if (cs.status === 'signed_out') toast('Збережено на пристрої. Увійдіть у Google Drive, щоб надіслати.');
-    else if (cs.status === 'expired') toast('Збережено на пристрої. Сесія Google завершилась — увійдіть знову.');
-    else if (!navigator.onLine || !cs.online) toast('Збережено на пристрої. Піде в Google Drive, щойно буде мережа.');
-    else toast('Збережено в архів.');
+    if (cs.status === 'signed_out') toast('Збережено на телефоні. Увійдіть у Google Drive, щоб надіслати.');
+    else if (cs.status === 'expired') toast('Збережено на телефоні. Сесія Google завершилась — увійдіть знову.');
+    else if (!navigator.onLine || !cs.online) toast('Збережено на телефоні. Піде в Google Drive, щойно буде мережа.');
+    else toast('Збережено на телефоні. Надсилається в Google Drive…');
     refreshBanner();
     await render();
     if (cloudViewRef) cloudViewRef.show();
@@ -385,14 +385,14 @@ function tgStatus(e) {
   return { icon: '✓', text: 'Успішно збережено в Telegram', kind: 'done' };
 }
 function driveStatus(x) {
-  if (x.state === 'sending') return { icon: '↻', text: 'Надсилається…', kind: 'sending' };
+  if (x.state === 'sending') return { icon: '↻', text: 'Надсилається в Google Drive…', kind: 'sending' };
   if (x.state === 'failed') return { icon: '⚠️', text: 'Помилка відправки', kind: 'fail' };
   if (x.state === 'queued') {
     const cs = CLOUD ? CLOUD.state() : { status: 'signed_out', online: false };
     const saved = !navigator.onLine || !cs.online || cs.status !== 'ok';
-    return { icon: saved ? '💾' : '⏳', text: saved ? 'Збережено на пристрої' : 'Очікує відправки', kind: 'wait' };
+    return { icon: saved ? '💾' : '⏳', text: saved ? 'Збережено на телефоні' : 'Збережено на телефоні (очікує відправки)', kind: 'wait' };
   }
-  return { icon: '✓', text: 'Успішно збережено в Google Drive', kind: 'done' };
+  return { icon: '☁️', text: 'Відправлено в Google Drive (чекає на ПК)', kind: 'done' };
 }
 async function render() {
   const tgAll = (await dbAll()).map(e => ({ src: 'tg', created: e.created, raw: e }));
