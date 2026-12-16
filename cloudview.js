@@ -1,3 +1,53 @@
+/* Локальний кеш записаних кружечків (щоб не зникали після відправки в transit/ і обробки ПК) */
+(function () {
+  const DB = 'chapters_circles', ST = 'circles', MAX = 60;
+  let dbp = null;
+  const open = () => dbp || (dbp = new Promise((res, rej) => {
+    if (!window.indexedDB) return rej(new Error('no-idb'));
+    const r = indexedDB.open(DB, 1);
+    r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains(ST)) r.result.createObjectStore(ST, { keyPath: 'name' }); };
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  }));
+  window.CSCircleCache = {
+    async put(name, blob) {
+      if (!name || !blob) return;
+      const db = await open();
+      await new Promise((res, rej) => {
+        const tx = db.transaction(ST, 'readwrite');
+        tx.objectStore(ST).put({ name, blob, t: Date.now() });
+        tx.oncomplete = () => res();
+        tx.onerror = () => rej(tx.error);
+      });
+      const all = await new Promise((res) => {
+        const tx = db.transaction(ST, 'readonly');
+        const rq = tx.objectStore(ST).getAll();
+        rq.onsuccess = () => res(rq.result || []);
+        rq.onerror = () => res([]);
+      });
+      if (all.length > MAX) {
+        all.sort((a, b) => (a.t || 0) - (b.t || 0));
+        const drop = all.slice(0, all.length - MAX);
+        const tx = db.transaction(ST, 'readwrite');
+        const st = tx.objectStore(ST);
+        drop.forEach(x => st.delete(x.name));
+      }
+    },
+    async get(name) {
+      if (!name) return null;
+      try {
+        const db = await open();
+        return await new Promise((res) => {
+          const tx = db.transaction(ST, 'readonly');
+          const rq = tx.objectStore(ST).get(name);
+          rq.onsuccess = () => res(rq.result ? rq.result.blob : null);
+          rq.onerror = () => res(null);
+        });
+      } catch (e) { return null; }
+    }
+  };
+})();
+
 /* Екрани «Архів» (Хронологія + День), «Chapters» і «Пошук». Працює через провайдера (cloud). Весь текст через textContent. */
 (function () {
 'use strict';
@@ -200,7 +250,9 @@ function mount(a) {
       loadingPromise = (async () => {
         const srcPath = m.full || m.view;
         let url = '';
+        const cachedBlob = !m.blob && m.name && window.CSCircleCache ? await window.CSCircleCache.get(m.name) : null;
         if (m.blob) url = keep(URL.createObjectURL(m.blob));
+        else if (cachedBlob) url = keep(URL.createObjectURL(cachedBlob));
         else if (srcPath) url = keep(URL.createObjectURL(await cloud.getMedia(srcPath)));
         else {
           const gw = String((window.CHAPTERS_CONFIG && window.CHAPTERS_CONFIG.gateway) || '').replace(/\/+$/, '');
@@ -236,7 +288,7 @@ function mount(a) {
       return loadingPromise;
     };
 
-    if (!m.thumb && (m.blob || m.full || m.view)) {
+    if (!m.thumb) {
       if ('IntersectionObserver' in window) {
         const io = new IntersectionObserver(entries => {
           if (entries.some(en => en.isIntersecting)) {
