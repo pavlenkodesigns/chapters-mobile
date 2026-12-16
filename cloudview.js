@@ -455,8 +455,53 @@ function mount(a) {
   }
 
   /* ---------- 1. ХРОНОЛОГІЯ (головний режим Архіву) ---------- */
+  const TL_SNAP_KEY = 'cs_tl_snap_v1';
   let tlDates = [], tlCursor = 0, tlBusy = false, tlLastY = null, tlLastM = null, tlObs = null;
+  let tlLoaded = false, tlDirty = false, tlSig = '';
   const TL_BATCH = 7;
+
+  function makeDaySection(dateStr, entries) {
+    const frag = document.createDocumentFragment();
+    const y = +dateStr.slice(0, 4), m = +dateStr.slice(5, 7);
+    if (y !== tlLastY) { frag.append(h('div', { class: 'tl-year', text: String(y) })); tlLastY = y; tlLastM = null; }
+    if (m !== tlLastM) { frag.append(h('div', { class: 'tl-month', text: MN[m - 1] })); tlLastM = m; }
+    const dt = new Date(dateStr + 'T12:00');
+    const dayBox = h('section', { class: 'tl-day' },
+      h('div', { class: 'tl-dh' },
+        h('button', {
+          class: 'tl-date-btn',
+          type: 'button',
+          text: dt.toLocaleDateString('uk-UA', { day: 'numeric', month: 'long', weekday: 'short' }),
+          onclick: () => openDayMode(dateStr)
+        })
+      )
+    );
+    entries.forEach(e => dayBox.append(entryEl(e, () => { tlDirty = true; drawTimeline(false); })));
+    frag.append(dayBox);
+    return frag;
+  }
+
+  function snapSig(dates, dayDocs) {
+    const dPart = (dates || []).slice(0, 30).map(x => `${x.date}:${x.count}`).join(',');
+    const ePart = (dayDocs || []).map(d => (d.entries || []).map(e => `${e.id}:${e.updated_at || ''}:${e.pending || ''}`).join(';')).join('|');
+    return `${dPart}#${ePart}`;
+  }
+
+  function saveTlSnap(dates, dayDocs) {
+    try {
+      const lite = dayDocs.map(d => ({
+        date: d.date,
+        entries: (d.entries || []).map(e => Object.assign({}, e, {
+          media: (e.media || []).map(m => Object.assign({}, m, { blob: null }))
+        }))
+      }));
+      localStorage.setItem(TL_SNAP_KEY, JSON.stringify({ dates, days: lite }));
+    } catch (e) {}
+  }
+
+  function readTlSnap() {
+    try { return JSON.parse(localStorage.getItem(TL_SNAP_KEY) || 'null'); } catch (e) { return null; }
+  }
 
   async function loadMoreTimeline() {
     if (tlBusy || tlCursor >= tlDates.length) return;
@@ -466,28 +511,13 @@ function mount(a) {
     try {
       const slice = tlDates.slice(tlCursor, tlCursor + TL_BATCH);
       tlCursor += slice.length;
+      const results = await Promise.all(slice.map(item => cloud.getDay(item.date).catch(() => ({ date: item.date, entries: [] }))));
       const frag = document.createDocumentFragment();
-      for (const item of slice) {
-        const d = await cloud.getDay(item.date);
+      results.forEach((d, idx) => {
         const visible = (d.entries || []).filter(e => !isDeletedLocal(e.id));
-        if (!visible.length) continue;
-        const y = +item.date.slice(0, 4), m = +item.date.slice(5, 7);
-        if (y !== tlLastY) { frag.append(h('div', { class: 'tl-year', text: String(y) })); tlLastY = y; tlLastM = null; }
-        if (m !== tlLastM) { frag.append(h('div', { class: 'tl-month', text: MN[m - 1] })); tlLastM = m; }
-        const dt = new Date(item.date + 'T12:00');
-        const dayBox = h('section', { class: 'tl-day' },
-          h('div', { class: 'tl-dh' },
-            h('button', {
-              class: 'tl-date-btn',
-              type: 'button',
-              text: dt.toLocaleDateString('uk-UA', { day: 'numeric', month: 'long', weekday: 'short' }),
-              onclick: () => openDayMode(item.date)
-            })
-          )
-        );
-        visible.forEach(e => dayBox.append(entryEl(e, () => drawTimeline(false))));
-        frag.append(dayBox);
-      }
+        if (!visible.length) return;
+        frag.append(makeDaySection(slice[idx].date, visible));
+      });
       if (sent) a.timeline.insertBefore(frag, sent); else a.timeline.append(frag);
       if (sent) sent.hidden = tlCursor >= tlDates.length;
     } finally {
@@ -495,8 +525,36 @@ function mount(a) {
     }
   }
 
+  function mountSentinel() {
+    if (tlObs) { tlObs.disconnect(); tlObs = null; }
+    const sent = h('div', { id: 'tl-sentinel', class: 'tl-loader', hidden: tlCursor >= tlDates.length }, h('span', { class: 'spinner', 'aria-label': 'Завантаження' }));
+    a.timeline.append(sent);
+    if ('IntersectionObserver' in window) {
+      tlObs = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) loadMoreTimeline(); }, { rootMargin: '350px' });
+      tlObs.observe(sent);
+    }
+  }
+
   async function drawTimeline(force) {
     if (tlObs) { tlObs.disconnect(); tlObs = null; }
+    const snap = !force && !tlLoaded ? readTlSnap() : null;
+    if (snap && snap.dates && snap.dates.length && snap.days && snap.days.length) {
+      freeUrls();
+      a.timeline.textContent = '';
+      tlLastY = null; tlLastM = null;
+      tlDates = snap.dates;
+      tlCursor = Math.min(TL_BATCH, tlDates.length);
+      snap.days.forEach(d => {
+        const visible = (d.entries || []).filter(e => !isDeletedLocal(e.id));
+        if (visible.length) a.timeline.append(makeDaySection(d.date, visible));
+      });
+      tlSig = snapSig(tlDates, snap.days);
+      tlLoaded = true; tlDirty = false;
+      mountSentinel();
+      syncTimelineQuiet(false);
+      return;
+    }
+
     freeUrls();
     a.timeline.textContent = '';
     tlLastY = null; tlLastM = null; tlCursor = 0;
@@ -506,15 +564,53 @@ function mount(a) {
     initLoader.remove();
     tlDates = ld.dates || [];
     if (!tlDates.length) {
+      tlLoaded = true; tlDirty = false; tlSig = '';
       a.timeline.append(h('p', { class: 'empty', text: ld.error ? ld.error.msg : 'В архіві ще немає записів. Натисніть «+», щоб додати перший спогад.' }));
       return;
     }
-    const sent = h('div', { id: 'tl-sentinel', class: 'tl-loader' }, h('span', { class: 'spinner', 'aria-label': 'Завантаження' }));
-    a.timeline.append(sent);
-    await loadMoreTimeline();
-    if ('IntersectionObserver' in window) {
-      tlObs = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) loadMoreTimeline(); }, { rootMargin: '350px' });
-      tlObs.observe(sent);
+    const firstSlice = tlDates.slice(0, TL_BATCH);
+    const firstDocs = await Promise.all(firstSlice.map(item => cloud.getDay(item.date, { force }).catch(() => ({ date: item.date, entries: [] }))));
+    tlCursor = firstSlice.length;
+    firstDocs.forEach((d, idx) => {
+      const visible = (d.entries || []).filter(e => !isDeletedLocal(e.id));
+      if (visible.length) a.timeline.append(makeDaySection(firstSlice[idx].date, visible));
+    });
+    tlSig = snapSig(tlDates, firstDocs);
+    saveTlSnap(tlDates, firstDocs.map((d, idx) => ({ date: firstSlice[idx].date, entries: d.entries || [] })));
+    tlLoaded = true; tlDirty = false;
+    mountSentinel();
+  }
+
+  let quietBusy = false;
+  async function syncTimelineQuiet(force) {
+    if (quietBusy || !tlLoaded) return;
+    quietBusy = true;
+    try {
+      const ld = await cloud.listDates({ force: !!force });
+      const freshDates = ld.dates || [];
+      if (!freshDates.length) return;
+      const firstSlice = freshDates.slice(0, TL_BATCH);
+      const firstDocs = await Promise.all(firstSlice.map(item => cloud.getDay(item.date, { force: !!force }).catch(() => ({ date: item.date, entries: [] }))));
+      const newSig = snapSig(freshDates, firstDocs);
+      const mapped = firstDocs.map((d, idx) => ({ date: firstSlice[idx].date, entries: d.entries || [] }));
+      saveTlSnap(freshDates, mapped);
+      if (newSig !== tlSig) {
+        if (tlObs) { tlObs.disconnect(); tlObs = null; }
+        freeUrls();
+        a.timeline.textContent = '';
+        tlLastY = null; tlLastM = null;
+        tlDates = freshDates;
+        tlCursor = firstSlice.length;
+        mapped.forEach(d => {
+          const visible = (d.entries || []).filter(e => !isDeletedLocal(e.id));
+          if (visible.length) a.timeline.append(makeDaySection(d.date, visible));
+        });
+        tlSig = newSig;
+        tlDirty = false;
+        mountSentinel();
+      }
+    } finally {
+      quietBusy = false;
     }
   }
 
@@ -564,7 +660,7 @@ function mount(a) {
     if (d.stale) day.append(h('p', { class: 'cnote', text: 'Показано збережену копію, свіжих даних немає.' }));
     if (d.error && !dayEntries.length && !d.stale) day.append(h('p', { class: 'cnote', text: d.error.msg }));
     if (!dayEntries.length && !d.error) day.append(h('p', { class: 'empty', text: 'У цей день записів немає.' }));
-    dayEntries.forEach(e => day.append(entryEl(e, () => drawDay())));
+    dayEntries.forEach(e => day.append(entryEl(e, () => { tlDirty = true; drawDay(); })));
     const f = day.querySelector('.focus'); if (f && f.scrollIntoView) f.scrollIntoView({ block: 'center' });
   }
 
@@ -573,8 +669,12 @@ function mount(a) {
     a.modes.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m === m));
     a.timeline.hidden = m !== 'timeline';
     a.archive.hidden = m !== 'day';
-    if (m === 'timeline') drawTimeline();
-    else { drawCal(); drawDay(); }
+    if (m === 'timeline') {
+      if (!tlLoaded || tlDirty) drawTimeline(false);
+    } else {
+      drawCal();
+      drawDay();
+    }
   }
   function openDayMode(date, id) {
     sel = date; focusId = id || null;
@@ -759,7 +859,10 @@ function mount(a) {
 
   return {
     show: () => { setMode(mode); drawChapters(); },
+    invalidate: () => { tlDirty = true; },
+    syncQuiet: () => syncTimelineQuiet(false),
     refresh: async () => {
+      tlDirty = true;
       if (mode === 'timeline') await drawTimeline(true);
       else { await drawCal(true); await drawDay(true); }
       await drawChapters();
