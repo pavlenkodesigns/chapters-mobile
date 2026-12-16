@@ -196,9 +196,15 @@ function mount(a) {
           if (!r.ok) throw new Error('tg-not-found');
           url = keep(URL.createObjectURL(await r.blob()));
         }
-        const v = h('video', { src: url + '#t=0.05', playsinline: true, preload: 'auto' });
+        const v = h('video', { src: url, playsinline: true, preload: 'metadata' });
         v.loop = false;
         v.muted = false;
+        v.addEventListener('loadedmetadata', () => {
+          if (v.currentTime === 0 && isFinite(v.duration) && v.duration > 0.1) {
+            try { v.currentTime = 0.05; } catch (ex) {}
+          }
+          updateRing();
+        });
         v.addEventListener('loadeddata', () => { circle.classList.add('ready'); updateRing(); });
         v.addEventListener('timeupdate', updateRing);
         v.addEventListener('ended', () => {
