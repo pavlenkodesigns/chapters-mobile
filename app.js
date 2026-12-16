@@ -182,10 +182,11 @@ function openComposer(mode, presetDate) {
 }
 function closeComposer() {
   if (rec) { try { rec.mr.stop(); } catch (e) {} }
+  if ($('#attach-menu')) { $('#attach-menu').hidden = true; $('#battach').setAttribute('aria-expanded', 'false'); }
   $('#composer-sheet').hidden = true;
 }
 
-$('#fab-add').onclick = () => { $('#add-menu').hidden = false; };
+$('#fab-add').onclick = () => openComposer('note');
 $('#amx').onclick = () => { $('#add-menu').hidden = true; };
 $('#add-menu').onclick = e => { if (e.target.id === 'add-menu') $('#add-menu').hidden = true; };
 $('#cmx').onclick = closeComposer;
@@ -204,10 +205,32 @@ document.querySelectorAll('#add-menu [data-add]').forEach(btn => {
   };
 });
 
-$('#bph').onclick = () => $('#iph').click();
-$('#bvid').onclick = () => $('#ivid').click();
-$('#baud').onclick = () => $('#iaud').click();
-$('#bfi').onclick = () => $('#ifi').click();
+if ($('#battach')) {
+  $('#battach').onclick = e => {
+    e.stopPropagation();
+    const m = $('#attach-menu'), open = m.hidden;
+    m.hidden = !open;
+    $('#battach').setAttribute('aria-expanded', String(open));
+  };
+  document.addEventListener('click', e => {
+    const m = $('#attach-menu');
+    if (m && !m.hidden && !e.target.closest('.attach-wrap')) {
+      m.hidden = true;
+      $('#battach').setAttribute('aria-expanded', 'false');
+    }
+  });
+}
+if ($('#bmic')) {
+  $('#bmic').onclick = () => {
+    $('#voice-box').hidden = false;
+    toggleRec();
+  };
+}
+const closeAttach = () => { if ($('#attach-menu')) { $('#attach-menu').hidden = true; $('#battach').setAttribute('aria-expanded', 'false'); } };
+$('#bph').onclick = () => { closeAttach(); $('#iph').click(); };
+$('#bvid').onclick = () => { closeAttach(); $('#ivid').click(); };
+$('#baud').onclick = () => { closeAttach(); $('#iaud').click(); };
+$('#bfi').onclick = () => { closeAttach(); $('#ifi').click(); };
 ['#iph', '#ivid', '#iaud', '#ifi'].forEach(s => {
   $(s).onchange = e => {
     const files = Array.from(e.target.files);
@@ -229,7 +252,7 @@ async function toggleRec() {
     mr.onstop = () => {
       clearInterval(rec.t); s.getTracks().forEach(x => x.stop());
       const type = mr.mimeType || mt || 'audio/mp4', ext = type.includes('webm') ? 'webm' : 'm4a';
-      rec = null; $('#brec').classList.remove('on'); $('#rlab').textContent = 'Перезаписати голос';
+      rec = null; $('#brec').classList.remove('on'); if ($('#bmic')) $('#bmic').classList.remove('on'); $('#rlab').textContent = 'Перезаписати голос';
       if (chunks.length) {
         const f = new File(chunks, `voice_${hms(new Date())}.${ext}`, { type });
         if (voicePreviewUrl) URL.revokeObjectURL(voicePreviewUrl);
@@ -240,7 +263,7 @@ async function toggleRec() {
     };
     mr.start();
     rec = { mr, t0: Date.now(), t: setInterval(() => { const x = Math.floor((Date.now() - rec.t0) / 1000); $('#rlab').textContent = `Зупинити ${Math.floor(x / 60)}:${pad(x % 60)}`; }, 500) };
-    $('#brec').classList.add('on'); $('#rlab').textContent = 'Зупинити 0:00';
+    $('#brec').classList.add('on'); if ($('#bmic')) $('#bmic').classList.add('on'); $('#rlab').textContent = 'Зупинити 0:00';
   } catch (e) { toast('Немає доступу до мікрофона. Дозвольте його в налаштуваннях.'); }
 }
 $('#brec').onclick = toggleRec;
