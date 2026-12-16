@@ -14,47 +14,239 @@ const isoDay = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate
 const addDays = (ds, delta) => { const d = new Date(ds + 'T12:00'); d.setDate(d.getDate() + delta); return isoDay(d); };
 const MN = ['Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень', 'Липень', 'Серпень', 'Вересень', 'Жовтень', 'Листопад', 'Грудень'];
 const escHtml = s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const MAX_EXPORT_BYTES = 25 * 1024 * 1024;
-const blobToDataUrl = b => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error); fr.readAsDataURL(b); });
 
 function mount(a) {
   const cloud = a.cloud, T = new Date(), today = isoDay(T);
-  let mode = 'timeline';
+  let mode = 'timeline'; // за замовчуванням: «Хронологія»
   let V = { y: T.getFullYear(), m: T.getMonth() + 1 }, sel = today, urls = [], focusId = null;
-  let lbUrl = null, dayGen = 0, calGen = 0;
 
-  const keep = (u, list) => { (list || urls).push(u); return u; };
-  const freeUrls = (list) => { const arr = list || urls; arr.forEach(u => URL.revokeObjectURL(u)); arr.length = 0; };
+  const keep = u => { urls.push(u); return u; };
+  const freeUrls = () => { urls.forEach(u => URL.revokeObjectURL(u)); urls = []; };
 
-  function closeLightbox() {
-    const lb = document.querySelector('#lightbox');
-    if (lb) lb.hidden = true;
-    if (lbUrl) { URL.revokeObjectURL(lbUrl); lbUrl = null; }
-  }
-  function openLightbox(blobOrUrl, cap) {
+  function openLightbox(src, cap) {
     const lb = document.querySelector('#lightbox'), body = document.querySelector('#lb-body'), capEl = document.querySelector('#lb-cap');
     if (!lb || !body) return;
-    if (lbUrl) { URL.revokeObjectURL(lbUrl); lbUrl = null; }
-    let src = '';
-    if (blobOrUrl instanceof Blob) { lbUrl = URL.createObjectURL(blobOrUrl); src = lbUrl; }
-    else src = String(blobOrUrl || '');
     body.textContent = '';
     body.append(h('img', { src, alt: '' }));
     if (capEl) capEl.textContent = cap || '';
     lb.hidden = false;
   }
-  const lbx = document.querySelector('#lbx'), lbEl = document.querySelector('#lightbox');
-  if (lbx) lbx.onclick = closeLightbox;
-  if (lbEl) lbEl.onclick = e => { if (e.target === lbEl) closeLightbox(); };
 
-  /* ---------- рендер картки запису ---------- */
-  function mediaEl(m, e, compactMulti, urlList) {
+  const fmtSec = sec => {
+    if (!isFinite(sec) || sec < 0) return '0:00';
+    const s = Math.floor(sec), m = Math.floor(s / 60);
+    return `${m}:${pad(s % 60)}`;
+  };
+  const svgIcon = (d, size = 18) => {
+    const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('width', String(size)); s.setAttribute('height', String(size));
+    s.setAttribute('fill', 'currentColor'); s.setAttribute('aria-hidden', 'true');
+    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    p.setAttribute('d', d); s.append(p); return s;
+  };
+  const PLAY_D = 'M8 5.14v14l11-7-11-7z', PAUSE_D = 'M6 5h4v14H6zm8 0h4v14h-4z';
+
+  function voicePlayerEl(m, e) {
+    const speeds = [1, 1.2, 1.5, 2];
+    let spIdx = 0, audio = null, loading = false, dur = m.duration || 0;
+    const box = h('div', { class: 'vp' });
+    const playBtn = h('button', { class: 'vp-play', type: 'button', 'aria-label': 'Відтворити' }, svgIcon(PLAY_D, 16));
+    const wave = h('div', { class: 'vp-wave', 'aria-label': 'Перемотка голосового' });
+    const seedStr = String(m.id || m.name || 'voice');
+    let seed = 0; for (let i = 0; i < seedStr.length; i++) seed = (seed * 31 + seedStr.charCodeAt(i)) >>> 0;
+    const bars = [];
+    for (let i = 0; i < 34; i++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const pct = 24 + (seed % 76);
+      const bar = h('span', { class: 'vp-bar' });
+      bar.style.height = pct + '%';
+      bars.push(bar);
+      wave.append(bar);
+    }
+    const timeEl = h('span', { text: dur ? `0:00 / ${fmtSec(dur)}` : '0:00' });
+    const spdBtn = h('button', { class: 'vp-spd', type: 'button', text: '1×' });
+    const mid = h('div', { class: 'vp-mid' }, wave, h('div', { class: 'vp-foot' }, timeEl, spdBtn));
+    box.append(playBtn, mid);
+
+    const paint = () => {
+      const cur = audio ? audio.currentTime : 0;
+      const total = (audio && isFinite(audio.duration) && audio.duration > 0) ? audio.duration : dur;
+      const frac = total > 0 ? Math.min(1, Math.max(0, cur / total)) : 0;
+      const activeCount = Math.round(frac * bars.length);
+      bars.forEach((b, i) => b.classList.toggle('on', i < activeCount));
+      timeEl.textContent = total > 0 ? `${fmtSec(cur)} / ${fmtSec(total)}` : fmtSec(cur);
+    };
+
+    const ensureAudio = async () => {
+      if (audio) return audio;
+      if (loading) return null;
+      loading = true; playBtn.disabled = true;
+      try {
+        let src = '';
+        if (m.blob) src = keep(URL.createObjectURL(m.blob));
+        else if (m.full) src = keep(URL.createObjectURL(await cloud.getMedia(m.full)));
+        else throw new Error('no-src');
+        audio = new Audio(src);
+        audio.playbackRate = speeds[spIdx];
+        audio.addEventListener('loadedmetadata', paint);
+        audio.addEventListener('timeupdate', paint);
+        audio.addEventListener('ended', () => {
+          playBtn.textContent = ''; playBtn.append(svgIcon(PLAY_D, 16));
+          paint();
+        });
+        return audio;
+      } finally {
+        loading = false; playBtn.disabled = false;
+      }
+    };
+
+    playBtn.onclick = async () => {
+      try {
+        const a = await ensureAudio();
+        if (!a) return;
+        if (a.paused) {
+          await a.play();
+          playBtn.textContent = ''; playBtn.append(svgIcon(PAUSE_D, 16));
+        } else {
+          a.pause();
+          playBtn.textContent = ''; playBtn.append(svgIcon(PLAY_D, 16));
+        }
+      } catch (err) {
+        timeEl.textContent = e.pending ? 'Очікує відправки' : 'Аудіо недоступне';
+      }
+    };
+
+    spdBtn.onclick = () => {
+      spIdx = (spIdx + 1) % speeds.length;
+      const r = speeds[spIdx];
+      spdBtn.textContent = r + '×';
+      if (audio) audio.playbackRate = r;
+    };
+
+    let scrubbing = false;
+    const seekAt = clientX => {
+      if (!audio || !isFinite(audio.duration) || audio.duration <= 0) return;
+      const rect = wave.getBoundingClientRect();
+      const frac = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+      audio.currentTime = frac * audio.duration;
+      paint();
+    };
+    wave.addEventListener('pointerdown', async ev => {
+      scrubbing = true;
+      if (wave.setPointerCapture) wave.setPointerCapture(ev.pointerId);
+      if (!audio) await ensureAudio().catch(() => {});
+      seekAt(ev.clientX);
+    });
+    wave.addEventListener('pointermove', ev => { if (scrubbing) seekAt(ev.clientX); });
+    wave.addEventListener('pointerup', () => { scrubbing = false; });
+    wave.addEventListener('pointercancel', () => { scrubbing = false; });
+
+    return box;
+  }
+
+  function circleVideoEl(m, e) {
+    const speeds = [1, 1.5, 2];
+    let spIdx = 0, vid = null, loading = false, muted = false;
+    const wrap = h('div', { class: 'vcircle-wrap' });
+    const circle = h('div', { class: 'vcircle' });
+    const R = 109, C = 2 * Math.PI * R;
+    const ringSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    ringSvg.setAttribute('class', 'vc-ring'); ringSvg.setAttribute('viewBox', '0 0 224 224');
+    const cBg = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    cBg.setAttribute('class', 'vc-ring-bg'); cBg.setAttribute('cx', '112'); cBg.setAttribute('cy', '112'); cBg.setAttribute('r', String(R));
+    const cFg = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    cFg.setAttribute('class', 'vc-ring-fg'); cFg.setAttribute('cx', '112'); cFg.setAttribute('cy', '112'); cFg.setAttribute('r', String(R));
+    cFg.setAttribute('stroke-dasharray', String(C)); cFg.setAttribute('stroke-dashoffset', String(C));
+    ringSvg.append(cBg, cFg);
+
+    const poster = h('img', { class: 'vc-poster', alt: '' });
+    if (m.thumb) {
+      cloud.getMedia(m.thumb).then(b => { poster.src = keep(URL.createObjectURL(b)); }).catch(() => {});
+    }
+    const overlay = h('div', { class: 'vc-overlay' }, h('div', { class: 'vc-play-ic' }, svgIcon(PLAY_D, 22)));
+    circle.append(poster, ringSvg, overlay);
+
+    const timeBadge = h('span', { class: 'vc-badge', text: m.duration ? fmtSec(m.duration) : 'Кружок' });
+    const muteBtn = h('button', { class: 'vc-btn', type: 'button', text: '🔊 Звук' });
+    const spdBtn = h('button', { class: 'vc-btn', type: 'button', text: '1×' });
+    const ctrls = h('div', { class: 'vc-controls' }, timeBadge, muteBtn, spdBtn);
+    wrap.append(circle, ctrls);
+
+    const updateRing = () => {
+      if (!vid || !isFinite(vid.duration) || vid.duration <= 0) return;
+      const frac = Math.min(1, Math.max(0, vid.currentTime / vid.duration));
+      cFg.setAttribute('stroke-dashoffset', String(C * (1 - frac)));
+      timeBadge.textContent = `${fmtSec(vid.currentTime)} / ${fmtSec(vid.duration)}`;
+    };
+
+    const loadVideo = async () => {
+      if (vid) return vid;
+      if (loading) return null;
+      loading = true;
+      timeBadge.textContent = 'Завантаження…';
+      try {
+        const srcPath = m.full || m.view;
+        let url = '';
+        if (m.blob) url = keep(URL.createObjectURL(m.blob));
+        else if (srcPath) url = keep(URL.createObjectURL(await cloud.getMedia(srcPath)));
+        else throw new Error('pc-only');
+        vid = h('video', { src: url, playsinline: true, loop: true });
+        vid.muted = muted;
+        vid.playbackRate = speeds[spIdx];
+        vid.addEventListener('loadedmetadata', updateRing);
+        vid.addEventListener('timeupdate', updateRing);
+        poster.replaceWith(vid);
+        return vid;
+      } finally {
+        loading = false;
+      }
+    };
+
+    circle.onclick = async () => {
+      try {
+        const v = await loadVideo();
+        if (!v) return;
+        if (v.paused) {
+          await v.play();
+          circle.classList.add('playing');
+        } else {
+          v.pause();
+          circle.classList.remove('playing');
+        }
+      } catch (err) {
+        timeBadge.textContent = 'Оригінал на ПК';
+      }
+    };
+
+    muteBtn.onclick = () => {
+      muted = !muted;
+      muteBtn.textContent = muted ? '🔇 Без звуку' : '🔊 Звук';
+      if (vid) vid.muted = muted;
+    };
+
+    spdBtn.onclick = () => {
+      spIdx = (spIdx + 1) % speeds.length;
+      const r = speeds[spIdx];
+      spdBtn.textContent = r + '×';
+      if (vid) vid.playbackRate = r;
+    };
+
+    return wrap;
+  }
+
+  /* ---------- рендер картки запису (спільний для Хронології і Дня) ---------- */
+  function mediaEl(m, e, compactMulti) {
     const wrap = h('div', { class: 'cm' });
     const path = m.view || m.thumb;
     const capText = e.caption || m.title || '';
+    const isCircle = m.kind === 'video' && (/circle|video_note/i.test(m.name || '') || e.kind === 'video_note');
+    if (isCircle) {
+      wrap.append(circleVideoEl(m, e));
+      return wrap;
+    }
     if (m.blob && m.kind === 'image') {
-      const u = keep(URL.createObjectURL(m.blob), urlList);
-      wrap.append(h('img', { alt: '', src: u, onclick: () => openLightbox(m.blob, capText) }));
+      const u = keep(URL.createObjectURL(m.blob));
+      wrap.append(h('img', { alt: '', src: u, onclick: () => openLightbox(u, capText) }));
       return wrap;
     }
     if (m.kind === 'image' || m.kind === 'video') {
@@ -62,30 +254,17 @@ function mount(a) {
         const img = h('img', { alt: m.title || '', class: 'ph', loading: 'lazy' });
         wrap.append(img);
         cloud.getMedia(m.kind === 'image' && m.view ? m.view : (m.thumb || path)).then(b => {
-          const u = keep(URL.createObjectURL(b), urlList);
+          const u = keep(URL.createObjectURL(b));
           img.src = u; img.classList.remove('ph');
-          img.onclick = () => openLightbox(b, capText);
+          img.onclick = () => openLightbox(u, capText);
         }).catch(() => img.replaceWith(h('div', { class: 'cnote', text: 'Превʼю недоступне' })));
       } else {
         wrap.append(h('div', { class: 'cnote', text: (m.kind === 'video' ? 'Відео' : 'Фото') + ': ' + m.name }));
       }
       if (m.kind === 'video' && !compactMulti) wrap.append(h('div', { class: 'cnote', text: 'Відео (оригінал на ПК)' }));
     } else if (m.kind === 'audio') {
-      if (m.blob) {
-        wrap.append(h('audio', { controls: true, src: keep(URL.createObjectURL(m.blob), urlList) }));
-      } else if (m.full) {
-        const box = h('div');
-        box.append(h('button', {
-          class: 'chip', type: 'button', text: '▶ ' + (m.title || m.name),
-          onclick: ev => {
-            ev.target.disabled = true;
-            cloud.getMedia(m.full).then(b => {
-              box.textContent = '';
-              box.append(h('audio', { controls: true, autoplay: true, src: keep(URL.createObjectURL(b), urlList) }));
-            }).catch(() => { ev.target.disabled = false; ev.target.textContent = 'Не вдалося завантажити'; });
-          }
-        }));
-        wrap.append(box);
+      if (m.blob || m.full) {
+        wrap.append(voicePlayerEl(m, e));
       } else {
         wrap.append(h('div', { class: 'cnote', text: 'Аудіо: ' + (m.title || m.name) + (e.pending ? '' : ' (на ПК)') }));
       }
@@ -95,7 +274,7 @@ function mount(a) {
     return wrap;
   }
 
-  function entryEl(e, onMutate, urlList) {
+  function entryEl(e, onMutate) {
     const imgs = (e.media || []).filter(m => m.kind === 'image' || m.kind === 'video');
     const others = (e.media || []).filter(m => m.kind !== 'image' && m.kind !== 'video');
     const hasVisual = imgs.length > 0;
@@ -104,20 +283,20 @@ function mount(a) {
 
     if (imgs.length > 1) {
       const grid = h('div', { class: 'cm-grid' });
-      imgs.forEach(m => grid.append(mediaEl(m, e, true, urlList)));
+      imgs.forEach(m => grid.append(mediaEl(m, e, true)));
       body.append(grid);
     } else {
-      imgs.forEach(m => body.append(mediaEl(m, e, false, urlList)));
+      imgs.forEach(m => body.append(mediaEl(m, e, false)));
     }
 
     const txt = e.kind === 'note' || e.kind === 'post' ? e.text : e.caption;
     if (txt) body.append(h('div', { class: 'ctx', text: txt }));
-    others.forEach(m => body.append(mediaEl(m, e, false, urlList)));
+    others.forEach(m => body.append(mediaEl(m, e, false)));
     (e.links || []).forEach(l => {
       if (/^https?:\/\//.test(l.url)) body.append(h('a', { class: 'clnk', href: l.url, target: '_blank', rel: 'noopener noreferrer', text: l.title || l.url }));
     });
 
-    const pLabel = e.pending === 'queued' ? 'Збережено на телефоні' : e.pending === 'sending' ? 'Надсилається в Google Drive…' : e.pending === 'sent' ? 'Відправлено в Google Drive' : e.pending === 'failed' ? 'Помилка відправки' : 'Збережено в архіві';
+    const pLabel = e.pending === 'queued' ? 'очікує відправки' : e.pending === 'sending' ? 'надсилається' : e.pending === 'sent' ? 'надіслано, чекає на ПК' : e.pending === 'failed' ? 'помилка відправки' : '';
     const meta = [e.time ? e.time.slice(0, 5) : '', e.private ? '🔒' : '', pLabel].filter(Boolean).join(' · ');
     const act = h('div', { class: 'cact' },
       h('button', { class: 'link', type: 'button', text: 'Змінити', onclick: () => editEntryInline(e, body, act, onMutate) }),
@@ -139,36 +318,24 @@ function mount(a) {
   }
 
   /* ---------- 1. ХРОНОЛОГІЯ (головний режим Архіву) ---------- */
-  let tlDates = [], tlCursor = 0, tlBusy = false, tlLastY = null, tlLastM = null, tlObs = null, tlLoaded = new Set(), tlGen = 0;
+  let tlDates = [], tlCursor = 0, tlBusy = false, tlLastY = null, tlLastM = null, tlObs = null;
   const TL_BATCH = 7;
 
   async function loadMoreTimeline() {
     if (tlBusy || tlCursor >= tlDates.length) return;
     tlBusy = true;
-    const myGen = tlGen;
-    const listBox = a.timeline.querySelector('.tl-list');
     const moreBtn = a.timeline.querySelector('.tl-more');
     if (moreBtn) { moreBtn.disabled = true; moreBtn.textContent = 'Завантаження…'; }
-    let hadErr = false, errMsg = '';
     try {
-      const target = Math.min(tlDates.length, tlCursor + TL_BATCH);
-      while (tlCursor < target) {
-        if (myGen !== tlGen) return;
-        const item = tlDates[tlCursor];
-        if (tlLoaded.has(item.date)) { tlCursor++; continue; }
-        let d;
-        try { d = await cloud.getDay(item.date); }
-        catch (err) { hadErr = true; errMsg = (err && err.message) || 'Помилка завантаження.'; break; }
-        if (myGen !== tlGen) return;
-        if (d.error && !d.stale && (!d.entries || !d.entries.length)) {
-          hadErr = true; errMsg = d.error.msg || 'Не вдалося завантажити день.'; break;
-        }
-        tlLoaded.add(item.date);
-        tlCursor++;
+      const slice = tlDates.slice(tlCursor, tlCursor + TL_BATCH);
+      tlCursor += slice.length;
+      const frag = document.createDocumentFragment();
+      for (const item of slice) {
+        const d = await cloud.getDay(item.date);
         if (!d.entries || !d.entries.length) continue;
         const y = +item.date.slice(0, 4), m = +item.date.slice(5, 7);
-        if (y !== tlLastY) { listBox.append(h('div', { class: 'tl-year', text: String(y) })); tlLastY = y; tlLastM = null; }
-        if (m !== tlLastM) { listBox.append(h('div', { class: 'tl-month', text: MN[m - 1] })); tlLastM = m; }
+        if (y !== tlLastY) { frag.append(h('div', { class: 'tl-year', text: String(y) })); tlLastY = y; tlLastM = null; }
+        if (m !== tlLastM) { frag.append(h('div', { class: 'tl-month', text: MN[m - 1] })); tlLastM = m; }
         const dt = new Date(item.date + 'T12:00');
         const dayBox = h('section', { class: 'tl-day' },
           h('div', { class: 'tl-dh' },
@@ -177,43 +344,37 @@ function mount(a) {
           )
         );
         d.entries.forEach(e => dayBox.append(entryEl(e, () => drawTimeline(false))));
-        listBox.append(dayBox);
+        frag.append(dayBox);
+      }
+      const sent = a.timeline.querySelector('#tl-sentinel');
+      if (sent) a.timeline.insertBefore(frag, sent); else a.timeline.append(frag);
+      if (moreBtn) {
+        moreBtn.disabled = false;
+        moreBtn.hidden = tlCursor >= tlDates.length;
+        moreBtn.textContent = 'Завантажити ще';
       }
     } finally {
       tlBusy = false;
-      if (myGen === tlGen && moreBtn) {
-        moreBtn.disabled = false;
-        moreBtn.hidden = !hadErr && tlCursor >= tlDates.length;
-        moreBtn.textContent = hadErr ? `${errMsg} Повторити` : 'Завантажити ще';
-      }
     }
   }
 
   async function drawTimeline(force) {
     if (tlObs) { tlObs.disconnect(); tlObs = null; }
     freeUrls();
-    const myGen = ++tlGen;
     a.timeline.textContent = '';
-    tlLastY = null; tlLastM = null; tlCursor = 0; tlLoaded = new Set();
-    let ld;
-    try { ld = await cloud.listDates({ force }); }
-    catch (e) { ld = { dates: [], error: { msg: (e && e.message) || 'Не вдалося завантажити список дат.' } }; }
-    if (myGen !== tlGen) return;
+    tlLastY = null; tlLastM = null; tlCursor = 0;
+    const ld = await cloud.listDates({ force });
     tlDates = ld.dates || [];
     if (!tlDates.length) {
-      const box = h('div', { class: 'empty' }, h('p', { text: ld.error ? ld.error.msg : 'В архіві ще немає записів. Натисніть «+», щоб додати перший спогад.' }));
-      if (ld.error) box.append(h('button', { class: 'chip', type: 'button', text: 'Повторити', onclick: () => drawTimeline(true) }));
-      a.timeline.append(box);
+      a.timeline.append(h('p', { class: 'empty', text: ld.error ? ld.error.msg : 'В архіві ще немає записів. Натисніть «+», щоб додати перший спогад.' }));
       return;
     }
-    const listBox = h('div', { class: 'tl-list' });
     const sent = h('div', { id: 'tl-sentinel' });
     const moreBtn = h('button', { class: 'chip tl-more', type: 'button', text: 'Завантажити ще', onclick: loadMoreTimeline });
-    a.timeline.append(listBox, sent, moreBtn);
+    a.timeline.append(sent, moreBtn);
     await loadMoreTimeline();
-    if (myGen !== tlGen) return;
     if ('IntersectionObserver' in window) {
-      tlObs = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting) && !tlBusy) loadMoreTimeline(); }, { rootMargin: '300px' });
+      tlObs = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) loadMoreTimeline(); }, { rootMargin: '300px' });
       tlObs.observe(sent);
     }
   }
@@ -223,11 +384,7 @@ function mount(a) {
   a.archive.textContent = ''; a.archive.append(cal, day);
 
   async function drawCal(force) {
-    const myGen = ++calGen;
-    let r;
-    try { r = await cloud.listMonth(V.y, V.m, { force }); }
-    catch (e) { r = { days: {}, error: { msg: (e && e.message) || 'Помилка завантаження календаря.' } }; }
-    if (myGen !== calGen) return;
+    const r = await cloud.listMonth(V.y, V.m, { force });
     const first = (new Date(V.y, V.m - 1, 1).getDay() + 6) % 7, n = new Date(V.y, V.m, 0).getDate(), cells = [];
     ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'].forEach(x => cells.push(h('span', { class: 'wd', text: x })));
     for (let i = 0; i < first; i++) cells.push(h('span'));
@@ -252,19 +409,11 @@ function mount(a) {
       ),
       h('div', { class: 'cgrid' }, cells)
     );
-    if (r.error) {
-      cal.append(h('div', { class: 'bmsg' }, h('span', { class: 'cnote', text: r.error.msg }), h('button', { class: 'link', type: 'button', text: 'Повторити', onclick: () => drawCal(true) })));
-    }
   }
 
   async function drawDay(force) {
-    const myGen = ++dayGen;
-    let d;
-    try { d = await cloud.getDay(sel, { force }); }
-    catch (e) { d = { date: sel, entries: [], stale: false, error: { msg: (e && e.message) || 'Не вдалося завантажити день.' } }; }
-    if (myGen !== dayGen) return;
     freeUrls();
-    const dt = new Date(sel + 'T12:00');
+    const d = await cloud.getDay(sel, { force }), dt = new Date(sel + 'T12:00');
     day.textContent = '';
     day.append(
       h('div', { class: 'dnav' },
@@ -277,11 +426,8 @@ function mount(a) {
       )
     );
     if (d.stale) day.append(h('p', { class: 'cnote', text: 'Показано збережену копію, свіжих даних немає.' }));
-    if (d.error && !d.entries.length && !d.stale) {
-      day.append(h('p', { class: 'cnote', text: d.error.msg }), h('button', { class: 'chip', type: 'button', text: 'Повторити', onclick: () => drawDay(true) }));
-    } else if (!d.entries.length && !d.error) {
-      day.append(h('p', { class: 'empty', text: 'У цей день записів немає.' }));
-    }
+    if (d.error && !d.entries.length && !d.stale) day.append(h('p', { class: 'cnote', text: d.error.msg }));
+    if (!d.entries.length && !d.error) day.append(h('p', { class: 'empty', text: 'У цей день записів немає.' }));
     d.entries.forEach(e => day.append(entryEl(e, () => drawDay())));
     const f = day.querySelector('.focus'); if (f && f.scrollIntoView) f.scrollIntoView({ block: 'center' });
   }
@@ -303,7 +449,7 @@ function mount(a) {
   a.modes.querySelectorAll('button').forEach(b => { b.onclick = () => setMode(b.dataset.m); });
 
   /* ---------- 3. ПОШУК ---------- */
-  const q = h('input', { type: 'search', placeholder: 'Текст, назва, дата (напр. 2026-12 або березень)', enterkeyhint: 'search', 'aria-label': 'Пошук по архіву' });
+  const q = h('input', { type: 'search', placeholder: 'Текст, назва, дата (напр. 2025-03 або березень)', enterkeyhint: 'search', 'aria-label': 'Пошук по архіву' });
   const res = h('div', { class: 'cres' });
   a.searchRoot.textContent = '';
   a.searchRoot.append(h('div', { class: 'csearch' }, q), res);
@@ -313,15 +459,7 @@ function mount(a) {
     const text = q.value.trim(), id = ++st; res.textContent = '';
     if (!text) { res.append(h('p', { class: 'empty', text: 'Введіть слово, фразу, рік або місяць для пошуку по вашому архіву.' })); return; }
     res.append(h('p', { class: 'empty', text: 'Шукаю…' }));
-    let r;
-    try { r = await cloud.searchArchive(text); }
-    catch (e) {
-      if (id !== st) return;
-      res.textContent = '';
-      res.append(h('p', { class: 'cnote', text: (e && e.message) || 'Не вдалося виконати пошук.' }), h('button', { class: 'chip', type: 'button', text: 'Повторити', onclick: doSearch }));
-      return;
-    }
-    if (id !== st) return;
+    const r = await cloud.searchArchive(text); if (id !== st) return;
     res.textContent = '';
     res.append(h('div', { class: 'rhead', text: r.results.length ? `Знайдено: ${r.results.length}` : 'Нічого не знайдено' }));
     if (r.error && r.error.code !== 'offline') res.append(h('p', { class: 'cnote', text: r.error.msg }));
@@ -336,98 +474,47 @@ function mount(a) {
   doSearch();
 
   /* ---------- 4. CHAPTERS (бібліотека глав) ---------- */
-  function openChapterModal(renderFn, onClose) {
+  function openChapterModal(renderFn) {
     const m = document.querySelector('#ch-modal'), p = document.querySelector('#ch-panel');
     if (!m || !p) return;
-    const close = () => { m.hidden = true; if (onClose) onClose(); };
     p.textContent = '';
-    renderFn(p, close);
+    renderFn(p, () => { m.hidden = true; });
     m.hidden = false;
-    m.onclick = ev => { if (ev.target === m) close(); };
+    m.onclick = ev => { if (ev.target === m) m.hidden = true; };
   }
 
-  async function buildStandaloneHtml(ch) {
+  function buildStandaloneHtml(ch) {
     const theme = ch.theme || 'auto';
-    let embeddedBytes = 0;
-    const embedBlob = async (b) => {
-      if (!b || embeddedBytes + b.size > MAX_EXPORT_BYTES) return null;
-      embeddedBytes += b.size;
-      return blobToDataUrl(b);
-    };
-    let coverHtml = '';
-    if (ch.coverPath) {
-      try {
-        const b = await cloud.getMedia(ch.coverPath);
-        const du = await embedBlob(b);
-        if (du) coverHtml = `<img class="hero" alt="" src="${du}">`;
-      } catch (e) {}
-    }
-    const dayParts = [];
-    for (const d of ch.days || []) {
-      const itemsHtml = [];
-      for (const e of d.entries || []) {
-        const mediaHtml = [];
-        for (const m of e.media || []) {
-          if (m.kind === 'image') {
-            try {
-              const b = m.blob || (m.view || m.thumb ? await cloud.getMedia(m.view || m.thumb) : null);
-              const du = await embedBlob(b);
-              if (du) { mediaHtml.push(`<figure><img alt="" src="${du}"></figure>`); continue; }
-            } catch (err) {}
-            mediaHtml.push(`<p class="meta">🖼 ${escHtml(m.name)}</p>`);
-          } else if (m.kind === 'audio') {
-            try {
-              const b = m.blob || (m.full ? await cloud.getMedia(m.full) : null);
-              const du = await embedBlob(b);
-              if (du) { mediaHtml.push(`<audio controls src="${du}"></audio>`); continue; }
-            } catch (err) {}
-            mediaHtml.push(`<p class="meta">♪ ${escHtml(m.title || m.name)} (оригінал на ПК)</p>`);
-          } else if (m.kind === 'video') {
-            try {
-              const b = m.view || m.thumb ? await cloud.getMedia(m.view || m.thumb) : null;
-              const du = await embedBlob(b);
-              if (du) { mediaHtml.push(`<figure><img alt="" src="${du}"><figcaption>Відео: ${escHtml(m.name)} (оригінал на ПК)</figcaption></figure>`); continue; }
-            } catch (err) {}
-            mediaHtml.push(`<p class="meta">▶ Відео: ${escHtml(m.name)} (оригінал на ПК)</p>`);
-          } else {
-            mediaHtml.push(`<p class="meta">📎 ${escHtml(m.name)}</p>`);
-          }
-        }
+    const body = (ch.days || []).map(d => {
+      const itemsHtml = d.entries.map(e => {
         const txt = e.kind === 'note' || e.kind === 'post' ? e.text : e.caption;
-        itemsHtml.push(`<div class="entry">${mediaHtml.join('')}${txt ? `<p>${escHtml(txt)}</p>` : ''}</div>`);
-      }
-      dayParts.push(`<section class="day"><h2>${escHtml(d.date)}</h2>${itemsHtml.join('')}</section>`);
-    }
-    return `<!doctype html><html lang="uk" data-theme="${escHtml(theme)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(ch.title)}</title><style>body{font:17px/1.6 -apple-system,system-ui,sans-serif;max-width:740px;margin:0 auto;padding:32px 20px;background:#1c1c1e;color:#f5f5f7}img.hero{width:100%;max-height:360px;object-fit:cover;border-radius:16px;margin-bottom:20px}h1{font-size:36px;margin:0 0 8px}.sub{color:#98989f;margin:0 0 28px}.day{border-top:1px solid #3a3a3d;padding-top:20px;margin-top:24px}.entry{margin:16px 0}figure{margin:0 0 10px}figure img{width:100%;border-radius:12px;display:block}figcaption,.meta{color:#98989f;font-size:13px;margin-top:4px}audio{width:100%;margin:8px 0}</style></head><body>${coverHtml}<h1>${escHtml(ch.title)}</h1><p class="sub">${escHtml(ch.subtitle || '')} · ${escHtml(ch.period || '')}</p>${dayParts.join('')}<footer>Створено в Chapters</footer></body></html>`;
+        return `<div class="entry">${txt ? `<p>${escHtml(txt)}</p>` : ''}${(e.media || []).map(m => `<p class="meta">📎 ${escHtml(m.name)}</p>`).join('')}</div>`;
+      }).join('');
+      return `<section class="day"><h2>${escHtml(d.date)}</h2>${itemsHtml}</section>`;
+    }).join('');
+    return `<!doctype html><html lang="uk" data-theme="${escHtml(theme)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(ch.title)}</title><style>body{font:17px/1.6 -apple-system,system-ui,sans-serif;max-width:740px;margin:0 auto;padding:32px 20px;background:#1c1c1e;color:#f5f5f7}h1{font-size:36px;margin:0 0 8px}.sub{color:#98989f;margin:0 0 28px}.day{border-top:1px solid #3a3a3d;padding-top:20px;margin-top:24px}.entry{margin:14px 0}.meta{color:#98989f;font-size:13px}</style></head><body><h1>${escHtml(ch.title)}</h1><p class="sub">${escHtml(ch.subtitle || '')} · ${escHtml(ch.period || '')}</p>${body}<footer>Створено в Chapters</footer></body></html>`;
   }
 
-  async function shareChapter(ch, btn) {
-    const oldText = btn ? btn.textContent : '';
-    if (btn) { btn.disabled = true; btn.textContent = 'Готую…'; }
-    try {
-      const htmlStr = await buildStandaloneHtml(ch);
-      const filename = (ch.title || 'chapter').replace(/[^a-zA-Zа-яА-ЯіїєґІЇЄҐ0-9_-]+/g, '_') + '.html';
-      const file = new File([htmlStr], filename, { type: 'text/html' });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        try { await navigator.share({ title: ch.title, files: [file] }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
-      }
-      const u = URL.createObjectURL(file);
-      const link = h('a', { href: u, download: filename });
-      document.body.append(link); link.click(); link.remove();
-      setTimeout(() => URL.revokeObjectURL(u), 3000);
-    } finally {
-      if (btn) { btn.disabled = false; btn.textContent = oldText; }
+  async function shareChapter(ch) {
+    const htmlStr = buildStandaloneHtml(ch);
+    const filename = (ch.title || 'chapter').replace(/[^a-zA-Zа-яА-ЯіїєґІЇЄҐ0-9_-]+/g, '_') + '.html';
+    const file = new File([htmlStr], filename, { type: 'text/html' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ title: ch.title, files: [file] }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
     }
+    const u = URL.createObjectURL(file);
+    const link = h('a', { href: u, download: filename });
+    document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(u), 2000);
   }
 
   function viewChapter(ch) {
-    const chUrls = [];
     openChapterModal((panel, close) => {
       panel.append(h('div', { class: 'ph' }, h('b', { text: 'Перегляд Chapter' }), h('button', { class: 'link', type: 'button', text: 'Закрити', onclick: close })));
       const rd = h('div', { class: 'ch-reader' });
       if (ch.coverPath) {
         const im = h('img', { class: 'ch-hero-img', alt: '' });
-        cloud.getMedia(ch.coverPath).then(b => { im.src = keep(URL.createObjectURL(b), chUrls); }).catch(() => im.remove());
+        cloud.getMedia(ch.coverPath).then(b => { im.src = keep(URL.createObjectURL(b)); }).catch(() => im.remove());
         rd.append(im);
       }
       rd.append(h('h1', { text: ch.title }), h('p', { class: 'sub', text: [ch.subtitle, ch.period].filter(Boolean).join(' · ') }));
@@ -437,13 +524,13 @@ function mount(a) {
         d.entries.forEach(e => {
           const txt = e.kind === 'note' || e.kind === 'post' ? e.text : e.caption;
           const card = h('div', { class: 'cen' });
-          (e.media || []).forEach(m => card.append(mediaEl(m, e, false, chUrls)));
+          (e.media || []).forEach(m => card.append(mediaEl(m, e, false)));
           if (txt) card.append(h('div', { class: 'ctx', text: txt }));
           rd.append(card);
         });
       });
       panel.append(rd);
-    }, () => freeUrls(chUrls));
+    });
   }
 
   function editOrCreateChapter(existing) {
@@ -521,7 +608,7 @@ function mount(a) {
       }
       const acts = h('div', { class: 'ch-actions' },
         h('button', { class: 'link', type: 'button', text: 'Відкрити', onclick: () => viewChapter(ch) }),
-        h('button', { class: 'link', type: 'button', text: 'Поділитися', onclick: ev => shareChapter(ch, ev.target) })
+        h('button', { class: 'link', type: 'button', text: 'Поділитися', onclick: () => shareChapter(ch) })
       );
       if (ch.source !== 'cloud') {
         acts.append(
