@@ -1,6 +1,6 @@
 // Сервіс-воркер: зберігає оболонку застосунку, щоб він відкривався без мережі.
 // Запити до Worker (інший домен) сюди не потрапляють і ніколи не кешуються.
-const V = 'chapters-m-4';
+const V = 'chapters-m-5';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'googleDriveProvider.js', 'auth.js', 'cloudview.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png'];
 
