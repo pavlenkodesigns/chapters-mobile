@@ -16,7 +16,7 @@ const DAY = 86400000;
 const MSG = {
   auth: 'Сесія Google завершилась. Натисни «Продовжити», щоб увійти знову.',
   offline: 'Немає зв’язку. Показую збережене, нові записи підуть, коли з’явиться інтернет.',
-  noroot: 'Не бачу папку «Chapters» у цьому Google Drive. Підключи Google Drive Sync на комп’ютері тим самим акаунтом і зроби першу синхронізацію.',
+  noroot: 'Не бачу папку «Chapters» у цьому Google Drive. Переконайся, що на ПК виконано першу синхронізацію тим самим Google-акаунтом (і тим самим OAuth-проєктом для drive.file).',
   full: 'У Google Drive закінчилося місце.',
   rate: 'Google тимчасово обмежив запити. Спробуй за хвилину.',
   forbidden: 'Google не дав доступу. Увійди знову й підтверди доступ до файлів.',
@@ -496,8 +496,12 @@ function create(opts) {
     const low = norm(raw);
     let datePrefix = '';
     const ym = /^(\d{4})[-./](\d{1,2})(?:[-./](\d{1,2}))?$/.exec(low);
-    if (ym) datePrefix = ym[1] + '-' + pad(+ym[2]) + (ym[3] ? '-' + pad(+ym[3]) : '');
-    else if (/^\d{4}$/.test(low)) datePrefix = low;
+    const dmy = /^(\d{1,2})[-./](\d{1,2})[-./](\d{4})$/.exec(low);
+    if (ym && +ym[2] >= 1 && +ym[2] <= 12 && (!ym[3] || (+ym[3] >= 1 && +ym[3] <= 31))) {
+      datePrefix = ym[1] + '-' + pad(+ym[2]) + (ym[3] ? '-' + pad(+ym[3]) : '');
+    } else if (dmy && +dmy[2] >= 1 && +dmy[2] <= 12 && +dmy[1] >= 1 && +dmy[1] <= 31) {
+      datePrefix = dmy[3] + '-' + pad(+dmy[2]) + '-' + pad(+dmy[1]);
+    } else if (/^\d{4}$/.test(low)) datePrefix = low;
     else {
       const mhit = MN_SEARCH.find(m => low.includes(m[0]) || low.includes(m[1]));
       const yhit = /\b(20\d{2}|19\d{2})\b/.exec(low);
