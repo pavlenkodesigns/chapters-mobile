@@ -102,7 +102,7 @@ function mount(a) {
       if (/^https?:\/\//.test(l.url)) body.append(h('a', { class: 'clnk', href: l.url, target: '_blank', rel: 'noopener noreferrer', text: l.title || l.url }));
     });
 
-    const pLabel = e.pending === 'queued' ? 'очікує відправки' : e.pending === 'sending' ? 'надсилається' : e.pending === 'sent' ? 'надіслано, чекає на ПК' : e.pending === 'failed' ? 'помилка відправки' : '';
+    const pLabel = e.pending === 'queued' ? 'Збережено на телефоні' : e.pending === 'sending' ? 'Надсилається в Google Drive…' : e.pending === 'sent' ? 'Відправлено в Google Drive' : e.pending === 'failed' ? 'Помилка відправки' : 'Збережено в архіві';
     const meta = [e.time ? e.time.slice(0, 5) : '', e.private ? '🔒' : '', pLabel].filter(Boolean).join(' · ');
     const act = h('div', { class: 'cact' },
       h('button', { class: 'link', type: 'button', text: 'Змінити', onclick: () => editEntryInline(e, body, act, onMutate) }),
@@ -124,24 +124,33 @@ function mount(a) {
   }
 
   /* ---------- 1. ХРОНОЛОГІЯ (головний режим Архіву) ---------- */
-  let tlDates = [], tlCursor = 0, tlBusy = false, tlLastY = null, tlLastM = null, tlObs = null;
+  let tlDates = [], tlCursor = 0, tlBusy = false, tlLastY = null, tlLastM = null, tlObs = null, tlLoaded = new Set(), tlGen = 0;
   const TL_BATCH = 7;
 
   async function loadMoreTimeline() {
     if (tlBusy || tlCursor >= tlDates.length) return;
     tlBusy = true;
+    const myGen = tlGen;
+    const listBox = a.timeline.querySelector('.tl-list');
     const moreBtn = a.timeline.querySelector('.tl-more');
     if (moreBtn) { moreBtn.disabled = true; moreBtn.textContent = 'Завантаження…'; }
+    let hadErr = false;
     try {
-      const slice = tlDates.slice(tlCursor, tlCursor + TL_BATCH);
-      tlCursor += slice.length;
-      const frag = document.createDocumentFragment();
-      for (const item of slice) {
-        const d = await cloud.getDay(item.date);
+      const target = Math.min(tlDates.length, tlCursor + TL_BATCH);
+      while (tlCursor < target) {
+        if (myGen !== tlGen) return;
+        const item = tlDates[tlCursor];
+        if (tlLoaded.has(item.date)) { tlCursor++; continue; }
+        let d;
+        try { d = await cloud.getDay(item.date); }
+        catch (err) { hadErr = true; break; }
+        if (myGen !== tlGen) return;
+        tlLoaded.add(item.date);
+        tlCursor++;
         if (!d.entries || !d.entries.length) continue;
         const y = +item.date.slice(0, 4), m = +item.date.slice(5, 7);
-        if (y !== tlLastY) { frag.append(h('div', { class: 'tl-year', text: String(y) })); tlLastY = y; tlLastM = null; }
-        if (m !== tlLastM) { frag.append(h('div', { class: 'tl-month', text: MN[m - 1] })); tlLastM = m; }
+        if (y !== tlLastY) { listBox.append(h('div', { class: 'tl-year', text: String(y) })); tlLastY = y; tlLastM = null; }
+        if (m !== tlLastM) { listBox.append(h('div', { class: 'tl-month', text: MN[m - 1] })); tlLastM = m; }
         const dt = new Date(item.date + 'T12:00');
         const dayBox = h('section', { class: 'tl-day' },
           h('div', { class: 'tl-dh' },
@@ -150,37 +159,37 @@ function mount(a) {
           )
         );
         d.entries.forEach(e => dayBox.append(entryEl(e, () => drawTimeline(false))));
-        frag.append(dayBox);
-      }
-      const sent = a.timeline.querySelector('#tl-sentinel');
-      if (sent) a.timeline.insertBefore(frag, sent); else a.timeline.append(frag);
-      if (moreBtn) {
-        moreBtn.disabled = false;
-        moreBtn.hidden = tlCursor >= tlDates.length;
-        moreBtn.textContent = 'Завантажити ще';
+        listBox.append(dayBox);
       }
     } finally {
       tlBusy = false;
+      if (myGen === tlGen && moreBtn) {
+        moreBtn.disabled = false;
+        moreBtn.hidden = !hadErr && tlCursor >= tlDates.length;
+        moreBtn.textContent = hadErr ? 'Помилка завантаження. Спробувати ще' : 'Завантажити ще';
+      }
     }
   }
 
   async function drawTimeline(force) {
     if (tlObs) { tlObs.disconnect(); tlObs = null; }
     freeUrls();
+    tlGen++;
     a.timeline.textContent = '';
-    tlLastY = null; tlLastM = null; tlCursor = 0;
+    tlLastY = null; tlLastM = null; tlCursor = 0; tlLoaded = new Set();
     const ld = await cloud.listDates({ force });
     tlDates = ld.dates || [];
     if (!tlDates.length) {
       a.timeline.append(h('p', { class: 'empty', text: ld.error ? ld.error.msg : 'В архіві ще немає записів. Натисніть «+», щоб додати перший спогад.' }));
       return;
     }
+    const listBox = h('div', { class: 'tl-list' });
     const sent = h('div', { id: 'tl-sentinel' });
     const moreBtn = h('button', { class: 'chip tl-more', type: 'button', text: 'Завантажити ще', onclick: loadMoreTimeline });
-    a.timeline.append(sent, moreBtn);
+    a.timeline.append(listBox, sent, moreBtn);
     await loadMoreTimeline();
     if ('IntersectionObserver' in window) {
-      tlObs = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) loadMoreTimeline(); }, { rootMargin: '300px' });
+      tlObs = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting) && !tlBusy) loadMoreTimeline(); }, { rootMargin: '300px' });
       tlObs.observe(sent);
     }
   }
