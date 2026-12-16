@@ -625,20 +625,85 @@ input[type="checkbox"] {
   margin-bottom: 8px;
 }
 
+/* ---------- Entry Header & Three-Dots Menu ---------- */
+.cen-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.cen-top .cmeta {
+  margin-bottom: 0;
+}
+
+.more-wrap {
+  position: relative;
+  flex: none;
+}
+.more-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: var(--t2);
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+.more-btn:active {
+  background: var(--s2);
+  color: var(--t);
+}
+
+.more-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 20;
+  min-width: 140px;
+  background: rgba(28, 28, 32, 0.94);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+  border: 0.5px solid var(--line-strong);
+  border-radius: 14px;
+  padding: 5px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.more-menu button {
+  background: none;
+  border: 0;
+  border-radius: 9px;
+  padding: 9px 12px;
+  font-size: 14px;
+  text-align: left;
+  color: var(--t);
+  cursor: pointer;
+}
+.more-menu button:active {
+  background: rgba(255, 255, 255, 0.1);
+}
+.more-menu button.danger {
+  color: var(--bad);
+}
+
 /* ---------- Minimalist Voice Waveform Player ---------- */
 .vp {
   display: flex;
   align-items: center;
   gap: 12px;
-  background: var(--s2);
-  border: 0.5px solid var(--line);
-  border-radius: 16px;
-  padding: 10px 12px;
+  padding: 2px 0;
 }
 
 .vp-play {
-  width: 38px;
-  height: 38px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   border: 0;
   background: var(--t);
@@ -662,14 +727,18 @@ input[type="checkbox"] {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 5px;
 }
 
 .vp-wave {
+  width: 100%;
+  max-width: 240px;
   display: flex;
   align-items: center;
-  gap: 2.5px;
-  height: 28px;
+  justify-content: center;
+  gap: 2px;
+  height: 18px;
   cursor: pointer;
   touch-action: none;
   user-select: none;
@@ -677,7 +746,7 @@ input[type="checkbox"] {
 
 .vp-bar {
   flex: 1;
-  min-width: 2px;
+  max-width: 2px;
   border-radius: 99px;
   background: var(--t3);
   transition: background-color 0.08s;
@@ -687,6 +756,8 @@ input[type="checkbox"] {
 }
 
 .vp-foot {
+  width: 100%;
+  max-width: 240px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -696,11 +767,11 @@ input[type="checkbox"] {
 }
 
 .vp-spd {
-  background: var(--s3);
+  background: var(--s2);
   border: 0.5px solid var(--line);
   border-radius: 999px;
   padding: 2px 8px;
-  min-height: 24px;
+  min-height: 22px;
   font-size: 11px;
   font-weight: 600;
   color: var(--t);
