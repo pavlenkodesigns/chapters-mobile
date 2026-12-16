@@ -43,6 +43,9 @@ function mount(a) {
 
   function drawBar(s) {
     const b = a.bar; b.textContent = '';
+    const healthy = s.status === 'ok' && s.online && s.folder !== 'missing' && !s.error && !s.pending && !s.failed;
+    b.hidden = healthy;
+    if (healthy) return;
     const cls = s.status === 'expired' ? 'warn' : !s.online ? 'off' : 'ok';
     const line = s.status === 'expired' ? 'Сесія Google завершилась'
       : !s.online ? 'Немає зв’язку, показую збережене'
