@@ -4,7 +4,8 @@
 const VERSION = '1.0';
 const CFG = window.CHAPTERS_CONFIG || {};
 const GW = String(CFG.gateway || '').replace(/\/+$/, '');
-const MAX_FILE = 50 * 1024 * 1024;
+const TG_MAX_FILE = 50 * 1024 * 1024;
+const TG_MAX_PHOTO = 10 * 1024 * 1024;
 const $ = s => document.querySelector(s);
 const pad = n => String(n).padStart(2, '0');
 const isoDay = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -22,10 +23,11 @@ const standalone = window.navigator.standalone === true || (window.matchMedia &&
 
 /* ---------- Google Drive (хмарне дзеркало) ---------- */
 const CLOUD = window.GoogleDriveProvider ? window.GoogleDriveProvider.create({ clientId: CFG.googleClientId || '', redirectUri: CFG.googleRedirectUri || '' }) : null;
-const dest = () => (CLOUD && CLOUD.isSignedIn() && ls.get('lf_dest', 'telegram') === 'drive') ? 'drive' : 'telegram';
+const DRIVE_MAX_FILE = (CLOUD && CLOUD.MAX_FILE) || 200e6;
+const dest = () => (CLOUD && ls.get('lf_dest', 'telegram') === 'drive') ? 'drive' : 'telegram';
 
 let toastT;
-function toast(t) { const e = $('#toast'); e.textContent = t; e.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { e.hidden = true; }, 3500); }
+function toast(t) { const e = $('#toast'); e.textContent = t; e.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { e.hidden = true; }, 4000); }
 
 /* ---------- черга в IndexedDB ---------- */
 let dbp;
@@ -52,13 +54,26 @@ function banner(html, onBtn, btnText) {
 }
 function setNet(s) { const d = $('#net'); d.className = 'dot' + (s === 'ok' ? ' ok' : s === 'off' ? ' off' : ''); }
 function refreshBanner() {
-  if (dest() === 'drive') return banner('');
+  if (dest() === 'drive') {
+    if (!CLOUD) return banner('');
+    const cs = CLOUD.state();
+    if (cs.status === 'signed_out') return banner('Обрано Google Drive, але авторизація відсутня. Увійдіть у вкладці «Архів», щоб надсилати записи.', () => showTab('arch'), 'Увійти');
+    if (cs.status === 'expired') return banner('Сесія Google Drive завершилась. Повторно авторизуйтесь, щоб надіслати записи.', () => CLOUD.resume().catch(() => showTab('arch')), 'Продовжити');
+    if (cs.folder === 'missing') return banner('Немає доступу до папки «Chapters» у Google Drive. Перевірте синхронізацію на ПК або увійдіть іншим акаунтом у вкладці «Архів».', () => showTab('arch'), 'Архів');
+    if (!cs.online || !navigator.onLine) return banner('Немає інтернету. Нові записи зберігаються на пристрої і підуть у Google Drive після відновлення зв’язку.');
+    return banner('');
+  }
   if (!GW || GW.includes('ВАШ-')) return banner('Не вказано адресу Worker. Відкрийте файл config.js і вставте адресу вашого Worker.');
   if (isIOS && !standalone) return banner('Спочатку додайте застосунок на екран «Додому»: кнопка «Поділитися» → «На екран “Додому”». Відкрийте його з іконки й тоді підключайте телефон: у Safari і в іконці окреме сховище.');
   if (!token()) return banner('Телефон не підключено.', openSheet, 'Підключити');
   banner('');
 }
 async function ping() {
+  if (dest() === 'drive') {
+    const cs = CLOUD ? CLOUD.state() : { status: 'signed_out', online: false };
+    setNet(cs.status === 'ok' ? (cs.online ? 'ok' : 'off') : '');
+    return;
+  }
   if (!GW || !token()) { setNet(''); return; }
   try {
     const r = await fetch(GW + '/ping', { headers: { Authorization: 'Bearer ' + token() } });
@@ -67,7 +82,7 @@ async function ping() {
   } catch (e) { setNet('off'); }
 }
 
-/* ---------- файли: типи, назви, стиснення ---------- */
+/* ---------- файли: типи, назви, стиснення, перевірка лімітів ---------- */
 const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/heic': 'heic', 'image/webp': 'webp', 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/mpeg': 'mp3', 'audio/webm': 'webm' };
 const extOf = (name, type) => ((name || '').includes('.') ? name.split('.').pop().toLowerCase() : '') || EXT[(type || '').toLowerCase()] || 'bin';
 function classify(f) {
@@ -96,29 +111,47 @@ function compress(file, max = 2560, q = 0.85) {
     img.src = url;
   });
 }
+function fileLimitError(it) {
+  const f = it.file, name = f.name || 'без назви';
+  if (dest() === 'drive') {
+    if (f.size > DRIVE_MAX_FILE) return `Файл «${name}» (${sz(f.size)}) перевищує ліміт Google Drive Sync (200 МБ).`;
+    const q = CLOUD && CLOUD.getQuota ? CLOUD.getQuota() : null;
+    if (q && q.limit != null && q.available != null && f.size > q.available) return `У Google Drive недостатньо місця для «${name}» (потрібно ${sz(f.size)}, доступно ${sz(q.available)}).`;
+    return '';
+  }
+  const compressible = it.kind === 'image' && ls.get('lf_pmode', 'original') === 'compressed' && extOf(f.name, f.type) !== 'gif';
+  if (f.size > TG_MAX_FILE && !compressible) return `Файл «${name}» (${sz(f.size)}) перевищує ліміт Telegram-бота (50 МБ). Оберіть Google Drive у налаштуваннях або інший файл.`;
+  return '';
+}
 
 /* ---------- чернетка запису ---------- */
 let tray = []; // {file, kind, url}
 function drawTray() {
   const t = $('#tray'); t.textContent = '';
   tray.forEach((it, i) => {
-    const row = document.createElement('div'); row.className = 'ti';
+    const warn = fileLimitError(it);
+    const row = document.createElement('div'); row.className = 'ti' + (warn ? ' warn' : '');
     if (it.kind === 'image') { const im = document.createElement('img'); im.src = it.url; im.alt = ''; row.append(im); }
     else { const ic = document.createElement('div'); ic.className = 'ic'; ic.textContent = it.kind === 'video' ? 'Відео' : it.kind === 'audio' ? 'Аудіо' : 'Файл'; row.append(ic); }
     const sp = document.createElement('span'); sp.textContent = it.file.name || 'файл';
-    const sm = document.createElement('small'); sm.textContent = ' · ' + sz(it.file.size); sp.append(sm); row.append(sp);
+    const sm = document.createElement('small'); sm.textContent = ' · ' + sz(it.file.size); sp.append(sm);
+    if (warn) { const tw = document.createElement('small'); tw.className = 'tw'; tw.textContent = warn; sp.append(tw); }
+    row.append(sp);
     const x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.setAttribute('aria-label', 'Прибрати');
     x.onclick = () => { if (it.url) URL.revokeObjectURL(it.url); tray.splice(i, 1); drawTray(); };
     row.append(x); t.append(row);
   });
 }
 function addFiles(files) {
+  let firstErr = '';
   for (const f of files) {
-    if (f.size > MAX_FILE) { toast(`Файл «${f.name || 'без назви'}» завеликий для Telegram-бота (максимум 50 МБ).`); continue; }
     const kind = classify(f);
-    tray.push({ file: f, kind, url: kind === 'image' ? URL.createObjectURL(f) : '' });
+    const it = { file: f, kind, url: kind === 'image' ? URL.createObjectURL(f) : '' };
+    tray.push(it);
+    if (!firstErr) firstErr = fileLimitError(it);
   }
   drawTray();
+  if (firstErr) toast(firstErr);
 }
 $('#bph').onclick = () => $('#iph').click();
 $('#bfi').onclick = () => $('#ifi').click();
@@ -153,7 +186,7 @@ async function filePart(it, caption, date, mode, i) {
   const e = extOf(name, type);
   if (it.kind === 'image') {
     if (mode === 'compressed' && e !== 'gif') {
-      try { const b = await Promise.race([compress(f), new Promise((_, rj) => setTimeout(() => rj(new Error('timeout')), 15000))]); if (b.size <= 10 * 1024 * 1024) { blob = b; type = 'image/jpeg'; name = name.replace(/\.[^.]+$/, '') + '.jpg'; kind = 'photo'; } } catch (x) { /* лишаємо оригінал */ }
+      try { const b = await Promise.race([compress(f), new Promise((_, rj) => setTimeout(() => rj(new Error('timeout')), 15000))]); if (b.size <= TG_MAX_PHOTO) { blob = b; type = 'image/jpeg'; name = name.replace(/\.[^.]+$/, '') + '.jpg'; kind = 'photo'; } } catch (x) { /* лишаємо оригінал */ }
     }
   } else if (it.kind === 'video') { if (type === 'video/mp4' || e === 'mp4' || e === 'm4v') { kind = 'video'; type = 'video/mp4'; } }
   else if (it.kind === 'audio') { if (['m4a', 'mp3', 'mp4'].includes(e) || /audio\/(mp4|mpeg|x-m4a)/.test(type)) kind = 'audio'; }
@@ -165,13 +198,18 @@ async function save() {
   if (!text && !files.length) { toast('Додайте текст або файл.'); return; }
   if (dest() === 'drive') return saveDrive(text, files);
   if (!token()) { toast('Спочатку підключіть телефон.'); openSheet(); return; }
+  for (const it of files) { const err = fileLimitError(it); if (err) { toast(err); return; } }
   $('#send').disabled = true;
   try {
     const day = $('#day').value || isoDay(new Date()), date = day !== isoDay(new Date()) ? day : null, mode = ls.get('lf_pmode', 'original');
     const e = { id: uid(), created: Date.now(), parts: [] };
     const single = files.length === 1 && text && text.length <= 900; // підпис до єдиного файлу
     if (text && !single) e.parts.push({ rid: uid(), kind: 'text', text, name: `note_${hms(new Date())}.md`, date, status: 'wait', error: '' });
-    for (let i = 0; i < files.length; i++) e.parts.push(await filePart(files[i], single ? text : '', date, mode, i + 1));
+    for (let i = 0; i < files.length; i++) {
+      const part = await filePart(files[i], single ? text : '', date, mode, i + 1);
+      if (part.size > TG_MAX_FILE) { toast(`Файл «${part.name}» (${sz(part.size)}) перевищує ліміт Telegram-бота (50 МБ). Оригінал збережено у чернетці.`); return; }
+      e.parts.push(part);
+    }
     await dbPut(e);
     files.forEach(it => it.url && URL.revokeObjectURL(it.url));
     tray = []; drawTray(); $('#txt').value = ''; $('#day').value = isoDay(new Date());
@@ -180,18 +218,30 @@ async function save() {
   finally { $('#send').disabled = false; }
 }
 async function saveDrive(text, files) {
+  for (const it of files) { const err = fileLimitError(it); if (err) { toast(err); return; } }
+  const q = CLOUD.getQuota ? CLOUD.getQuota() : null;
+  if (q && q.limit != null && q.available != null) {
+    const total = files.reduce((s, it) => s + it.file.size, 0) + new Blob([text]).size;
+    if (total > q.available) { toast(`У Google Drive недостатньо місця (потрібно ${sz(total)}, доступно ${sz(q.available)}).`); return; }
+  }
   $('#send').disabled = true;
   try {
     await CLOUD.saveEntry({ date: $('#day').value || isoDay(new Date()), text, files: files.map(x => x.file), useFileDate: $('#fdate').checked });
     files.forEach(it => it.url && URL.revokeObjectURL(it.url));
     tray = []; drawTray(); $('#txt').value = ''; $('#day').value = isoDay(new Date());
-    toast('Збережено. Піде в Google Drive, щойно буде зв’язок.');
+    const cs = CLOUD.state();
+    if (cs.status === 'signed_out') toast('Запис збережено на пристрої. Увійдіть у Google Drive у вкладці «Архів», щоб надіслати його.');
+    else if (cs.status === 'expired') toast('Запис збережено на пристрої. Сесія Google Drive завершилась — повторно авторизуйтесь у вкладці «Архів».');
+    else if (!navigator.onLine || !cs.online) toast('Запис збережено на пристрої. Піде в Google Drive, щойно з’явиться інтернет.');
+    else toast('Збережено і поставлено в чергу Google Drive.');
+    refreshBanner();
+    await render();
   } catch (x) { toast(x.message || 'Не вдалося зберегти запис.'); }
   finally { $('#send').disabled = false; }
 }
 $('#send').onclick = save;
 
-/* ---------- відправка черги ---------- */
+/* ---------- відправка черги Telegram ---------- */
 let busy = false;
 async function sendPart(p) {
   const h = { Authorization: 'Bearer ' + token(), 'X-Request-Id': p.rid };
@@ -204,29 +254,45 @@ async function sendPart(p) {
     url = `${GW}/send/${p.kind}?${q}`;
     init = { method: 'POST', headers: Object.assign({}, h, { 'Content-Type': p.type || 'application/octet-stream' }), body: p.blob };
   }
-  let r; try { r = await fetch(url, init); } catch (e) { p.error = 'Немає зв’язку із сервером.'; return 'retry'; }
+  let r; try { r = await fetch(url, init); } catch (e) { p.status = 'wait'; p.error = 'Немає зв’язку із сервером. Повторимо автоматично, коли з’явиться інтернет.'; return 'retry'; }
   let j = {}; try { j = await r.json(); } catch (e) {}
   if (r.ok && j.ok) { p.status = 'done'; p.blob = null; p.error = ''; return 'ok'; }
-  if (r.status === 401 && j.code === 'auth') { ls.del('lf_token'); p.error = 'Потрібно знову підключити телефон.'; return 'auth'; }
-  p.error = j.error || 'Не вдалося надіслати.';
-  if ([400, 411, 413].includes(r.status)) { p.status = 'fail'; p.blob = null; return 'fail'; }
-  return 'retry'; // 409, 429, 5xx: спробуємо пізніше
+  if (r.status === 401 && j.code === 'auth') { ls.del('lf_token'); p.status = 'wait'; p.error = 'Сесія Telegram завершилась. Підключіть телефон знову в налаштуваннях.'; return 'auth'; }
+  if (r.status === 413) { p.status = 'fail'; p.error = j.error || 'Файл перевищує ліміт Telegram (50 МБ). Зменште файл або надішліть через Google Drive.'; return 'fail'; }
+  if ([400, 411, 415, 422].includes(r.status)) { p.status = 'fail'; p.error = j.error || 'Сервер не прийняв запит (помилка даних). Перевірте запис і спробуйте повторити.'; return 'fail'; }
+  if (r.status === 409 || r.status === 429 || r.status >= 500) { p.status = 'wait'; p.error = j.error || (r.status === 429 ? 'Забагато запитів. Повторимо автоматично за мить.' : 'Сервер тимчасово недоступний. Повторимо автоматично.'); return 'retry'; }
+  p.status = 'fail'; p.error = j.error || `Помилка відправки (${r.status}).`; return 'fail';
 }
 async function flush() {
   if (busy || !token() || !GW) return;
   busy = true; $('#retry').hidden = true;
   try {
-    const all = (await dbAll()).sort((a, b) => a.created - b.created);
-    for (const e of all) for (const p of e.parts) {
-      if (p.status !== 'wait') continue;
-      const r = await sendPart(p);
-      await dbPut(e);
-      if (r === 'retry') { setNet('off'); await render(); return; }
-      if (r === 'auth') { setNet(''); refreshBanner(); drawPair(); await render(); return; }
-      setNet('ok'); await render();
+    while (token() && GW) {
+      const all = (await dbAll()).sort((a, b) => a.created - b.created);
+      const hasWait = all.some(e => e.parts.some(p => p.status === 'wait'));
+      if (!hasWait) break;
+      let stop = false;
+      for (const e of all) {
+        for (const p of e.parts) {
+          if (p.status !== 'wait') continue;
+          p.status = 'sending'; p.error = ''; await dbPut(e); await render();
+          const r = await sendPart(p);
+          await dbPut(e);
+          if (r === 'retry') { setNet('off'); await render(); stop = true; break; }
+          if (r === 'auth') { setNet(''); refreshBanner(); drawPair(); await render(); stop = true; break; }
+          if (r === 'ok') setNet('ok');
+          await render();
+        }
+        if (stop) break;
+      }
+      if (stop) break;
     }
   } catch (x) { /* спробуємо знову пізніше */ }
   finally { busy = false; await trim(); await render(); }
+}
+async function retryEntry(e) {
+  for (const p of e.parts) if (p.status === 'fail') { p.status = 'wait'; p.error = ''; }
+  await dbPut(e); await render(); flush();
 }
 async function trim() {
   const done = (await dbAll()).filter(e => e.parts.every(p => p.status === 'done')).sort((a, b) => b.created - a.created);
@@ -240,33 +306,69 @@ function summary(e) {
   const text = (t ? t.text : cap ? cap.caption : '').slice(0, 160);
   return { text, files: files.join(', ') };
 }
+function tgStatus(e) {
+  if (e.parts.some(p => p.status === 'sending')) return { icon: '↻', text: 'Надсилається…', kind: 'sending' };
+  if (e.parts.some(p => p.status === 'fail')) return { icon: '⚠️', text: 'Помилка відправки', kind: 'fail' };
+  if (e.parts.some(p => p.status === 'wait')) {
+    const offlineOrNoAuth = !navigator.onLine || !token() || !GW;
+    return { icon: offlineOrNoAuth ? '💾' : '⏳', text: offlineOrNoAuth ? 'Збережено на пристрої' : 'Очікує відправки', kind: 'wait' };
+  }
+  return { icon: '✓', text: 'Успішно збережено в Telegram', kind: 'done' };
+}
+function driveStatus(x) {
+  if (x.state === 'sending') return { icon: '↻', text: 'Надсилається…', kind: 'sending' };
+  if (x.state === 'failed') return { icon: '⚠️', text: 'Помилка відправки', kind: 'fail' };
+  if (x.state === 'queued') {
+    const cs = CLOUD ? CLOUD.state() : { status: 'signed_out', online: false };
+    const savedOnly = !navigator.onLine || !cs.online || cs.status !== 'ok';
+    return { icon: savedOnly ? '💾' : '⏳', text: savedOnly ? 'Збережено на пристрої' : 'Очікує відправки', kind: 'wait' };
+  }
+  return { icon: '✓', text: 'Успішно збережено в Google Drive', kind: 'done' };
+}
 async function render() {
-  const all = (await dbAll()).sort((a, b) => b.created - a.created), box = $('#list'); box.textContent = '';
+  const tgAll = (await dbAll()).map(e => ({ src: 'tg', created: e.created, raw: e }));
+  const gdOps = CLOUD ? (await CLOUD.listOps().catch(() => [])).filter(x => x.op && x.op.op === 'add').map(x => ({ src: 'gd', created: x.created, raw: x })) : [];
+  const all = tgAll.concat(gdOps).sort((a, b) => b.created - a.created);
+  const box = $('#list'); box.textContent = '';
   if (!all.length) { const d = document.createElement('div'); d.className = 'empty'; d.textContent = 'Тут з’являтимуться записи, надіслані з цього телефона.'; box.append(d); $('#retry').hidden = true; return; }
   let waiting = false;
-  for (const e of all) {
-    const fail = e.parts.some(p => p.status === 'fail'), wait = e.parts.some(p => p.status === 'wait'), s = summary(e);
-    if (wait) waiting = true;
+  for (const item of all) {
+    const isTg = item.src === 'tg';
+    const info = isTg ? tgStatus(item.raw) : driveStatus(item.raw);
+    if (info.kind === 'wait') waiting = true;
+    const s = isTg ? summary(item.raw) : { text: String(item.raw.op.text || item.raw.op.caption || '').slice(0, 160), files: (item.raw.files || []).map(f => f.name).join(', ') };
+    const errText = isTg ? ((item.raw.parts.find(p => p.error && p.status !== 'done') || {}).error || '') : (item.raw.error || '');
+
     const el = document.createElement('div'); el.className = 'ent';
-    const st = document.createElement('div'); st.className = 'st'; st.textContent = fail ? '⚠️' : wait ? '⏳' : '✓'; el.append(st);
+    const st = document.createElement('div'); st.className = 'st'; st.textContent = info.icon; el.append(st);
     const bd = document.createElement('div'); bd.className = 'bd';
     if (s.text) { const t = document.createElement('div'); t.className = 'tx'; t.textContent = s.text; bd.append(t); }
     const mt = document.createElement('div'); mt.className = 'mt';
-    mt.textContent = new Date(e.created).toLocaleString('uk-UA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + (s.files ? ' · ' + s.files : '') + (wait ? ' · чекає на відправку' : '');
+    mt.textContent = new Date(item.created).toLocaleString('uk-UA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+      + (s.files ? ' · ' + s.files : '')
+      + ' · ' + info.text;
     bd.append(mt);
-    const bad = e.parts.find(p => p.error && p.status !== 'done');
-    if (bad) { const er = document.createElement('div'); er.className = 'er'; er.textContent = bad.error; bd.append(er); }
+    if (errText && info.kind !== 'done') { const er = document.createElement('div'); er.className = 'er'; er.textContent = errText; bd.append(er); }
     el.append(bd);
+
+    const acts = document.createElement('div'); acts.className = 'acts';
+    if (info.kind === 'fail') {
+      const rb = document.createElement('button'); rb.type = 'button'; rb.className = 'link'; rb.textContent = 'Повторити';
+      rb.onclick = () => isTg ? retryEntry(item.raw) : CLOUD.retryOp(item.raw.opid).then(render);
+      acts.append(rb);
+    }
     const x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.setAttribute('aria-label', 'Прибрати');
     x.onclick = async () => {
-      if (wait && !confirm('Запис ще не надіслано. Видалити його з телефона?')) return;
-      await dbDel(e.id); render();
+      if ((info.kind === 'wait' || info.kind === 'fail' || info.kind === 'sending') && !confirm('Запис ще не надіслано. Видалити його з телефона?')) return;
+      if (isTg) await dbDel(item.raw.id);
+      else await CLOUD.dropOp(item.raw.opid);
+      render();
     };
-    el.append(x); box.append(el);
+    acts.append(x); el.append(acts); box.append(el);
   }
   $('#retry').hidden = !waiting;
 }
-$('#retry').onclick = () => { ping(); flush(); };
+$('#retry').onclick = () => { ping(); flush(); if (CLOUD && CLOUD.isSignedIn()) CLOUD.flush(); };
 
 /* ---------- налаштування і підключення ---------- */
 function openSheet() { $('#sheet').hidden = false; drawPair(); }
@@ -283,7 +385,7 @@ function drawPair() {
     box.append(btn('Відключити телефон', async () => {
       if (!confirm('Відключити телефон? Незавершена черга лишиться, але не піде, доки ви знову не підключитесь.')) return;
       try { await fetch(GW + '/auth/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + token() } }); } catch (e) {}
-      ls.del('lf_token'); setNet(''); refreshBanner(); drawPair();
+      ls.del('lf_token'); setNet(''); refreshBanner(); drawPair(); render();
     }));
     return;
   }
@@ -314,13 +416,22 @@ function drawPair() {
 }
 function pmHint() { $('#pmhint').textContent = $('#pmode').value === 'original' ? 'Фото надходить у канал файлом без втрати якості. Ліміт Telegram-бота: 50 МБ на файл.' : 'Фото зменшується до 2560 пікселів і надходить як фото Telegram. Займає менше місця.'; }
 $('#pmode').value = ls.get('lf_pmode', 'original'); pmHint();
-$('#pmode').onchange = e => { ls.set('lf_pmode', e.target.value); pmHint(); };
+$('#pmode').onchange = e => { ls.set('lf_pmode', e.target.value); pmHint(); drawTray(); };
 $('#ver').textContent = 'Версія ' + VERSION;
 
 /* ---------- запуск ---------- */
 const today = isoDay(new Date()); $('#day').value = today; $('#day').max = today;
-refreshBanner(); render(); ping().then(flush);
-addEventListener('online', () => { ping(); flush(); });
+async function recoverSending() {
+  for (const e of await dbAll().catch(() => [])) {
+    let changed = false;
+    for (const p of e.parts) if (p.status === 'sending') { p.status = 'wait'; changed = true; }
+    if (changed) await dbPut(e).catch(() => {});
+  }
+}
+refreshBanner();
+recoverSending().then(() => render()).then(() => ping()).then(flush);
+addEventListener('online', () => { ping(); flush(); render(); });
+addEventListener('offline', () => { ping(); render(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { ping(); flush(); } });
 setInterval(() => { if (!document.hidden) flush(); }, 30000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
@@ -344,15 +455,16 @@ function initCloud() {
       view.show();
       if (prev && ls.get('lf_dest', null) === null) { toast('Готово. Нові записи можна надсилати в Google Drive: Налаштування → Куди надсилати.'); }
     }
-    if (prev !== s.status) refreshBanner();
+    if (prev !== s.status) { refreshBanner(); ping(); }
     prev = s.status;
-    $('#dest').value = ls.get('lf_dest', 'telegram'); $('#dest').querySelector('option[value=drive]').disabled = !CLOUD.isSignedIn();
+    $('#dest').value = ls.get('lf_dest', 'telegram');
     $('#cloudline').textContent = s.status === 'ok' ? `Google Drive: ${s.email || 'підключено'}` : s.status === 'expired' ? 'Google Drive: потрібно знову увійти у вкладці «Архів».' : 'Google Drive: не підключено. Увійди у вкладці «Архів».';
-    $('#crev').hidden = !CLOUD.isSignedIn();
+    $('#crev').hidden = !(CLOUD.hasSession ? CLOUD.hasSession() : CLOUD.isSignedIn());
+    render();
   };
   CLOUD.onChange(apply);
-  $('#dest').onchange = e => { ls.set('lf_dest', e.target.value); refreshBanner(); toast(e.target.value === 'drive' ? 'Нові записи йдуть у Google Drive.' : 'Нові записи йдуть у Telegram.'); };
-  $('#crev').onclick = () => { if (confirm('Вийти й відкликати доступ застосунку до Google Drive? Наступного разу доведеться підтверджувати доступ заново.')) { ls.set('lf_dest', 'telegram'); CLOUD.signOut({ revoke: true }); } };
+  $('#dest').onchange = e => { ls.set('lf_dest', e.target.value); refreshBanner(); ping(); drawTray(); toast(e.target.value === 'drive' ? 'Нові записи йдуть у Google Drive.' : 'Нові записи йдуть у Telegram.'); };
+  $('#crev').onclick = () => { if (confirm('Вийти й відкликати доступ застосунку до Google Drive? Наступного разу доведеться підтверджувати доступ заново.')) { CLOUD.signOut({ revoke: true }); } };
   CLOUD.init().then(apply);
   addEventListener('online', () => { CLOUD.setOnline(true); CLOUD.flush(); CLOUD.refresh().then(() => view.refresh()).catch(() => {}); });
   addEventListener('offline', () => CLOUD.setOnline(false));
