@@ -1,6 +1,6 @@
 // Сервіс-воркер: зберігає статичну оболонку застосунку, щоб він відкривався без мережі.
 // Запити до Google API / Worker (інший домен) і динамічні запити не кешуються.
-const V = 'chapters-m-7';
+const V = 'chapters-m-8';
 const CORE_SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'googleDriveProvider.js', 'auth.js', 'cloudview.js', 'manifest.webmanifest'];
 const OPT_SHELL = ['icons/icon-192.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png'];
 const ALL_SHELL = CORE_SHELL.concat(OPT_SHELL);
