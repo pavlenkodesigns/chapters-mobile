@@ -788,6 +788,11 @@ input[type="checkbox"] {
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
+  padding: 0;
+  transition: padding 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.vcircle-wrap.is-playing {
+  padding: 20px 0;
 }
 
 .vcircle {
@@ -800,12 +805,21 @@ input[type="checkbox"] {
   cursor: pointer;
   user-select: none;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.38s ease;
+  will-change: transform;
 }
 .vcircle:active {
   transform: scale(0.96);
 }
-.vcircle.vc-tap {
+.vcircle.playing {
+  transform: translateX(var(--vc-shift, 0px)) scale(var(--vc-scale, 1.15));
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+  z-index: 3;
+}
+.vcircle.playing:active {
+  transform: translateX(var(--vc-shift, 0px)) scale(calc(var(--vc-scale, 1.15) * 0.97));
+}
+.vcircle.vc-tap:not(.playing) {
   animation: vcTap 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 @keyframes vcTap {
