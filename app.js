@@ -523,7 +523,7 @@ function initCloud() {
   const apply = s => {
     const out = s.status === 'signed_out' || s.status === 'signing_in';
     $('#gate').hidden = !out;
-    $('#cbar').hidden = out;
+    if (out) $('#cbar').hidden = true;
     $('#arch-modes').hidden = out;
     if (out) { $('#timeline').hidden = true; $('#archive').hidden = true; }
     if (!out && (prev === '' || prev === 'signed_out' || prev === 'signing_in')) {
