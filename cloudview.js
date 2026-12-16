@@ -67,10 +67,10 @@ function mount(a) {
       bars.push(bar);
       wave.append(bar);
     }
-    const timeEl = h('span', { text: dur ? `0:00 / ${fmtSec(dur)}` : '0:00' });
+    const timeEl = h('div', { class: 'vp-time', text: dur ? `0:00 / ${fmtSec(dur)}` : '0:00' });
     const spdBtn = h('button', { class: 'vp-spd', type: 'button', text: '1×' });
-    const mid = h('div', { class: 'vp-mid' }, wave, h('div', { class: 'vp-foot' }, timeEl, spdBtn));
-    box.append(playBtn, mid);
+    const mid = h('div', { class: 'vp-mid' }, wave, timeEl);
+    box.append(playBtn, mid, spdBtn);
 
     const paint = () => {
       const cur = audio ? audio.currentTime : 0;
