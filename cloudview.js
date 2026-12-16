@@ -172,6 +172,22 @@ function mount(a) {
     circle.append(poster, ringSvg);
     wrap.append(circle);
 
+    const setPlayingState = on => {
+      if (on) {
+        const w = wrap.clientWidth || 280;
+        const cw = circle.offsetWidth || 224;
+        const shift = Math.max(0, (w - cw) / 2);
+        const scale = Math.min(1.16, Math.max(1.06, (w - 12) / cw));
+        circle.style.setProperty('--vc-shift', shift.toFixed(1) + 'px');
+        circle.style.setProperty('--vc-scale', scale.toFixed(3));
+        wrap.classList.add('is-playing');
+        circle.classList.add('playing');
+      } else {
+        wrap.classList.remove('is-playing');
+        circle.classList.remove('playing');
+      }
+    };
+
     const updateRing = () => {
       if (!vid || !isFinite(vid.duration) || vid.duration <= 0) return;
       const frac = Math.min(1, Math.max(0, vid.currentTime / vid.duration));
@@ -208,7 +224,7 @@ function mount(a) {
         v.addEventListener('loadeddata', () => { circle.classList.add('ready'); updateRing(); });
         v.addEventListener('timeupdate', updateRing);
         v.addEventListener('ended', () => {
-          circle.classList.remove('playing');
+          setPlayingState(false);
           cFg.setAttribute('stroke-dashoffset', String(C));
           try { v.currentTime = 0.05; } catch (ex) {}
         });
@@ -247,10 +263,10 @@ function mount(a) {
             v.currentTime = 0;
           }
           await v.play();
-          circle.classList.add('playing');
+          setPlayingState(true);
         } else {
           v.pause();
-          circle.classList.remove('playing');
+          setPlayingState(false);
         }
       } catch (err) {}
     };
