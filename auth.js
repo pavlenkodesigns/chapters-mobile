@@ -43,20 +43,11 @@ function mount(a) {
 
   function drawBar(s) {
     const b = a.bar; b.textContent = '';
-    const healthy = s.status === 'ok' && s.online && s.folder !== 'missing' && !s.error && !s.pending && !s.failed;
-    b.hidden = healthy;
-    if (healthy) return;
-    const cls = s.status === 'expired' ? 'warn' : !s.online ? 'off' : 'ok';
-    const line = s.status === 'expired' ? 'Сесія Google завершилась'
-      : !s.online ? 'Немає зв’язку, показую збережене'
-      : s.folder === 'missing' ? 'Папку «Chapters» не знайдено'
-      : `Підключено${s.email ? ': ' + s.email : ''}${s.syncedAt ? ' · оновлено о ' + hm(s.syncedAt) : ''}`;
-    b.append(h('div', { class: 'brow' }, h('span', { class: 'dot ' + cls }), h('span', { class: 'btxt', text: line }),
-      h('button', { class: 'link', type: 'button', text: 'Вийти', onclick: () => {
-        const n = s.pending + s.failed;
-        if (confirm('Вийти з Google?' + (n ? `\nНевідправлених записів: ${n}. Вони залишаться на телефоні й підуть після наступного входу.` : '') + '\nЗбережені копії календаря й фото на телефоні буде видалено.')) cloud.signOut();
-      } })));
-    if (s.status === 'expired') b.append(h('div', { class: 'bmsg' }, h('span', { text: 'Читати збережене можна, а нові записи чекатимуть у черзі.' }), h('button', { class: 'chip', type: 'button', text: 'Продовжити', onclick: () => cloud.resume().catch(() => {}) })));
+    const needWarn = s.status === 'expired' || !s.online || s.folder === 'missing' || (s.error && s.status === 'ok' && s.error.code !== 'offline');
+    if (!needWarn && !s.pending && !s.failed) return;
+    if (s.status === 'expired') b.append(h('div', { class: 'bmsg' }, h('span', { text: 'Сесія Google завершилась. Нові записи чекатимуть у черзі.' }), h('button', { class: 'chip', type: 'button', text: 'Продовжити', onclick: () => cloud.resume().catch(() => {}) })));
+    else if (!s.online) b.append(h('div', { class: 'bmsg' }, h('span', { text: 'Немає зв’язку, показую збережене.' })));
+    else if (s.folder === 'missing') b.append(h('div', { class: 'bmsg', role: 'alert' }, h('span', { text: 'Папку «Chapters» не знайдено.' })));
     else if (s.error && s.status === 'ok' && s.error.code !== 'offline') b.append(h('div', { class: 'bmsg', role: 'alert' }, h('span', { text: s.error.msg })));
     if (s.pending) b.append(h('div', { class: 'bmsg' }, h('span', { text: `У черзі: ${s.pending}` }), s.online && s.status === 'ok' ? h('button', { class: 'link', type: 'button', text: 'Надіслати зараз', onclick: () => cloud.flush() }) : null));
     if (s.failed) b.append(h('div', { class: 'bmsg', role: 'alert' }, h('span', { text: `Не вдалося надіслати: ${s.failed}` }), h('button', { class: 'link', type: 'button', text: 'Повторити', onclick: () => cloud.retryFailed() })));
