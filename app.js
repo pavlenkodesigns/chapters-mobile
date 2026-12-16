@@ -289,11 +289,8 @@ function setCircleRing(sec) {
 }
 
 function stopCircleStream() {
-  if (crec) {
-    if (crec.raf) cancelAnimationFrame(crec.raf);
-    if (crec.videoStream) crec.videoStream.getTracks().forEach(x => x.stop());
-    if (crec.audioStream) crec.audioStream.getTracks().forEach(x => x.stop());
-    if (crec.srcVid) { crec.srcVid.srcObject = null; }
+  if (crec && crec.stream) {
+    crec.stream.getTracks().forEach(x => x.stop());
   }
 }
 
@@ -332,11 +329,9 @@ async function toggleCircleRec() {
   try {
     if (circlePreviewUrl) { URL.revokeObjectURL(circlePreviewUrl); circlePreviewUrl = ''; }
     const s = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: circleFacing, width: { ideal: 640 }, height: { ideal: 640 } },
+      video: { facingMode: circleFacing, width: { ideal: 480 }, height: { ideal: 480 } },
       audio: true
     });
-    const videoStream = new MediaStream(s.getVideoTracks());
-    const audioStream = new MediaStream(s.getAudioTracks());
 
     const cv = $('#cprev');
     cv.controls = false;
@@ -344,51 +339,19 @@ async function toggleCircleRec() {
     cv.muted = true;
     cv.playsInline = true;
     cv.classList.toggle('mirror', circleFacing === 'user');
-    cv.srcObject = videoStream;
+    cv.srcObject = s;
     cv.play().catch(() => {});
     if ($('#ctimer')) $('#ctimer').hidden = false;
 
-    const srcVid = document.createElement('video');
-    srcVid.muted = true;
-    srcVid.playsInline = true;
-    srcVid.srcObject = videoStream;
-    srcVid.play().catch(() => {});
-
-    const canvas = document.createElement('canvas');
-    canvas.width = 480;
-    canvas.height = 480;
-    const ctx = canvas.getContext('2d');
-
-    const drawFrame = () => {
-      if (!crec) return;
-      if (srcVid.readyState >= 2 && srcVid.videoWidth && srcVid.videoHeight) {
-        const vw = srcVid.videoWidth, vh = srcVid.videoHeight;
-        const side = Math.min(vw, vh);
-        const sx = (vw - side) / 2, sy = (vh - side) / 2;
-        ctx.save();
-        if (crec.mirror) {
-          ctx.translate(480, 0);
-          ctx.scale(-1, 1);
-        }
-        ctx.drawImage(srcVid, sx, sy, side, side, 0, 0, 480, 480);
-        ctx.restore();
-      }
-      crec.raf = requestAnimationFrame(drawFrame);
-    };
-
-    const canvasStream = canvas.captureStream(30);
-    const combinedTracks = [...canvasStream.getVideoTracks(), ...audioStream.getAudioTracks()];
-    const recStream = new MediaStream(combinedTracks);
-
-    const candidates = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm'];
+    const candidates = ['video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm'];
     const mt = candidates.find(t => MediaRecorder.isTypeSupported(t)) || '';
-    const mr = new MediaRecorder(recStream, mt ? { mimeType: mt } : undefined);
+    const mr = new MediaRecorder(s, mt ? { mimeType: mt } : undefined);
     const chunks = [];
     mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
     mr.onstop = () => {
       const wasDiscard = crec && crec.discard;
       if (crec) clearInterval(crec.t);
-      stopCircleStream();
+      s.getTracks().forEach(x => x.stop());
       crec = null;
       if ($('#crec')) $('#crec').classList.remove('on');
       if ($('#bcircle')) $('#bcircle').classList.remove('on');
@@ -422,11 +385,7 @@ async function toggleCircleRec() {
 
     crec = {
       mr,
-      videoStream,
-      audioStream,
-      srcVid,
-      mirror: circleFacing === 'user',
-      raf: 0,
+      stream: s,
       discard: false,
       t0: Date.now(),
       t: setInterval(() => {
@@ -437,8 +396,7 @@ async function toggleCircleRec() {
         if (x >= CIRCLE_MAX_SEC && crec.mr.state === 'recording') crec.mr.stop();
       }, 250)
     };
-    crec.raf = requestAnimationFrame(drawFrame);
-    mr.start(250);
+    mr.start();
     setCircleRing(0);
     $('#crec').classList.add('on');
     if ($('#bcircle')) $('#bcircle').classList.add('on');
@@ -462,25 +420,9 @@ if ($('#crec')) $('#crec').onclick = toggleCircleRec;
 if ($('#cflip')) $('#cflip').onclick = async () => {
   circleFacing = circleFacing === 'user' ? 'environment' : 'user';
   if (crec && crec.mr && crec.mr.state === 'recording') {
-    try {
-      const nextVid = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: circleFacing, width: { ideal: 640 }, height: { ideal: 640 } }
-      });
-      const oldStream = crec.videoStream;
-      crec.videoStream = nextVid;
-      crec.mirror = circleFacing === 'user';
-      crec.srcVid.srcObject = nextVid;
-      crec.srcVid.play().catch(() => {});
-      const cv = $('#cprev');
-      cv.classList.toggle('mirror', crec.mirror);
-      cv.srcObject = nextVid;
-      cv.play().catch(() => {});
-      if (oldStream) oldStream.getTracks().forEach(t => t.stop());
-    } catch (e) {
-      circleFacing = circleFacing === 'user' ? 'environment' : 'user';
-      toast('Не вдалося переключити камеру.');
-    }
-    return;
+    stopCircleRec(true);
+    $('#circle-box').hidden = false;
+    toast('Камеру перемкнено');
   }
   await toggleCircleRec();
 };
@@ -562,6 +504,9 @@ async function saveDrive(text, files) {
     refreshBanner();
     await render();
     if (cloudViewRef) cloudViewRef.show();
+    if (cs.status === 'ok' && navigator.onLine && CLOUD.flush) {
+      CLOUD.flush().then(() => cloudViewRef && cloudViewRef.refresh()).catch(() => {});
+    }
   } catch (x) { toast(x.message || 'Не вдалося зберегти запис.'); }
   finally { $('#send').disabled = false; }
 }
@@ -768,7 +713,7 @@ function initCloud() {
     openComposer: d => openComposer('note', d),
     onOpenDay: () => showNav('arch')
   });
-  let prev = '';
+  let prev = '', prevPending = -1;
   const apply = s => {
     const out = s.status === 'signed_out' || s.status === 'signing_in';
     $('#gate').hidden = !out;
@@ -790,6 +735,8 @@ function initCloud() {
       $('#quotaline').hidden = true;
     }
     $('#crev').hidden = !(CLOUD.hasSession ? CLOUD.hasSession() : CLOUD.isSignedIn());
+    if (prevPending !== -1 && prevPending !== s.pending && cloudViewRef) cloudViewRef.refresh();
+    prevPending = s.pending;
     render();
   };
   CLOUD.onChange(apply);
