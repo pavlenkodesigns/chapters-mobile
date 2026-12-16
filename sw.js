@@ -1,18 +1,44 @@
-// Сервіс-воркер: зберігає оболонку застосунку, щоб він відкривався без мережі.
-// Запити до Worker (інший домен) сюди не потрапляють і ніколи не кешуються.
-const V = 'chapters-m-5';
+// Сервіс-воркер: зберігає статичну оболонку застосунку, щоб він відкривався без мережі.
+// Запити до Google API / Worker (інший домен) і динамічні запити не кешуються.
+const V = 'chapters-m-6';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'googleDriveProvider.js', 'auth.js', 'cloudview.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png'];
+
+function isShellRequest(url) {
+  const base = self.location.href.replace(/[^/]*$/, '');
+  const rel = url.href.startsWith(base) ? url.href.slice(base.length).split('?')[0].split('#')[0] : '';
+  return SHELL.includes(rel || './');
+}
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
+
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
+
 self.addEventListener('fetch', e => {
   const r = e.request;
-  if (r.method !== 'GET' || new URL(r.url).origin !== location.origin) return;
+  if (r.method !== 'GET') return;
+  const url = new URL(r.url);
+  if (url.origin !== location.origin) return;
+
+  if (r.mode === 'navigate') {
+    e.respondWith(caches.open(V).then(async c => {
+      try {
+        const res = await fetch(r);
+        if (res.ok) c.put('index.html', res.clone());
+        return res;
+      } catch (err) {
+        return (await c.match('index.html')) || (await c.match('./')) || new Response('Немає мережі', { status: 503 });
+      }
+    }));
+    return;
+  }
+
+  if (!isShellRequest(url)) return;
+
   e.respondWith(caches.open(V).then(async c => {
     const hit = await c.match(r, { ignoreSearch: true });
     const net = fetch(r).then(res => { if (res.ok) c.put(r, res.clone()); return res; }).catch(() => null);
