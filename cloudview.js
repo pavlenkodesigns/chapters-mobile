@@ -477,8 +477,12 @@ function mount(a) {
         const dt = new Date(item.date + 'T12:00');
         const dayBox = h('section', { class: 'tl-day' },
           h('div', { class: 'tl-dh' },
-            h('b', { text: dt.toLocaleDateString('uk-UA', { day: 'numeric', month: 'long', weekday: 'short' }) }),
-            h('button', { class: 'link', type: 'button', text: 'Відкрити день', onclick: () => openDayMode(item.date) })
+            h('button', {
+              class: 'tl-date-btn',
+              type: 'button',
+              text: dt.toLocaleDateString('uk-UA', { day: 'numeric', month: 'long', weekday: 'short' }),
+              onclick: () => openDayMode(item.date)
+            })
           )
         );
         visible.forEach(e => dayBox.append(entryEl(e, () => drawTimeline(false))));
@@ -551,10 +555,6 @@ function mount(a) {
     const d = await cloud.getDay(sel, { force }), dt = new Date(sel + 'T12:00');
     day.textContent = '';
     day.append(
-      h('div', { class: 'dnav' },
-        h('button', { class: 'chip', type: 'button', text: '‹ Попередній', onclick: () => openDayMode(addDays(sel, -1)) }),
-        h('button', { class: 'chip', type: 'button', text: 'Наступний ›', onclick: () => openDayMode(addDays(sel, 1)) })
-      ),
       h('div', { class: 'dhead' },
         h('div', {}, h('b', { text: dt.toLocaleDateString('uk-UA', { weekday: 'long' }) }), h('div', { class: 'dsub', text: dt.toLocaleDateString('uk-UA', { day: 'numeric', month: 'long', year: 'numeric' }) })),
         h('button', { class: 'chip', type: 'button', text: 'Додати в цей день', onclick: () => a.openComposer(sel) })
