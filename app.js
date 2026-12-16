@@ -210,9 +210,8 @@ document.querySelectorAll('#add-menu [data-add]').forEach(btn => {
 if ($('#battach')) {
   $('#battach').onclick = e => {
     e.stopPropagation();
-    const m = $('#attach-menu'), open = m.hidden;
-    m.hidden = !open;
-    $('#battach').setAttribute('aria-expanded', String(open));
+    if ($('#attach-menu')) $('#attach-menu').hidden = true;
+    $('#ifi').click();
   };
   document.addEventListener('click', e => {
     const m = $('#attach-menu');
@@ -516,9 +515,60 @@ if ($('#ccancel')) $('#ccancel').onclick = () => {
   stopCircleRec(true);
 };
 
-/* ---------- лайтбокс ---------- */
-$('#lbx').onclick = () => { $('#lightbox').hidden = true; };
-$('#lightbox').onclick = e => { if (e.target.id === 'lightbox') $('#lightbox').hidden = true; };
+/* ---------- лайтбокс (закриття свайпом у будь-який бік) ---------- */
+function closeLightbox() {
+  const lb = $('#lightbox'), body = $('#lb-body');
+  if (body) { body.style.transition = ''; body.style.transform = ''; }
+  if (lb) { lb.style.transition = ''; lb.style.background = ''; lb.hidden = true; }
+  document.body.classList.remove('lb-open');
+}
+$('#lbx').onclick = closeLightbox;
+$('#lightbox').onclick = e => { if (e.target.id === 'lightbox') closeLightbox(); };
+(function () {
+  const lb = $('#lightbox'), body = $('#lb-body');
+  if (!lb || !body) return;
+  let sx = 0, sy = 0, dx = 0, dy = 0, dragging = false;
+  lb.addEventListener('touchstart', e => {
+    if (lb.hidden || e.touches.length !== 1) { dragging = false; return; }
+    if (e.target.closest('#lbx')) return;
+    sx = e.touches[0].clientX;
+    sy = e.touches[0].clientY;
+    dx = 0; dy = 0;
+    dragging = true;
+    body.style.transition = 'none';
+    lb.style.transition = 'none';
+  }, { passive: true });
+  lb.addEventListener('touchmove', e => {
+    if (!dragging || e.touches.length !== 1) return;
+    e.preventDefault();
+    dx = e.touches[0].clientX - sx;
+    dy = e.touches[0].clientY - sy;
+    const dist = Math.hypot(dx, dy);
+    const scale = Math.max(0.84, 1 - dist / 900);
+    const alpha = Math.max(0.25, 0.95 - dist / 420);
+    body.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${scale})`;
+    lb.style.background = `rgba(0, 0, 0, ${alpha.toFixed(2)})`;
+  }, { passive: false });
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 80) {
+      body.style.transition = 'transform 0.2s ease, opacity 0.2s ease';
+      lb.style.transition = 'background 0.2s ease';
+      body.style.transform = `translate3d(${dx * 2.2}px, ${dy * 2.2}px, 0) scale(0.8)`;
+      lb.style.background = 'rgba(0, 0, 0, 0)';
+      setTimeout(closeLightbox, 180);
+    } else {
+      body.style.transition = 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)';
+      lb.style.transition = 'background 0.24s ease';
+      body.style.transform = '';
+      lb.style.background = '';
+    }
+  };
+  lb.addEventListener('touchend', endDrag, { passive: true });
+  lb.addEventListener('touchcancel', endDrag, { passive: true });
+})();
 
 /* ---------- збереження в чергу ---------- */
 async function filePart(it, caption, date, mode, i) {
