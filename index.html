@@ -185,6 +185,21 @@
       <button id="brec" class="chip rec-btn" type="button"><span class="rec-dot"></span><span id="rlab">Почати запис</span></button>
       <audio id="vprev" controls hidden></audio>
     </div>
+    <div id="circle-box" class="circle-box" hidden>
+      <div class="circle-rec-stage">
+        <video id="cprev" class="circle-rec-video mirror" autoplay playsinline muted></video>
+        <svg class="circle-rec-ring" viewBox="0 0 212 212" aria-hidden="true">
+          <circle class="circle-rec-bg" cx="106" cy="106" r="103"/>
+          <circle id="cring" class="circle-rec-fg" cx="106" cy="106" r="103" stroke-dasharray="647.17" stroke-dashoffset="647.17"/>
+        </svg>
+        <span id="ctimer" class="circle-rec-timer">0:00</span>
+      </div>
+      <div class="circle-rec-actions">
+        <button id="crec" class="chip rec-btn" type="button"><span class="rec-dot"></span><span id="crlab">Зупинити</span></button>
+        <button id="cflip" class="chip" type="button" aria-label="Перевернути камеру">Камера</button>
+        <button id="ccancel" class="link" type="button">Скасувати</button>
+      </div>
+    </div>
     <div id="tray" class="tray"></div>
     <div class="comp-toolbar">
       <div class="attach-wrap">
@@ -217,6 +232,12 @@
           <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
           <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
           <line x1="12" x2="12" y1="19" y2="22"/>
+        </svg>
+      </button>
+      <button id="bcircle" class="icon-btn" type="button" aria-label="Записати кружечок" title="Записати кружечок">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"/>
+          <circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none"/>
         </svg>
       </button>
     </div>
