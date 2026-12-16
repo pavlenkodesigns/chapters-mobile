@@ -85,3 +85,7 @@ main[hidden],.gate[hidden],.cbar[hidden],#archive[hidden]{display:none}
 .clnk{display:block;color:var(--t);margin:4px 0}
 .cact{display:flex;gap:14px;align-items:center;margin-top:4px}
 .cen textarea{min-height:90px;background:var(--s2);border-radius:10px;padding:10px;font-size:16px}
+.ti.warn{outline:1px solid var(--warn)}
+.ti .tw{color:var(--warn);font-size:12px;display:block;white-space:normal;margin-top:2px}
+.ent .acts{display:flex;align-items:center;gap:4px;flex:none}
+.ent .acts .link{padding:0 6px;font-size:13px}
