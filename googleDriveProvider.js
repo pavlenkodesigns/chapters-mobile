@@ -342,14 +342,17 @@ function create(opts) {
   /* --- завантаження файлів (inbox/, transit/): знайти за імʼям і оновити, щоб повтор не створював дублів --- */
   function parseRangeEnd(h) {
     const m = /bytes=\d+-(\d+)/i.exec(String(h || ''));
-    return m ? Number(m[1]) + 1 : 0;
+    return m ? Number(m[1]) + 1 : null;
   }
   async function probeResumable(loc, total) {
     let p;
     try { p = await o.fetch(loc, { method: 'PUT', headers: { 'Content-Range': `bytes */${total}` } }); }
     catch (e) { set({ online: false }); throw new CloudError('offline'); }
     if (p.status === 200 || p.status === 201) return { done: true, res: p };
-    if (p.status === 308) return { done: false, offset: parseRangeEnd(p.headers && p.headers.get('Range')) };
+    if (p.status === 308) {
+      const off = parseRangeEnd(p.headers && p.headers.get('Range'));
+      return { done: false, offset: off !== null ? off : 0 };
+    }
     if (p.status === 404 || p.status === 410) return { expired: true };
     throw await httpErr(p);
   }
@@ -393,7 +396,15 @@ function create(opts) {
           } catch (e) { set({ online: false }); throw new CloudError('offline'); }
           if (!st.online) set({ online: true });
           if (p.status === 308) {
-            offset = parseRangeEnd(p.headers && p.headers.get('Range')) || (end + 1);
+            let next = parseRangeEnd(p.headers && p.headers.get('Range'));
+            if (next === null) {
+              const pr = await probeResumable(stObj.uploadUrl, blob.size);
+              if (pr.done) { stObj.uploadUrl = null; stObj.offset = blob.size; await persist(); return pr.res; }
+              if (pr.expired) { stObj.uploadUrl = null; stObj.offset = 0; await persist(); restart = true; break; }
+              next = pr.offset;
+            }
+            if (next <= offset) throw new CloudError('rate', 'Сервер не підтвердив прийом фрагмента.');
+            offset = next;
             stObj.offset = offset; await persist(); continue;
           }
           if (p.ok) { stObj.uploadUrl = null; stObj.offset = blob.size; await persist(); return p; }
@@ -528,7 +539,11 @@ function create(opts) {
     if (p.op === 'add') { if (!doc) return false; const e = find(p.date, p.id); return !!e && !e.deleted; }
     if (p.op === 'edit') { if (!doc) return false; const e = find(p.date, p.id); return !!e && !e.deleted && e.updated_at >= p.updated_at; }
     if (p.op === 'delete') { if (!doc) return false; const e = find(p.date, p.id); return !e || !!e.deleted; }
-    if (p.op === 'move') { if (!docs[p.to]) return false; const e = find(p.to, p.id); return !!e && !e.deleted; }
+    if (p.op === 'move') {
+      if (!docs[p.date] || !docs[p.to]) return false;
+      const src = find(p.date, p.id), dst = find(p.to, p.id);
+      return (!src || !!src.deleted) && (!!dst && !dst.deleted);
+    }
     return false;
   }
   async function refreshAcks() {
