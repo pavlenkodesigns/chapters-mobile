@@ -494,6 +494,13 @@ async function saveDrive(text, files) {
   }
   $('#send').disabled = true;
   try {
+    if (window.CSCircleCache) {
+      for (const it of files) {
+        if (it.file && /^circle_/i.test(it.file.name || '')) {
+          await window.CSCircleCache.put(it.file.name, it.file).catch(() => {});
+        }
+      }
+    }
     await CLOUD.saveEntry({ date: $('#day').value || isoDay(new Date()), text, files: files.map(x => x.file), useFileDate: $('#fdate').checked });
     resetComposerState(files);
     const cs = CLOUD.state();
