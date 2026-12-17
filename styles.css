@@ -2049,3 +2049,87 @@ body.sheet-open {
 .comp-sheet {
   touch-action: none;
 }
+
+/* ---------- Full-screen Circle Recording & Large Photo Previews ---------- */
+.comp-panel.has-media #txt,
+.comp-panel.is-recording-circle #txt {
+  flex: 0 0 auto;
+  min-height: 52px;
+  max-height: 112px;
+  padding-bottom: 8px;
+}
+
+.comp-panel.is-recording-circle #circle-box {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin: 8px 0 12px;
+  padding: 18px 14px;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
+}
+
+.comp-panel .tray {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 8px 0 4px;
+}
+
+.comp-panel .ti.ti-photo {
+  position: relative;
+  display: block;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  border-radius: 18px;
+  background: rgba(0, 0, 0, 0.32);
+  border: 0.5px solid rgba(255, 255, 255, 0.12);
+}
+
+.comp-panel .ti.ti-photo img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 60dvh;
+  object-fit: contain;
+  border-radius: 18px;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.comp-panel .ti.ti-photo .ti-photo-warn {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  right: 10px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #ffd166;
+  font-size: 12px;
+}
+
+.comp-panel .ti.ti-photo button {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.62);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border: 0.5px solid rgba(255, 255, 255, 0.22);
+  color: #f5f5f7;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.comp-panel.is-recording-circle #circle-box[hidden] { display: none; }
