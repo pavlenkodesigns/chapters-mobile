@@ -181,14 +181,22 @@ function create(opts) {
 
   let tokenP = null, lastSilent = 0;
   async function ensureToken() {
-    if (sess.token && sess.exp - o.now() > 60000) return sess.token;
+    if (sess.token && sess.exp - o.now() > 120000) return sess.token;
     if (!sess.token) throw new CloudError('auth');
     if (tokenP) return tokenP;
     tokenP = (async () => {
       const visible = !o.doc || !o.doc.hidden;
-      if (sess.mode !== 'redirect' && visible && o.now() - lastSilent > 60000 && o.clientId) {
-        lastSilent = o.now();  // тиха спроба; без жесту користувача браузер часто блокує вікно
-        try { const r = await Promise.race([gisToken(''), sleep(8000).then(() => { throw new CloudError('closed'); })]); setToken(r, 'popup'); set({ status: 'ok', error: null }); return sess.token; } catch (e) {}
+      if (visible && o.now() - lastSilent > 60000 && o.clientId && !/ВСТАВ|YOUR|<.*>/i.test(o.clientId)) {
+        lastSilent = o.now();  // тиха спроба без вікон (prompt: 'none'); якщо не вдасться — покажемо штатний банер
+        try {
+          const r = await Promise.race([
+            gisToken('none'),
+            sleep(5000).then(() => { throw new CloudError('closed'); })
+          ]);
+          setToken(r, sess.mode || 'popup');
+          set({ status: 'ok', error: null });
+          return sess.token;
+        } catch (e) {}
       }
       set({ status: 'expired', error: { code: 'auth', msg: MSG.auth } });
       throw new CloudError('auth');
@@ -690,6 +698,9 @@ function create(opts) {
     await countOps().catch(() => {});
     if (o.clientId && !/ВСТАВ|YOUR|<.*>/i.test(o.clientId)) loadGis().catch(() => {});  // вхід у вікні має стартувати прямо з натискання, тож скрипт Google вантажимо заздалегідь
     if (st.status === 'ok') afterAuth().catch(() => {});
+    else if (st.status === 'expired' && o.clientId && !/ВСТАВ|YOUR|<.*>/i.test(o.clientId)) {
+      ensureToken().then(() => afterAuth()).catch(() => {});
+    }
     return snapshot();
   }
 
