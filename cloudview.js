@@ -887,9 +887,15 @@ function mount(a) {
       ptrBar.style.opacity = '';
       if (!ptrBusy) ptrBar.hidden = true;
     };
+    const hasOpenOverlay = ev => {
+      if (document.body.classList.contains('lb-open') || document.body.classList.contains('sheet-open')) return true;
+      if (document.querySelector('.sheet:not([hidden])')) return true;
+      if (ev && ev.target && ev.target.closest && ev.target.closest('.sheet, #lightbox')) return true;
+      return false;
+    };
     window.addEventListener('touchstart', ev => {
       if (ptrBusy || mode !== 'timeline' || a.timeline.hidden || tabArch.hidden) return;
-      if (document.body.classList.contains('lb-open')) return;
+      if (hasOpenOverlay(ev)) { resetPtr(); return; }
       if (window.scrollY > 2 || ev.touches.length !== 1) return;
       ptrStartY = ev.touches[0].clientY;
       ptrDy = 0;
@@ -897,6 +903,7 @@ function mount(a) {
     }, { passive: true });
     window.addEventListener('touchmove', ev => {
       if (!ptrActive || ptrBusy || ev.touches.length !== 1) return;
+      if (hasOpenOverlay(ev)) { resetPtr(); return; }
       const dy = ev.touches[0].clientY - ptrStartY;
       if (dy <= 0 || window.scrollY > 2) {
         if (dy < -10) resetPtr();
