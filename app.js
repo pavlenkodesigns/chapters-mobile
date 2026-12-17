@@ -156,6 +156,7 @@ function drawTray() {
     x.onclick = () => { if (it.url) URL.revokeObjectURL(it.url); tray.splice(i, 1); drawTray(); };
     row.append(x); t.append(row);
   });
+  updCompReady();
 }
 function addFiles(files, openAfter) {
   let firstErr = '';
@@ -170,28 +171,202 @@ function addFiles(files, openAfter) {
   if (openAfter && files.length) openComposer('media');
 }
 
+const CS_SHORT_MON = ['січ.', 'лют.', 'бер.', 'квіт.', 'трав.', 'черв.', 'лип.', 'серп.', 'вер.', 'жовт.', 'лист.', 'груд.'];
+function updDayLabel() {
+  const lbl = $('#day-label');
+  const inp = $('#day');
+  if (!lbl || !inp) return;
+  const v = inp.value || isoDay(new Date());
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  if (!m) { lbl.textContent = v; return; }
+  const y = Number(m[1]), mo = Number(m[2]) - 1, d = Number(m[3]);
+  const curY = new Date().getFullYear();
+  lbl.textContent = d + ' ' + (CS_SHORT_MON[mo] || '') + (y !== curY ? ' ' + y : '');
+}
+function updCompReady() {
+  const ready = ($('#txt') && $('#txt').value.trim().length > 0) || tray.length > 0;
+  if ($('#send')) $('#send').classList.toggle('is-ready', ready);
+  if ($('#fdate-wrap')) $('#fdate-wrap').hidden = tray.length === 0;
+}
+
+let compCloseTimer = null;
+function setComposerFull(isFull) {
+  const panel = $('#composer-sheet') && $('#composer-sheet').querySelector('.comp-panel');
+  if (!panel) return;
+  panel.classList.toggle('is-full', !!isFull);
+  panel.style.height = '';
+  panel.style.transform = '';
+}
 function openComposer(mode, presetDate) {
   $('#add-menu').hidden = true;
   if (presetDate) $('#day').value = presetDate;
   else if (!$('#day').value) $('#day').value = isoDay(new Date());
-  const titles = { note: 'Нова замітка', voice: 'Голосовий запис', media: 'Додати матеріали' };
+  updDayLabel();
+  updCompReady();
+  const titles = { note: 'Нова нотатка', voice: 'Голосовий запис', media: 'Додати матеріали' };
   $('#comp-title').textContent = titles[mode] || 'Новий запис';
   $('#voice-box').hidden = mode !== 'voice';
   if ($('#circle-box')) $('#circle-box').hidden = true;
-  $('#composer-sheet').hidden = false;
-  if (mode === 'note') setTimeout(() => $('#txt').focus(), 50);
+  const sheet = $('#composer-sheet');
+  const panel = sheet.querySelector('.comp-panel');
+  if (compCloseTimer) { clearTimeout(compCloseTimer); compCloseTimer = null; }
+  sheet.classList.remove('is-dragging');
+  sheet.style.background = '';
+  sheet.style.backdropFilter = '';
+  sheet.style.webkitBackdropFilter = '';
+  if (panel) {
+    panel.classList.remove('is-full', 'is-dragging');
+    panel.style.height = '';
+    panel.style.transform = '';
+  }
+  sheet.hidden = false;
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      sheet.classList.add('is-open');
+    });
+  });
 }
 function closeComposer() {
   if (rec) { try { rec.mr.stop(); } catch (e) {} }
   stopCircleRec(true);
   if ($('#attach-menu')) { $('#attach-menu').hidden = true; $('#battach').setAttribute('aria-expanded', 'false'); }
-  $('#composer-sheet').hidden = true;
+  const sheet = $('#composer-sheet');
+  const panel = sheet.querySelector('.comp-panel');
+  sheet.classList.remove('is-open', 'is-dragging');
+  sheet.style.background = '';
+  sheet.style.backdropFilter = '';
+  sheet.style.webkitBackdropFilter = '';
+  if (panel) {
+    panel.classList.remove('is-dragging');
+    panel.style.height = '';
+    panel.style.transform = '';
+  }
+  if ($('#txt')) $('#txt').blur();
+  if (compCloseTimer) clearTimeout(compCloseTimer);
+  compCloseTimer = setTimeout(() => {
+    sheet.hidden = true;
+    if (panel) panel.classList.remove('is-full');
+    compCloseTimer = null;
+  }, 340);
 }
+
+/* --- Two-detent (half ↔ full) & swipe-to-dismiss gestures for #composer-sheet --- */
+(function bindComposerGestures() {
+  const sheet = $('#composer-sheet');
+  if (!sheet) return;
+  const panel = sheet.querySelector('.comp-panel');
+  if (!panel) return;
+  const handle = sheet.querySelector('.comp-handle-zone');
+  let drag = null;
+
+  panel.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) return;
+    const t = e.target;
+    const onChrome = !!(t.closest && (t.closest('.comp-handle-zone') || t.closest('.comp-ph')));
+    const body = panel.querySelector('.comp-body');
+    const txt = $('#txt');
+    const onInputTop = (t === txt || (body && body.contains(t))) && (!body || body.scrollTop <= 0) && (!txt || txt.scrollTop <= 0);
+    if (!onChrome && !onInputTop) return;
+    if (t.closest && (t.closest('.date-chip') || t.closest('button') || t.closest('.attach-menu'))) return;
+    const vh = window.innerHeight || 800;
+    const startH = panel.getBoundingClientRect().height;
+    drag = {
+      y0: e.touches[0].clientY,
+      t0: Date.now(),
+      dy: 0,
+      onChrome,
+      moved: false,
+      startH,
+      wasFull: panel.classList.contains('is-full'),
+      halfH: Math.max(290, vh * 0.5),
+      fullH: Math.max(420, vh - 10),
+    };
+  }, { passive: true });
+
+  panel.addEventListener('touchmove', (e) => {
+    if (!drag || e.touches.length !== 1) return;
+    const dy = e.touches[0].clientY - drag.y0;
+    if (!drag.moved) {
+      if (Math.abs(dy) < 6) return;
+      // Only hijack scroll inside textarea when dragging clearly down from top or up on chrome
+      if (!drag.onChrome && dy > 0) {
+        drag.moved = true;
+      } else if (drag.onChrome) {
+        drag.moved = true;
+      } else {
+        drag = null;
+        return;
+      }
+      panel.classList.add('is-dragging');
+      sheet.classList.add('is-dragging');
+    }
+    drag.dy = dy;
+    if (dy < 0) {
+      // Swipe up → expand toward full screen
+      const h = Math.min(drag.fullH, drag.startH - dy);
+      panel.style.height = h + 'px';
+      panel.style.transform = 'translate3d(0, 0, 0)';
+    } else if (drag.wasFull) {
+      // Swipe down from full → shrink toward half
+      const h = drag.startH - dy;
+      if (h >= drag.halfH) {
+        panel.style.height = h + 'px';
+        panel.style.transform = 'translate3d(0, 0, 0)';
+      } else {
+        panel.style.height = drag.halfH + 'px';
+        panel.style.transform = 'translate3d(0, ' + (drag.halfH - h) + 'px, 0)';
+      }
+    } else {
+      // Swipe down from half → slide sheet down to dismiss
+      panel.style.height = drag.halfH + 'px';
+      panel.style.transform = 'translate3d(0, ' + dy + 'px, 0)';
+      const alpha = Math.max(0, 0.62 * (1 - dy / Math.max(220, drag.halfH)));
+      sheet.style.backgroundColor = 'rgba(0, 0, 0, ' + alpha.toFixed(3) + ')';
+    }
+    if (e.cancelable) e.preventDefault();
+  }, { passive: false });
+
+  const endDrag = () => {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    sheet.classList.remove('is-dragging');
+    panel.classList.remove('is-dragging');
+    sheet.style.backgroundColor = '';
+    if (!d.moved) return;
+    const dt = Math.max(1, Date.now() - d.t0);
+    const v = d.dy / dt; // px/ms
+    if (d.dy < -60 || v < -0.55) {
+      setComposerFull(true);
+    } else if (d.wasFull && (d.dy > 75 || v > 0.55)) {
+      if (d.dy > d.fullH - d.halfH + 90 || v > 1.2) {
+        closeComposer();
+      } else {
+        setComposerFull(false);
+      }
+    } else if (!d.wasFull && (d.dy > 85 || v > 0.55)) {
+      closeComposer();
+    } else {
+      setComposerFull(d.wasFull);
+    }
+  };
+  panel.addEventListener('touchend', endDrag, { passive: true });
+  panel.addEventListener('touchcancel', endDrag, { passive: true });
+
+  if (handle) {
+    handle.addEventListener('click', () => {
+      setComposerFull(!panel.classList.contains('is-full'));
+    });
+  }
+})();
+
+if ($('#txt')) $('#txt').addEventListener('input', updCompReady);
+if ($('#day')) $('#day').addEventListener('change', updDayLabel);
 
 $('#fab-add').onclick = () => openComposer('note');
 $('#amx').onclick = () => { $('#add-menu').hidden = true; };
 $('#add-menu').onclick = e => { if (e.target.id === 'add-menu') $('#add-menu').hidden = true; };
-$('#cmx').onclick = closeComposer;
+if ($('#cmx')) $('#cmx').onclick = closeComposer;
 $('#composer-sheet').onclick = e => { if (e.target.id === 'composer-sheet') closeComposer(); };
 
 document.querySelectorAll('#add-menu [data-add]').forEach(btn => {
@@ -609,7 +784,7 @@ async function save() {
 function resetComposerState(files) {
   files.forEach(it => it.url && URL.revokeObjectURL(it.url));
   tray = []; drawTray();
-  $('#txt').value = ''; $('#day').value = isoDay(new Date());
+  $('#txt').value = ''; $('#day').value = isoDay(new Date()); updDayLabel(); updCompReady();
   if (voicePreviewUrl) { URL.revokeObjectURL(voicePreviewUrl); voicePreviewUrl = ''; }
   $('#vprev').hidden = true; $('#vprev').removeAttribute('src');
   $('#rlab').textContent = 'Почати запис';
@@ -819,7 +994,7 @@ $('#pmode').onchange = e => { ls.set('lf_pmode', e.target.value); pmHint(); draw
 $('#ver').textContent = 'Chapters Mobile · версія ' + VERSION;
 
 /* ---------- запуск ---------- */
-const today = isoDay(new Date()); $('#day').value = today; $('#day').max = today;
+const today = isoDay(new Date()); $('#day').value = today; $('#day').max = today; updDayLabel();
 async function recoverSending() {
   for (const e of await dbAll().catch(() => [])) {
     let changed = false;
