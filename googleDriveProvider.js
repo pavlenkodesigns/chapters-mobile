@@ -554,9 +554,88 @@ function create(opts) {
     } catch (e) {}
     return [];
   }
-  const listLocalChapters = () => tx('chapters', 'readonly', s => s.getAll()).then(a => (a || []).sort((x, y) => (y.created || 0) - (x.created || 0)));
-  const saveLocalChapter = ch => tx('chapters', 'readwrite', s => s.put(ch));
-  const deleteLocalChapter = id => tx('chapters', 'readwrite', s => s.delete(id));
+  const stripChapterBlobs = ch => {
+    const clean = Object.assign({}, ch);
+    clean.days = (ch.days || []).map(d => ({
+      date: d.date,
+      entries: (d.entries || []).map(e => Object.assign({}, e, {
+        media: (e.media || []).map(m => {
+          const c = Object.assign({}, m);
+          delete c.blob;
+          return c;
+        })
+      }))
+    }));
+    return clean;
+  };
+  let chSyncP = null;
+  async function syncChaptersToDrive() {
+    if (sessionStatus() !== 'ok' || !st.online) return { ok: false, reason: 'offline' };
+    if (chSyncP) return chSyncP;
+    chSyncP = (async () => {
+      try {
+        const local = await tx('chapters', 'readonly', s => s.getAll()).then(a => a || []);
+        const payload = JSON.stringify({ updated: o.now(), chapters: local.map(stripChapterBlobs) });
+        const blob = new Blob([payload], { type: 'application/json' });
+        await upload(['chapters'], 'mobile_chapters.json', blob, 'application/json');
+        await tx('docs', 'readwrite', s => s.put({ path: 'chapters/mobile_chapters.json', data: { updated: o.now(), chapters: local.map(stripChapterBlobs) }, t: o.now() })).catch(() => {});
+        for (const ch of local) {
+          if (ch.syncState !== 'synced') {
+            ch.syncState = 'synced';
+            ch.syncError = '';
+            await tx('chapters', 'readwrite', s => s.put(ch)).catch(() => {});
+          }
+        }
+        return { ok: true, count: local.length };
+      } catch (e) {
+        const reason = e && e.code === 'full' ? 'full' : (e && e.code === 'auth' ? 'auth' : 'error');
+        return { ok: false, reason, error: e && e.message };
+      }
+    })().finally(() => { chSyncP = null; });
+    return chSyncP;
+  }
+  async function listLocalChapters() {
+    const local = await tx('chapters', 'readonly', s => s.getAll()).then(a => a || []);
+    const byId = new Map();
+    for (const c of local) byId.set(c.id, c);
+    if (sessionStatus() === 'ok' && st.online) {
+      try {
+        const r = await readJson('chapters/mobile_chapters.json', { ttl: 45000 });
+        const remote = r && r.data && Array.isArray(r.data.chapters) ? r.data.chapters : [];
+        for (const rc of remote) {
+          const lc = byId.get(rc.id);
+          if (!lc || ((rc.updated || rc.created || 0) > (lc.updated || lc.created || 0) && lc.syncState !== 'pending')) {
+            const merged = Object.assign({}, rc, { source: 'local', syncState: 'synced' });
+            byId.set(rc.id, merged);
+            await tx('chapters', 'readwrite', s => s.put(merged)).catch(() => {});
+          }
+        }
+      } catch (e) {}
+    }
+    return Array.from(byId.values()).sort((x, y) => (y.created || 0) - (x.created || 0));
+  }
+  async function saveLocalChapter(ch) {
+    const rec = Object.assign({}, ch, { updated: o.now(), source: 'local', syncState: 'pending', syncError: '' });
+    await tx('chapters', 'readwrite', s => s.put(rec));
+    if (sessionStatus() === 'ok' && st.online) {
+      const sr = await syncChaptersToDrive();
+      if (sr.ok) {
+        rec.syncState = 'synced';
+      } else {
+        rec.syncState = sr.reason === 'full' ? 'quota_full' : 'pending';
+        rec.syncError = sr.error || '';
+        await tx('chapters', 'readwrite', s => s.put(rec)).catch(() => {});
+      }
+      return { saved: true, synced: sr.ok, syncReason: sr.reason || '', chapter: rec };
+    }
+    return { saved: true, synced: false, syncReason: 'offline', chapter: rec };
+  }
+  async function deleteLocalChapter(id) {
+    await tx('chapters', 'readwrite', s => s.delete(id));
+    if (sessionStatus() === 'ok' && st.online) {
+      await syncChaptersToDrive().catch(() => {});
+    }
+  }
 
   /* --- підтвердження від ПК: запис «надіслано» зникає, коли ПК обробив його й оновив день --- */
   function acked(p, docs) {
@@ -586,7 +665,7 @@ function create(opts) {
     refreshing = (async () => {
       if (sessionStatus() === 'signed_out') return;
       set({ busy: true });
-      try { const r = await readJson('calendar.json', { force: true }); await refreshAcks(); refreshQuota().catch(() => {}); set({ syncedAt: o.now(), error: null, folder: 'ok' }); return r.data; }
+      try { const r = await readJson('calendar.json', { force: true }); await refreshAcks(); refreshQuota().catch(() => {}); syncChaptersToDrive().catch(() => {}); set({ syncedAt: o.now(), error: null, folder: 'ok' }); return r.data; }
       catch (e) { setErr(e); throw e; } finally { set({ busy: false }); refreshing = null; }
     })();
     return refreshing;
@@ -706,7 +785,7 @@ function create(opts) {
 
   return {
     init, signIn, resume, signOut, refresh, flush, retryFailed, retryOp, dropOp, getQuota: () => st.quota, refreshQuota, MAX_FILE,
-    getDay, listMonth, listDates, search, searchArchive, listChapters, listLocalChapters, saveLocalChapter, deleteLocalChapter, getMedia, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps,
+    getDay, listMonth, listDates, search, searchArchive, listChapters, listLocalChapters, saveLocalChapter, deleteLocalChapter, syncChapters: syncChaptersToDrive, getMedia, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps,
     onChange: f => { subs.add(f); return () => subs.delete(f); }, state: snapshot,
     isSignedIn: () => sessionStatus() === 'ok', hasSession: () => !!sess.token, setOnline: v => set({ online: !!v }),
     getManifest: () => readJson('manifest.json', { ttl: 3600000 }).then(r => r.data),
