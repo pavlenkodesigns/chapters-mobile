@@ -1,4 +1,4 @@
-const V = 'chapters-m-27';
+const V = 'chapters-m-28';
 
 const CORE_SHELL = [
   './',
