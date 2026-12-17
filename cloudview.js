@@ -368,19 +368,74 @@ function mount(a) {
       wrap.append(h('img', { alt: '', src: u, onclick: () => openLightbox(u, capText) }));
       return wrap;
     }
-    if (m.kind === 'image' || m.kind === 'video') {
+    if (m.kind === 'video') {
+      const stopEv = ev => ev.stopPropagation();
+      const vidSrcPath = m.full || (m.view && /\.(mp4|mov|webm|m4v|ogv)(\?|$)/i.test(m.view) ? m.view : '');
+      const mountVideo = (blobOrUrl, posterUrl) => {
+        const url = typeof blobOrUrl === 'string' ? blobOrUrl : keep(URL.createObjectURL(blobOrUrl));
+        const v = h('video', {
+          class: 'cv-video',
+          controls: true,
+          playsinline: true,
+          preload: 'metadata',
+          src: url,
+          onclick: stopEv,
+          ontouchstart: stopEv
+        });
+        v.setAttribute('webkit-playsinline', '');
+        v.setAttribute('playsinline', '');
+        if (posterUrl) v.poster = posterUrl;
+        wrap.replaceChildren(v);
+      };
+      if (m.blob) {
+        mountVideo(m.blob, '');
+        return wrap;
+      }
+      const thumbPath = m.thumb || (m.view && /\.(jpe?g|png|webp|gif)(\?|$)/i.test(m.view) ? m.view : '');
+      if (thumbPath || vidSrcPath) {
+        const ph = h('img', { alt: m.title || '', class: 'ph', loading: 'lazy' });
+        wrap.append(ph);
+        let posterUrl = '';
+        const loadPoster = thumbPath
+          ? cloud.getMedia(thumbPath).then(b => {
+              posterUrl = keep(URL.createObjectURL(b));
+              ph.src = posterUrl; ph.classList.remove('ph');
+              return posterUrl;
+            }).catch(() => '')
+          : Promise.resolve('');
+        if (vidSrcPath) {
+          Promise.all([loadPoster, cloud.getMedia(vidSrcPath).catch(() => null)]).then(([pUrl, vb]) => {
+            if (vb && (/^video\//i.test(vb.type || '') || /\.(mp4|mov|webm|m4v|ogv)$/i.test(vidSrcPath))) {
+              mountVideo(vb, pUrl);
+            } else if (!pUrl) {
+              wrap.replaceChildren(h('div', { class: 'cnote', text: 'Відео недоступне: ' + (m.name || '') }));
+            } else if (!compactMulti) {
+              ph.onclick = () => openLightbox(pUrl, capText);
+              wrap.append(h('div', { class: 'cnote', text: 'Відео (оригінал на ПК)' }));
+            }
+          });
+        } else {
+          loadPoster.then(pUrl => {
+            if (!pUrl) { ph.replaceWith(h('div', { class: 'cnote', text: 'Превʼю відео недоступне' })); return; }
+            ph.onclick = () => openLightbox(pUrl, capText);
+            if (!compactMulti) wrap.append(h('div', { class: 'cnote', text: 'Відео (оригінал на ПК)' }));
+          });
+        }
+      } else {
+        wrap.append(h('div', { class: 'cnote', text: 'Відео: ' + (m.name || '') }));
+      }
+    } else if (m.kind === 'image') {
       if (path) {
         const img = h('img', { alt: m.title || '', class: 'ph', loading: 'lazy' });
         wrap.append(img);
-        cloud.getMedia(m.kind === 'image' && m.view ? m.view : (m.thumb || path)).then(b => {
+        cloud.getMedia(m.view || m.thumb || path).then(b => {
           const u = keep(URL.createObjectURL(b));
           img.src = u; img.classList.remove('ph');
           img.onclick = () => openLightbox(u, capText);
         }).catch(() => img.replaceWith(h('div', { class: 'cnote', text: 'Превʼю недоступне' })));
       } else {
-        wrap.append(h('div', { class: 'cnote', text: (m.kind === 'video' ? 'Відео' : 'Фото') + ': ' + m.name }));
+        wrap.append(h('div', { class: 'cnote', text: 'Фото: ' + (m.name || '') }));
       }
-      if (m.kind === 'video' && !compactMulti) wrap.append(h('div', { class: 'cnote', text: 'Відео (оригінал на ПК)' }));
     } else if (m.kind === 'audio') {
       if (m.blob || m.full) {
         wrap.append(voicePlayerEl(m, e));
@@ -736,29 +791,230 @@ function mount(a) {
     m.onclick = ev => { if (ev.target === m) m.hidden = true; };
   }
 
-  function buildStandaloneHtml(ch) {
-    const theme = ch.theme || 'auto';
-    const body = (ch.days || []).map(d => {
-      const itemsHtml = d.entries.map(e => {
-        const txt = e.kind === 'note' || e.kind === 'post' ? e.text : e.caption;
-        return `<div class="entry">${txt ? `<p>${escHtml(txt)}</p>` : ''}${(e.media || []).map(m => `<p class="meta">📎 ${escHtml(m.name)}</p>`).join('')}</div>`;
-      }).join('');
-      return `<section class="day"><h2>${escHtml(d.date)}</h2>${itemsHtml}</section>`;
-    }).join('');
-    return `<!doctype html><html lang="uk" data-theme="${escHtml(theme)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(ch.title)}</title><style>body{font:17px/1.6 -apple-system,system-ui,sans-serif;max-width:740px;margin:0 auto;padding:32px 20px;background:#1c1c1e;color:#f5f5f7}h1{font-size:36px;margin:0 0 8px}.sub{color:#98989f;margin:0 0 28px}.day{border-top:1px solid #3a3a3d;padding-top:20px;margin-top:24px}.entry{margin:14px 0}.meta{color:#98989f;font-size:13px}</style></head><body><h1>${escHtml(ch.title)}</h1><p class="sub">${escHtml(ch.subtitle || '')} · ${escHtml(ch.period || '')}</p>${body}<footer>Створено в Chapters</footer></body></html>`;
+  const MAX_EMBED_SINGLE = 20 * 1024 * 1024;  // 20 МБ на один файл для HTML-вбудовування
+  const MAX_EMBED_TOTAL  = 45 * 1024 * 1024;  // 45 МБ сумарно, щоб не переповнити памʼять Safari
+
+  const blobToDataUrl = blob => new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result || ''));
+    r.onerror = () => rej(r.error || new Error('read-failed'));
+    r.readAsDataURL(blob);
+  });
+
+  const fmtMb = bytes => (bytes / (1024 * 1024)).toFixed(1) + ' МБ';
+
+  function createExportProgress() {
+    const barFill = h('div', { class: 'ch-export-fill' });
+    const lbl = h('p', { class: 'ch-export-lbl', text: 'Підготовка експорту…' });
+    const sub = h('small', { class: 'ch-export-sub', text: 'Будь ласка, не закривайте сторінку' });
+    const el = h('div', { class: 'ch-export-overlay' },
+      h('div', { class: 'ch-export-card' },
+        h('b', { text: 'Експорт Chapter' }),
+        lbl,
+        h('div', { class: 'ch-export-bar' }, barFill),
+        sub
+      )
+    );
+    document.body.append(el);
+    return {
+      update(done, total, bytes, note) {
+        const pct = total ? Math.round((done / total) * 100) : 100;
+        barFill.style.width = pct + '%';
+        lbl.textContent = note || `Вбудовую медіа: ${done} з ${total} · ${fmtMb(bytes)}`;
+      },
+      close() { el.remove(); }
+    };
+  }
+
+  async function buildStandaloneHtml(ch, onProgress) {
+    const themeMode = ch.theme || 'dark';
+    const focus = formatFocus(ch.coverFocus);
+    let totalBytes = 0;
+    const skipped = [];
+
+    const tasks = [];
+    if (ch.coverPath) tasks.push({ type: 'cover' });
+    (ch.days || []).forEach(d => {
+      (d.entries || []).forEach(e => {
+        (e.media || []).forEach(() => tasks.push({ type: 'media' }));
+      });
+    });
+    const totalTasks = tasks.length;
+    let doneTasks = 0;
+    const tick = async (note) => {
+      if (onProgress) onProgress(doneTasks, totalTasks, totalBytes, note);
+      await new Promise(r => setTimeout(r, 0));
+    };
+
+    const loadAndEmbed = async (m, label, allowThumbFallback) => {
+      let blob = null;
+      let usedThumbOnly = false;
+      try {
+        if (m && m.blob) {
+          blob = m.blob;
+        } else if (m && typeof m === 'string') {
+          blob = await cloud.getMedia(m);
+        } else if (m) {
+          if (m.kind === 'image') {
+            const p = m.view || m.thumb;
+            if (p) blob = await cloud.getMedia(p);
+          } else if (m.kind === 'video') {
+            const vp = m.full || (m.view && /\.(mp4|mov|webm|m4v|ogv)(\?|$)/i.test(m.view) ? m.view : '');
+            if (vp) {
+              blob = await cloud.getMedia(vp).catch(() => null);
+              if (blob && !/^video\//i.test(blob.type || '') && !/\.(mp4|mov|webm|m4v|ogv)$/i.test(vp)) blob = null;
+            }
+            if (!blob && allowThumbFallback && m.thumb) {
+              blob = await cloud.getMedia(m.thumb).catch(() => null);
+              if (blob) usedThumbOnly = true;
+            }
+          } else if (m.kind === 'audio') {
+            const ap = m.full || m.view;
+            if (ap) blob = await cloud.getMedia(ap);
+          }
+        }
+      } catch (err) {
+        skipped.push(`${label} (помилка завантаження)`);
+        return null;
+      }
+      if (!blob) {
+        skipped.push(`${label} (недоступно на пристрої)`);
+        return null;
+      }
+      if (blob.size > MAX_EMBED_SINGLE) {
+        skipped.push(`${label} (${fmtMb(blob.size)} — більше ліміту ${fmtMb(MAX_EMBED_SINGLE)})`);
+        return null;
+      }
+      if (totalBytes + blob.size > MAX_EMBED_TOTAL) {
+        skipped.push(`${label} (перевищено загальний ліміт ${fmtMb(MAX_EMBED_TOTAL)})`);
+        return null;
+      }
+      try {
+        const dataUrl = await blobToDataUrl(blob);
+        totalBytes += blob.size;
+        return { dataUrl, mime: blob.type || '', usedThumbOnly, size: blob.size };
+      } catch (err) {
+        skipped.push(`${label} (не вдалося закодувати)`);
+        return null;
+      }
+    };
+
+    let coverHtml = '';
+    if (ch.coverPath) {
+      const cRes = await loadAndEmbed(ch.coverPath, 'Обкладинка', false);
+      doneTasks++;
+      await tick();
+      if (cRes && cRes.dataUrl) {
+        coverHtml = `<div class="hero-wrap"><img class="hero" src="${cRes.dataUrl}" alt="" style="object-position:${escHtml(focus)}"></div>`;
+      }
+    }
+
+    const daySections = [];
+    for (const d of (ch.days || [])) {
+      if (!d.entries || !d.entries.length) continue;
+      const dt = new Date(d.date + 'T12:00');
+      const dTitle = isNaN(dt) ? d.date : dt.toLocaleDateString('uk-UA', { day: 'numeric', month: 'long', year: 'numeric' });
+      const entryParts = [];
+      for (const e of d.entries) {
+        const txt = (e.kind === 'note' || e.kind === 'post') ? e.text : e.caption;
+        const mParts = [];
+        for (const m of (e.media || [])) {
+          const isCircle = m.kind === 'video' && (/circle|video_note/i.test(m.name || '') || e.kind === 'video_note');
+          const lbl = m.name || m.title || m.kind || 'файл';
+          if (m.kind === 'image') {
+            const res = await loadAndEmbed(m, lbl, false);
+            if (res) mParts.push(`<img class="ex-img" src="${res.dataUrl}" alt="${escHtml(m.title || '')}" onclick="openLb(this.src)">`);
+          } else if (m.kind === 'video') {
+            let posterAttr = '';
+            if (m.thumb) {
+              try {
+                const pb = await cloud.getMedia(m.thumb);
+                if (pb && pb.size <= 3 * 1024 * 1024 && totalBytes + pb.size <= MAX_EMBED_TOTAL) {
+                  const pUrl = await blobToDataUrl(pb);
+                  totalBytes += pb.size;
+                  posterAttr = ` poster="${pUrl}"`;
+                }
+              } catch (err) {}
+            }
+            const res = await loadAndEmbed(m, lbl, true);
+            if (res && !res.usedThumbOnly) {
+              mParts.push(`<video class="${isCircle ? 'ex-circle' : 'ex-vid'}" controls playsinline webkit-playsinline preload="metadata"${posterAttr} src="${res.dataUrl}"></video>`);
+            } else if (res && res.usedThumbOnly) {
+              mParts.push(`<div class="ex-vid-stub"><img class="ex-img" src="${res.dataUrl}" alt=""><div class="meta">Відео (оригінал на ПК): ${escHtml(lbl)}</div></div>`);
+            }
+          } else if (m.kind === 'audio') {
+            const res = await loadAndEmbed(m, lbl, false);
+            if (res) mParts.push(`<audio class="ex-aud" controls src="${res.dataUrl}"></audio>`);
+          } else {
+            mParts.push(`<p class="meta">📎 ${escHtml(lbl)}</p>`);
+          }
+          doneTasks++;
+          await tick();
+        }
+        if (mParts.length || txt) {
+          entryParts.push(`<article class="entry">${mParts.join('')}${txt ? `<p class="txt">${escHtml(txt)}</p>` : ''}</article>`);
+        }
+      }
+      if (entryParts.length) {
+        daySections.push(`<section class="day"><h2>${escHtml(dTitle)}</h2>${entryParts.join('')}</section>`);
+      }
+    }
+
+    const html = `<!doctype html><html lang="uk" data-theme="${escHtml(themeMode)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>${escHtml(ch.title || 'Chapter')}</title><style>
+:root{--bg:#0b0b0d;--fg:#f5f5f7;--mut:#98989f;--line:rgba(255,255,255,.12);--card:#161618}
+html[data-theme="light"]{--bg:#f5f5f7;--fg:#111114;--mut:#6e6e73;--line:rgba(0,0,0,.1);--card:#fff}
+html[data-theme="paper"]{--bg:#f4efe6;--fg:#24201a;--mut:#6b6154;--line:rgba(36,32,26,.12);--card:#fbf8f2}
+@media (prefers-color-scheme:light){html[data-theme="auto"]{--bg:#f5f5f7;--fg:#111114;--mut:#6e6e73;--line:rgba(0,0,0,.1);--card:#fff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16.5px/1.58 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+.hero-wrap{width:100%;max-height:70vh;aspect-ratio:4/3;overflow:hidden;background:var(--card)}
+.hero{width:100%;height:100%;object-fit:cover;display:block}
+.wrap{max-width:720px;margin:0 auto;padding:24px 18px 56px}
+.head{text-align:center;margin-bottom:28px}
+.period{font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);margin-bottom:8px}
+h1{font-size:32px;line-height:1.15;letter-spacing:-.025em;margin:0}
+.sub{color:var(--mut);margin:10px 0 0;font-size:16px}
+.day{border-top:0.5px solid var(--line);padding-top:22px;margin-top:26px}
+.day h2{font-size:13px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--mut);text-align:center;margin:0 0 16px}
+.entry{margin:0 0 20px}
+.ex-img{width:100%;height:auto;max-height:82vh;object-fit:contain;border-radius:16px;display:block;margin:0 0 10px;background:var(--card);cursor:zoom-in}
+.ex-vid{width:100%;height:auto;max-height:78vh;border-radius:16px;display:block;margin:0 0 10px;background:#000}
+.ex-circle{width:240px;height:240px;object-fit:cover;border-radius:50%;display:block;margin:0 auto 10px;background:#000}
+.ex-aud{width:100%;display:block;margin:0 0 10px}
+.txt{margin:6px 0 0;white-space:pre-wrap}
+.meta{color:var(--mut);font-size:13px;margin:4px 0}
+footer{text-align:center;color:var(--mut);font-size:12px;margin-top:40px;padding-top:18px;border-top:0.5px solid var(--line)}
+.lb{position:fixed;inset:0;background:rgba(0,0,0,.95);display:none;align-items:center;justify-content:center;z-index:99;padding:16px}
+.lb.on{display:flex}
+.lb img{max-width:100%;max-height:100%;object-fit:contain}
+</style></head><body>${coverHtml}<div class="wrap"><header class="head"><div class="period">${escHtml(ch.period || fmtChPeriod(ch.start, ch.end))}</div><h1>${escHtml(ch.title || 'Chapter')}</h1>${ch.subtitle ? `<p class="sub">${escHtml(ch.subtitle)}</p>` : ''}</header>${daySections.join('')}<footer>Створено в Chapters</footer></div><div id="lb" class="lb" onclick="this.classList.remove('on')"><img id="lbi" alt=""></div><script>function openLb(s){document.getElementById('lbi').src=s;document.getElementById('lb').classList.add('on');}<\/script></body></html>`;
+
+    return { html, skipped, totalBytes };
   }
 
   async function shareChapter(ch) {
-    const htmlStr = buildStandaloneHtml(ch);
-    const filename = (ch.title || 'chapter').replace(/[^a-zA-Zа-яА-ЯіїєґІЇЄҐ0-9_-]+/g, '_') + '.html';
-    const file = new File([htmlStr], filename, { type: 'text/html' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ title: ch.title, files: [file] }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+    const prog = createExportProgress();
+    try {
+      const { html, skipped, totalBytes } = await buildStandaloneHtml(ch, (done, total, bytes, note) => prog.update(done, total, bytes, note));
+      prog.update(1, 1, totalBytes, 'Формую файл…');
+      const filename = (ch.title || 'chapter').replace(/[^a-zA-Zа-яА-ЯіїєґІЇЄҐ0-9_-]+/g, '_') + '.html';
+      const file = new File([html], filename, { type: 'text/html' });
+      prog.close();
+
+      if (skipped.length) {
+        alert(`Chapter експортовано (${fmtMb(file.size)}), але деякі файли пропущено:\n• ` + skipped.slice(0, 8).join('\n• ') + (skipped.length > 8 ? `\n…та ще ${skipped.length - 8}` : ''));
+      }
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ title: ch.title, files: [file] }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+      }
+      const u = URL.createObjectURL(file);
+      const link = h('a', { href: u, download: filename });
+      document.body.append(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(u), 2000);
+    } catch (e) {
+      prog.close();
+      alert('Не вдалося експортувати Chapter: ' + (e && e.message ? e.message : 'невідома помилка'));
     }
-    const u = URL.createObjectURL(file);
-    const link = h('a', { href: u, download: filename });
-    document.body.append(link); link.click(); link.remove();
-    setTimeout(() => URL.revokeObjectURL(u), 2000);
   }
 
   const CH_THEMES = {
@@ -867,6 +1123,7 @@ function mount(a) {
       daysData: [], // [{ date, entries }]
       excludedEntries: new Set(),
       excludedMedia: new Set(),
+      excludedText: new Set(),
       filter: 'all', // all | image | video | text
       loadingRange: false,
       saving: false
@@ -934,7 +1191,7 @@ function mount(a) {
 
     const buildFilteredDays = () => {
       const out = [];
-      let count = 0;
+      let count = 0, mediaCnt = 0, textCnt = 0;
       state.daysData.forEach(d => {
         const entries = [];
         d.entries.forEach((e, idx) => {
@@ -942,33 +1199,27 @@ function mount(a) {
           if (state.excludedEntries.has(ek)) return;
           const origMedia = e.media || [];
           const keptMedia = origMedia.filter((m, mi) => !state.excludedMedia.has(mediaKey(ek, m, mi)));
-          const hasText = !!((e.kind === 'note' || e.kind === 'post') ? e.text : e.caption);
+          const rawTxt = (e.kind === 'note' || e.kind === 'post') ? e.text : e.caption;
+          const hasText = !!(rawTxt && !state.excludedText.has(ek));
           if (!keptMedia.length && !hasText) return;
-          entries.push(Object.assign({}, e, { media: keptMedia }));
+          const copy = Object.assign({}, e, { media: keptMedia });
+          if (state.excludedText.has(ek)) {
+            if (e.kind === 'note' || e.kind === 'post') copy.text = '';
+            else copy.caption = '';
+          }
+          entries.push(copy);
           count++;
+          mediaCnt += keptMedia.length;
+          if (hasText) textCnt++;
         });
         if (entries.length) out.push({ date: d.date, entries });
       });
-      return { days: out, count };
+      return { days: out, count, mediaCnt, textCnt, total: mediaCnt + textCnt };
     };
 
     const countSelectedItems = () => {
-      let mediaCnt = 0, textCnt = 0;
-      state.daysData.forEach(d => {
-        d.entries.forEach((e, idx) => {
-          const ek = entryKey(d.date, e, idx);
-          if (state.excludedEntries.has(ek)) return;
-          const ms = e.media || [];
-          let keptM = 0;
-          ms.forEach((m, mi) => {
-            if (!state.excludedMedia.has(mediaKey(ek, m, mi))) keptM++;
-          });
-          mediaCnt += keptM;
-          const hasText = !!((e.kind === 'note' || e.kind === 'post') ? e.text : e.caption);
-          if (!ms.length && hasText) textCnt++;
-        });
-      });
-      return { mediaCnt, textCnt, total: mediaCnt + textCnt };
+      const f = buildFilteredDays();
+      return { mediaCnt: f.mediaCnt, textCnt: f.textCnt, daysCnt: f.days.length, count: f.count, total: f.total };
     };
 
     const loadRangeData = async () => {
@@ -1168,6 +1419,7 @@ function mount(a) {
           if (allExcluded) {
             state.excludedEntries.clear();
             state.excludedMedia.clear();
+            state.excludedText.clear();
           } else {
             state.daysData.forEach(d => d.entries.forEach((e, idx) => state.excludedEntries.add(entryKey(d.date, e, idx))));
           }
@@ -1194,8 +1446,8 @@ function mount(a) {
             if (state.filter === 'text') return;
             mediaItems.push({ e, ek, m, mi, mk: mediaKey(ek, m, mi) });
           });
-          if (!ms.length && txt && (state.filter === 'all' || state.filter === 'text')) {
-            textItems.push({ e, ek, txt });
+          if (txt && (state.filter === 'all' || state.filter === 'text')) {
+            textItems.push({ e, ek, txt, isCaption: ms.length > 0 });
           }
         });
         if (!mediaItems.length && !textItems.length) return;
@@ -1254,18 +1506,27 @@ function mount(a) {
 
         if (textItems.length) {
           const tlist = h('div', { class: 'ch-wiz-tlist' });
-          textItems.forEach(({ ek, txt }) => {
-            const on = !state.excludedEntries.has(ek);
+          textItems.forEach(({ ek, txt, isCaption }) => {
+            const on = !state.excludedEntries.has(ek) && !state.excludedText.has(ek);
             tlist.append(h('button', {
               type: 'button',
-              class: 'ch-wiz-tcard' + (on ? ' on' : ' off'),
+              class: 'ch-wiz-tcard' + (on ? ' on' : ' off') + (isCaption ? ' is-cap' : ''),
               onclick: () => {
-                if (state.excludedEntries.has(ek)) state.excludedEntries.delete(ek);
-                else state.excludedEntries.add(ek);
+                if (state.excludedEntries.has(ek)) {
+                  state.excludedEntries.delete(ek);
+                  state.excludedText.delete(ek);
+                } else if (state.excludedText.has(ek)) {
+                  state.excludedText.delete(ek);
+                } else {
+                  state.excludedText.add(ek);
+                }
                 renderStep();
               }
             },
-              h('span', { class: 'ch-wiz-ttxt', text: txt.length > 140 ? txt.slice(0, 140) + '…' : txt }),
+              h('div', { class: 'ch-wiz-tmeta' },
+                isCaption ? h('small', { class: 'ch-wiz-caplbl', text: 'Підпис до медіа' }) : null,
+                h('span', { class: 'ch-wiz-ttxt', text: txt.length > 140 ? txt.slice(0, 140) + '…' : txt })
+              ),
               h('span', { class: 'ch-wiz-check', text: on ? '✓' : '' })
             ));
           });
@@ -1421,7 +1682,8 @@ function mount(a) {
           h('button', { class: 'link', type: 'button', text: 'Видалити', onclick: async () => { if (confirm(`Видалити Chapter «${ch.title}»? Записи в архіві залишаться.`)) { await cloud.deleteLocalChapter(ch.id); drawChapters(); } } })
         );
       }
-      grid.append(h('article', { class: 'ch-card' }, cov, h('div', { class: 'ch-body' }, h('b', { text: ch.title }), ch.subtitle ? h('small', { text: ch.subtitle }) : null, h('small', { text: `Записів: ${ch.count || (ch.days ? ch.days.reduce((s, d) => s + d.entries.length, 0) : 0)}` }), acts)));
+      const syncTxt = ch.source === 'cloud' ? 'Google Drive' : (ch.syncState === 'synced' ? 'Синхронізовано з Drive' : (ch.syncState === 'quota_full' ? 'Диск переповнено (локально)' : 'Очікує синхронізації'));
+      grid.append(h('article', { class: 'ch-card' }, cov, h('div', { class: 'ch-body' }, h('b', { text: ch.title }), ch.subtitle ? h('small', { text: ch.subtitle }) : null, h('small', { text: `Записів: ${ch.count || (ch.days ? ch.days.reduce((s, d) => s + d.entries.length, 0) : 0)}` }), h('small', { class: 'ch-sync-badge', text: syncTxt }), acts)));
     });
     a.chaptersRoot.append(grid);
   }
