@@ -761,80 +761,632 @@ function mount(a) {
     setTimeout(() => URL.revokeObjectURL(u), 2000);
   }
 
-  function viewChapter(ch) {
-    openChapterModal((panel, close) => {
-      panel.append(h('div', { class: 'ph' }, h('b', { text: 'Перегляд Chapter' }), h('button', { class: 'link', type: 'button', text: 'Закрити', onclick: close })));
-      const rd = h('div', { class: 'ch-reader' });
-      if (ch.coverPath) {
-        const im = h('img', { class: 'ch-hero-img', alt: '' });
-        cloud.getMedia(ch.coverPath).then(b => { im.src = keep(URL.createObjectURL(b)); }).catch(() => im.remove());
-        rd.append(im);
-      }
-      rd.append(h('h1', { text: ch.title }), h('p', { class: 'sub', text: [ch.subtitle, ch.period].filter(Boolean).join(' · ') }));
-      (ch.days || []).forEach(d => {
-        const dt = new Date(d.date + 'T12:00');
-        rd.append(h('div', { class: 'tl-month', text: dt.toLocaleDateString('uk-UA', { day: 'numeric', month: 'long', year: 'numeric' }) }));
-        d.entries.forEach(e => {
-          const txt = e.kind === 'note' || e.kind === 'post' ? e.text : e.caption;
-          const card = h('div', { class: 'cen' });
-          (e.media || []).forEach(m => card.append(mediaEl(m, e, false)));
-          if (txt) card.append(h('div', { class: 'ctx', text: txt }));
-          rd.append(card);
-        });
+  const CH_THEMES = {
+    auto:  { label: 'Авто',   desc: 'Системна',  cls: 'ch-theme-dark' },
+    dark:  { label: 'Темна',  desc: 'Обсидіан',  cls: 'ch-theme-dark' },
+    light: { label: 'Світла', desc: 'Чиста',     cls: 'ch-theme-light' },
+    paper: { label: 'Папір',  desc: 'Тепла',     cls: 'ch-theme-paper' }
+  };
+  const chThemeClass = t => {
+    if (t === 'light') return 'ch-theme-light';
+    if (t === 'paper') return 'ch-theme-paper';
+    if (t === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) return 'ch-theme-light';
+    return 'ch-theme-dark';
+  };
+  const formatFocus = f => (f && typeof f.x === 'number' && typeof f.y === 'number') ? `${f.x.toFixed(1)}% ${f.y.toFixed(1)}%` : '50% 50%';
+  const fmtChPeriod = (s, e) => {
+    if (!s && !e) return '';
+    const f = d => {
+      const dt = new Date(d + 'T12:00');
+      return isNaN(dt) ? d : dt.toLocaleDateString('uk-UA', { day: 'numeric', month: 'short', year: 'numeric' });
+    };
+    return s === e ? f(s) : `${f(s)} — ${f(e)}`;
+  };
+  const entryKey = (dayDate, e, idx) => e.id ? `${dayDate}:${e.id}` : `${dayDate}:#${idx}`;
+  const mediaKey = (ek, m, mi) => `${ek}:m${mi}:${m.view || m.thumb || m.path || mi}`;
+
+  function buildChapterReader(ch) {
+    const rd = h('div', { class: 'ch-reader ch-reader-pub ' + chThemeClass(ch.theme) });
+    if (ch.coverPath) {
+      const heroWrap = h('div', { class: 'ch-hero-wrap' });
+      const im = h('img', { class: 'ch-hero-img', alt: '' });
+      im.style.objectPosition = formatFocus(ch.coverFocus);
+      cloud.getMedia(ch.coverPath).then(b => { im.src = keep(URL.createObjectURL(b)); }).catch(() => heroWrap.remove());
+      heroWrap.append(im);
+      rd.append(heroWrap);
+    }
+    const head = h('div', { class: 'ch-pub-head' },
+      h('div', { class: 'ch-pub-period', text: ch.period || fmtChPeriod(ch.start, ch.end) }),
+      h('h1', { class: 'ch-pub-title', text: ch.title || 'Без назви' }),
+      ch.subtitle ? h('p', { class: 'ch-pub-sub', text: ch.subtitle }) : null
+    );
+    rd.append(head);
+    (ch.days || []).forEach(d => {
+      if (!d.entries || !d.entries.length) return;
+      const dt = new Date(d.date + 'T12:00');
+      rd.append(h('div', { class: 'ch-pub-day', text: isNaN(dt) ? d.date : dt.toLocaleDateString('uk-UA', { day: 'numeric', month: 'long', year: 'numeric' }) }));
+      d.entries.forEach(e => {
+        const txt = e.kind === 'note' || e.kind === 'post' ? e.text : e.caption;
+        const card = h('div', { class: 'ch-pub-entry' });
+        const ms = e.media || [];
+        if (ms.length) {
+          const mg = h('div', { class: 'ch-pub-media' + (ms.length > 1 ? ' multi' : '') });
+          ms.forEach(m => mg.append(mediaEl(m, e, false)));
+          card.append(mg);
+        }
+        if (txt) card.append(h('div', { class: 'ch-pub-text', text: txt }));
+        if (ms.length || txt) rd.append(card);
       });
-      panel.append(rd);
     });
+    return rd;
+  }
+
+  function viewChapter(ch) {
+    const old = document.querySelector('#ch-wizard');
+    if (old) old.remove();
+    const wrap = h('div', { id: 'ch-wizard', class: 'ch-wiz ' + chThemeClass(ch.theme) });
+    document.documentElement.classList.add('sheet-open');
+    document.body.classList.add('sheet-open');
+    const close = () => {
+      wrap.classList.remove('is-open');
+      setTimeout(() => {
+        wrap.remove();
+        if (!document.querySelector('.sheet:not([hidden])')) {
+          document.documentElement.classList.remove('sheet-open');
+          document.body.classList.remove('sheet-open');
+        }
+      }, 300);
+    };
+    wrap.append(
+      h('div', { class: 'ch-wiz-top ch-view-top' },
+        h('button', { class: 'ch-wiz-btn', type: 'button', text: 'Закрити', onclick: close }),
+        h('div', { class: 'ch-wiz-step-lbl', text: 'Chapter' }),
+        h('span', { class: 'ch-wiz-spacer' })
+      ),
+      h('div', { class: 'ch-wiz-body ch-view-body' }, buildChapterReader(ch))
+    );
+    document.body.append(wrap);
+    requestAnimationFrame(() => requestAnimationFrame(() => wrap.classList.add('is-open')));
   }
 
   function editOrCreateChapter(existing) {
-    openChapterModal((panel, close) => {
-      panel.append(h('div', { class: 'ph' }, h('b', { text: existing ? 'Редагувати Chapter' : 'Новий Chapter' }), h('button', { class: 'link', type: 'button', text: 'Скасувати', onclick: close })));
-      const tInp = h('input', { type: 'text', placeholder: 'Назва глави', value: existing ? existing.title : '' });
-      const sInp = h('input', { type: 'text', placeholder: 'Короткий підзаголовок (необов’язково)', value: existing ? (existing.subtitle || '') : '' });
-      const dFrom = h('input', { type: 'date', value: existing ? existing.start : addDays(today, -30) });
-      const dTo = h('input', { type: 'date', value: existing ? existing.end : today });
-      const thSel = h('select', {}, ['auto', 'dark', 'light', 'paper'].map(v => h('option', { value: v, text: { auto: 'Авто', dark: 'Темна', light: 'Світла', paper: 'Папір' }[v] })));
-      thSel.value = (existing && existing.theme) || 'auto';
-      const saveBtn = h('button', { class: 'primary', type: 'button', text: existing ? 'Зберегти зміни' : 'Створити Chapter' });
-      saveBtn.onclick = async () => {
-        const title = tInp.value.trim();
-        if (!title) { tInp.focus(); return; }
-        saveBtn.disabled = true; saveBtn.textContent = 'Збираю матеріали…';
-        try {
-          const start = dFrom.value <= dTo.value ? dFrom.value : dTo.value;
-          const end = dFrom.value <= dTo.value ? dTo.value : dFrom.value;
-          const ld = await cloud.listDates();
-          const inRange = (ld.dates || []).filter(x => x.date >= start && x.date <= end).sort((x, y) => x.date.localeCompare(y.date));
-          const days = []; let coverPath = existing ? existing.coverPath : null; let count = 0;
-          for (const d of inRange) {
-            const data = await cloud.getDay(d.date);
-            if (!data.entries.length) continue;
-            days.push({ date: d.date, entries: data.entries });
-            count += data.entries.length;
-            if (!coverPath) {
-              const firstImg = data.entries.flatMap(e => e.media || []).find(m => m.kind === 'image' && (m.view || m.thumb));
-              if (firstImg) coverPath = firstImg.view || firstImg.thumb;
-            }
-          }
-          const ch = {
-            id: existing ? existing.id : ('ch-' + Date.now()),
-            title, subtitle: sInp.value.trim(), start, end,
-            period: start === end ? start : `${start} — ${end}`,
-            theme: thSel.value, coverPath, count, days,
-            created: existing ? existing.created : Date.now(), source: 'local'
-          };
-          await cloud.saveLocalChapter(ch);
-          close(); drawChapters();
-        } finally { saveBtn.disabled = false; }
+    const prev = document.querySelector('#ch-wizard');
+    if (prev) prev.remove();
+
+    const state = {
+      step: 1,
+      start: existing ? existing.start : addDays(today, -30),
+      end: existing ? existing.end : today,
+      title: existing ? (existing.title || '') : '',
+      subtitle: existing ? (existing.subtitle || '') : '',
+      theme: (existing && existing.theme) || 'dark',
+      coverPath: existing ? (existing.coverPath || null) : null,
+      coverFocus: existing && existing.coverFocus ? Object.assign({}, existing.coverFocus) : { x: 50, y: 50 },
+      allDates: [],
+      loadedRange: '',
+      daysData: [], // [{ date, entries }]
+      excludedEntries: new Set(),
+      excludedMedia: new Set(),
+      filter: 'all', // all | image | video | text
+      loadingRange: false,
+      saving: false
+    };
+
+    const wrap = h('div', { id: 'ch-wizard', class: 'ch-wiz' });
+    const topLeft = h('button', { class: 'ch-wiz-btn', type: 'button' });
+    const stepLbl = h('div', { class: 'ch-wiz-step-lbl' });
+    const topRight = h('span', { class: 'ch-wiz-count' });
+    const progBar = h('div', { class: 'ch-wiz-prog' },
+      [1, 2, 3, 4].map(n => h('span', { 'data-step': String(n) }))
+    );
+    const body = h('div', { class: 'ch-wiz-body' });
+    const footMeta = h('div', { class: 'ch-wiz-foot-meta' });
+    const nextBtn = h('button', { class: 'ch-wiz-primary', type: 'button' });
+    const foot = h('div', { class: 'ch-wiz-foot' }, footMeta, nextBtn);
+
+    wrap.append(
+      h('div', { class: 'ch-wiz-head' },
+        h('div', { class: 'ch-wiz-top' }, topLeft, stepLbl, topRight),
+        progBar
+      ),
+      body,
+      foot
+    );
+
+    document.documentElement.classList.add('sheet-open');
+    document.body.classList.add('sheet-open');
+    document.body.append(wrap);
+    requestAnimationFrame(() => requestAnimationFrame(() => wrap.classList.add('is-open')));
+
+    const close = () => {
+      wrap.classList.remove('is-open');
+      setTimeout(() => {
+        wrap.remove();
+        if (!document.querySelector('.sheet:not([hidden])')) {
+          document.documentElement.classList.remove('sheet-open');
+          document.body.classList.remove('sheet-open');
+        }
+      }, 300);
+    };
+
+    const datesReady = cloud.listDates().then(ld => {
+      state.allDates = (ld && ld.dates ? ld.dates : []).slice().sort((x, y) => x.date.localeCompare(y.date));
+      if (state.step === 1) renderStep();
+    }).catch(() => {});
+
+    const selectedPhotoPaths = () => {
+      const out = [];
+      state.daysData.forEach(d => {
+        d.entries.forEach((e, idx) => {
+          const ek = entryKey(d.date, e, idx);
+          if (state.excludedEntries.has(ek)) return;
+          (e.media || []).forEach((m, mi) => {
+            if (m.kind !== 'image') return;
+            const p = m.view || m.thumb;
+            if (!p) return;
+            if (state.excludedMedia.has(mediaKey(ek, m, mi))) return;
+            if (!out.includes(p)) out.push(p);
+          });
+        });
+      });
+      return out;
+    };
+
+    const buildFilteredDays = () => {
+      const out = [];
+      let count = 0;
+      state.daysData.forEach(d => {
+        const entries = [];
+        d.entries.forEach((e, idx) => {
+          const ek = entryKey(d.date, e, idx);
+          if (state.excludedEntries.has(ek)) return;
+          const origMedia = e.media || [];
+          const keptMedia = origMedia.filter((m, mi) => !state.excludedMedia.has(mediaKey(ek, m, mi)));
+          const hasText = !!((e.kind === 'note' || e.kind === 'post') ? e.text : e.caption);
+          if (!keptMedia.length && !hasText) return;
+          entries.push(Object.assign({}, e, { media: keptMedia }));
+          count++;
+        });
+        if (entries.length) out.push({ date: d.date, entries });
+      });
+      return { days: out, count };
+    };
+
+    const countSelectedItems = () => {
+      let mediaCnt = 0, textCnt = 0;
+      state.daysData.forEach(d => {
+        d.entries.forEach((e, idx) => {
+          const ek = entryKey(d.date, e, idx);
+          if (state.excludedEntries.has(ek)) return;
+          const ms = e.media || [];
+          let keptM = 0;
+          ms.forEach((m, mi) => {
+            if (!state.excludedMedia.has(mediaKey(ek, m, mi))) keptM++;
+          });
+          mediaCnt += keptM;
+          const hasText = !!((e.kind === 'note' || e.kind === 'post') ? e.text : e.caption);
+          if (!ms.length && hasText) textCnt++;
+        });
+      });
+      return { mediaCnt, textCnt, total: mediaCnt + textCnt };
+    };
+
+    const loadRangeData = async () => {
+      const start = state.start <= state.end ? state.start : state.end;
+      const end = state.start <= state.end ? state.end : state.start;
+      state.start = start; state.end = end;
+      const key = `${start}|${end}`;
+      if (state.loadedRange === key && state.daysData.length) return;
+      state.loadingRange = true;
+      renderStep();
+      try {
+        await datesReady;
+        const inRange = state.allDates.filter(x => x.date >= start && x.date <= end);
+        const results = await Promise.all(inRange.map(d => cloud.getDay(d.date).then(data => ({ date: d.date, entries: (data && data.entries) || [] })).catch(() => ({ date: d.date, entries: [] }))));
+        state.daysData = results.filter(d => d.entries.length > 0);
+        state.loadedRange = key;
+        const photos = selectedPhotoPaths();
+        if (!state.coverPath || !photos.includes(state.coverPath)) {
+          state.coverPath = photos[0] || null;
+        }
+      } finally {
+        state.loadingRange = false;
+      }
+    };
+
+    const updateChrome = () => {
+      stepLbl.textContent = `Крок ${state.step} з 4`;
+      topLeft.textContent = state.step === 1 ? 'Скасувати' : '← Назад';
+      topLeft.onclick = () => {
+        if (state.step === 1) close();
+        else { state.step--; renderStep(); }
       };
-      panel.append(
-        h('label', { class: 'fl', text: 'Назва' }, tInp),
-        h('label', { class: 'fl', text: 'Підзаголовок' }, sInp),
-        h('div', { class: 'row' }, h('label', { class: 'dl', text: 'З ' }, dFrom), h('label', { class: 'dl', text: 'по ' }, dTo)),
-        h('label', { class: 'fl', text: 'Оформлення' }, thSel),
-        saveBtn
+      progBar.querySelectorAll('span').forEach(sp => {
+        const n = Number(sp.dataset.step);
+        sp.classList.toggle('on', n <= state.step);
+      });
+      topRight.textContent = '';
+      footMeta.textContent = '';
+      nextBtn.disabled = false;
+
+      if (state.step === 1) {
+        const inRange = state.allDates.filter(x => x.date >= state.start && x.date <= state.end);
+        const entriesEst = inRange.reduce((s, d) => s + (d.count || 0), 0);
+        if (state.allDates.length) {
+          footMeta.textContent = inRange.length ? `Днів в архіві: ${inRange.length}${entriesEst ? ` · Записів: ${entriesEst}` : ''}` : 'У цьому періоді немає записів';
+        }
+        nextBtn.textContent = 'Далі';
+        nextBtn.onclick = async () => {
+          state.step = 2;
+          await loadRangeData();
+          renderStep();
+        };
+      } else if (state.step === 2) {
+        const c = countSelectedItems();
+        topRight.textContent = c.total ? `${c.total}` : '';
+        footMeta.textContent = c.total ? `Обрано: ${c.total} (${c.mediaCnt} медіа, ${c.textCnt} текст)` : 'Оберіть хоча б 1 матеріал';
+        nextBtn.textContent = 'Далі';
+        nextBtn.disabled = state.loadingRange || c.total === 0;
+        nextBtn.onclick = () => {
+          const photos = selectedPhotoPaths();
+          if (!state.coverPath || !photos.includes(state.coverPath)) state.coverPath = photos[0] || null;
+          state.step = 3;
+          renderStep();
+        };
+      } else if (state.step === 3) {
+        footMeta.textContent = 'Перевірте назву та обкладинку';
+        nextBtn.textContent = 'Передпрогляд';
+        nextBtn.disabled = !state.title.trim();
+        nextBtn.onclick = () => {
+          if (!state.title.trim()) return;
+          state.step = 4;
+          renderStep();
+        };
+      } else {
+        const filtered = buildFilteredDays();
+        footMeta.textContent = `${filtered.days.length} дн. · ${filtered.count} зап.`;
+        nextBtn.textContent = state.saving ? 'Зберігаю…' : (existing ? 'Зберегти зміни' : 'Створити Chapter');
+        nextBtn.disabled = state.saving || !filtered.days.length;
+        nextBtn.onclick = async () => {
+          if (state.saving) return;
+          state.saving = true;
+          updateChrome();
+          try {
+            const ch = {
+              id: existing ? existing.id : ('ch-' + Date.now()),
+              title: state.title.trim(),
+              subtitle: state.subtitle.trim(),
+              start: state.start,
+              end: state.end,
+              period: fmtChPeriod(state.start, state.end),
+              theme: state.theme,
+              coverPath: state.coverPath,
+              coverFocus: state.coverFocus,
+              count: filtered.count,
+              days: filtered.days,
+              created: existing ? existing.created : Date.now(),
+              source: 'local'
+            };
+            await cloud.saveLocalChapter(ch);
+            close();
+            drawChapters();
+          } finally {
+            state.saving = false;
+            updateChrome();
+          }
+        };
+      }
+    };
+
+    const renderStep1 = () => {
+      const box = h('div', { class: 'ch-wiz-pane' });
+      box.append(
+        h('h2', { class: 'ch-wiz-h', text: 'Оберіть період' }),
+        h('p', { class: 'ch-wiz-sub', text: 'Вкажіть діапазон дат, з якого зібрати вашу історію.' })
       );
-    });
+
+      const presets = [
+        { label: '7 днів', fn: () => [addDays(today, -6), today] },
+        { label: '30 днів', fn: () => [addDays(today, -29), today] },
+        { label: 'Цей місяць', fn: () => { const d = new Date(); return [`${d.getFullYear()}-${pad(d.getMonth() + 1)}-01`, today]; } },
+        { label: 'Минулий місяць', fn: () => {
+          const d = new Date();
+          const f = new Date(d.getFullYear(), d.getMonth() - 1, 1);
+          const l = new Date(d.getFullYear(), d.getMonth(), 0);
+          return [`${f.getFullYear()}-${pad(f.getMonth() + 1)}-01`, `${l.getFullYear()}-${pad(l.getMonth() + 1)}-${pad(l.getDate())}`];
+        }},
+        { label: 'Цей рік', fn: () => [`${new Date().getFullYear()}-01-01`, today] }
+      ];
+      const pRow = h('div', { class: 'ch-wiz-presets' });
+      presets.forEach(p => {
+        const [ps, pe] = p.fn();
+        const active = state.start === ps && state.end === pe;
+        pRow.append(h('button', {
+          type: 'button',
+          class: 'ch-wiz-pill' + (active ? ' on' : ''),
+          text: p.label,
+          onclick: () => { state.start = ps; state.end = pe; renderStep(); }
+        }));
+      });
+      box.append(pRow);
+
+      const dFrom = h('input', { type: 'date', value: state.start, max: today });
+      const dTo = h('input', { type: 'date', value: state.end, max: today });
+      dFrom.onchange = () => { state.start = dFrom.value || today; if (state.start > state.end) state.end = state.start; renderStep(); };
+      dTo.onchange = () => { state.end = dTo.value || today; if (state.end < state.start) state.start = state.end; renderStep(); };
+
+      box.append(
+        h('div', { class: 'ch-wiz-dates' },
+          h('label', { class: 'ch-wiz-date-card' }, h('small', { text: 'З дати' }), dFrom),
+          h('label', { class: 'ch-wiz-date-card' }, h('small', { text: 'По дату' }), dTo)
+        )
+      );
+
+      const inRange = state.allDates.filter(x => x.date >= state.start && x.date <= state.end);
+      const entriesEst = inRange.reduce((s, d) => s + (d.count || 0), 0);
+      box.append(
+        h('div', { class: 'ch-wiz-summary' },
+          h('b', { text: fmtChPeriod(state.start, state.end) }),
+          h('span', { text: state.allDates.length ? (inRange.length ? `Знайдено днів: ${inRange.length}${entriesEst ? ` · приблизно записів: ${entriesEst}` : ''}` : 'За цей період ще немає збережених записів.') : 'Завантаження статистики архіву…' })
+        )
+      );
+      body.append(box);
+    };
+
+    const renderStep2 = () => {
+      const box = h('div', { class: 'ch-wiz-pane' });
+      box.append(
+        h('h2', { class: 'ch-wiz-h', text: 'Дні та матеріали' }),
+        h('p', { class: 'ch-wiz-sub', text: 'Натискайте на фото, відео чи нотатки, щоб миттєво виключити зайве.' })
+      );
+      if (state.loadingRange) {
+        box.append(h('div', { class: 'ch-wiz-load' }, h('span', { class: 'spinner' }), h('span', { text: 'Завантажую матеріали періоду…' })));
+        body.append(box);
+        return;
+      }
+      if (!state.daysData.length) {
+        box.append(h('p', { class: 'empty', text: 'У вибраному періоді немає записів. Поверніться назад і оберіть інші дати.' }));
+        body.append(box);
+        return;
+      }
+
+      const fRow = h('div', { class: 'ch-wiz-filters' });
+      [['all', 'Усі'], ['image', 'Фото'], ['video', 'Відео'], ['text', 'Текст']].forEach(([k, lbl]) => {
+        fRow.append(h('button', {
+          type: 'button',
+          class: 'ch-wiz-pill' + (state.filter === k ? ' on' : ''),
+          text: lbl,
+          onclick: () => { state.filter = k; renderStep(); }
+        }));
+      });
+      const allExcluded = state.daysData.every(d => d.entries.every((e, idx) => state.excludedEntries.has(entryKey(d.date, e, idx))));
+      fRow.append(h('button', {
+        type: 'button',
+        class: 'ch-wiz-link-act',
+        text: allExcluded ? 'Обрати все' : 'Зняти все',
+        onclick: () => {
+          if (allExcluded) {
+            state.excludedEntries.clear();
+            state.excludedMedia.clear();
+          } else {
+            state.daysData.forEach(d => d.entries.forEach((e, idx) => state.excludedEntries.add(entryKey(d.date, e, idx))));
+          }
+          renderStep();
+        }
+      }));
+      box.append(fRow);
+
+      state.daysData.forEach(d => {
+        const dt = new Date(d.date + 'T12:00');
+        const dayLabel = isNaN(dt) ? d.date : dt.toLocaleDateString('uk-UA', { day: 'numeric', month: 'long', year: 'numeric' });
+        const dayKeys = d.entries.map((e, idx) => entryKey(d.date, e, idx));
+        const dayHasAny = dayKeys.some(k => !state.excludedEntries.has(k));
+
+        const mediaItems = [];
+        const textItems = [];
+        d.entries.forEach((e, idx) => {
+          const ek = entryKey(d.date, e, idx);
+          const ms = e.media || [];
+          const txt = (e.kind === 'note' || e.kind === 'post') ? e.text : e.caption;
+          ms.forEach((m, mi) => {
+            if (state.filter === 'image' && m.kind !== 'image') return;
+            if (state.filter === 'video' && m.kind !== 'video') return;
+            if (state.filter === 'text') return;
+            mediaItems.push({ e, ek, m, mi, mk: mediaKey(ek, m, mi) });
+          });
+          if (!ms.length && txt && (state.filter === 'all' || state.filter === 'text')) {
+            textItems.push({ e, ek, txt });
+          }
+        });
+        if (!mediaItems.length && !textItems.length) return;
+
+        const daySec = h('div', { class: 'ch-wiz-day' });
+        daySec.append(
+          h('div', { class: 'ch-wiz-day-head' },
+            h('b', { text: dayLabel }),
+            h('button', {
+              type: 'button',
+              class: 'ch-wiz-day-tog' + (dayHasAny ? ' on' : ''),
+              text: dayHasAny ? 'Увімкнено' : 'Пропущено',
+              onclick: () => {
+                if (dayHasAny) dayKeys.forEach(k => state.excludedEntries.add(k));
+                else dayKeys.forEach(k => state.excludedEntries.delete(k));
+                renderStep();
+              }
+            })
+          )
+        );
+
+        if (mediaItems.length) {
+          const grid = h('div', { class: 'ch-wiz-mgrid' });
+          mediaItems.forEach(({ ek, m, mk }) => {
+            const on = !state.excludedEntries.has(ek) && !state.excludedMedia.has(mk);
+            const tile = h('button', {
+              type: 'button',
+              class: 'ch-wiz-mtile' + (on ? ' on' : ' off'),
+              onclick: () => {
+                if (state.excludedEntries.has(ek)) {
+                  state.excludedEntries.delete(ek);
+                  state.excludedMedia.delete(mk);
+                } else if (state.excludedMedia.has(mk)) {
+                  state.excludedMedia.delete(mk);
+                } else {
+                  state.excludedMedia.add(mk);
+                }
+                renderStep();
+              }
+            });
+            const srcPath = m.thumb || m.view;
+            if (m.kind === 'image' && srcPath) {
+              const im = h('img', { alt: '', loading: 'lazy' });
+              cloud.getMedia(srcPath).then(b => { im.src = keep(URL.createObjectURL(b)); }).catch(() => {});
+              tile.append(im);
+            } else if (m.kind === 'video') {
+              tile.append(h('span', { class: 'ch-wiz-vbadge', text: /^circle_/i.test(m.name || m.view || '') ? '● Кружок' : '▶ Відео' }));
+            } else {
+              tile.append(h('span', { class: 'ch-wiz-vbadge', text: '♪ Аудіо' }));
+            }
+            tile.append(h('span', { class: 'ch-wiz-check', text: on ? '✓' : '' }));
+            grid.append(tile);
+          });
+          daySec.append(grid);
+        }
+
+        if (textItems.length) {
+          const tlist = h('div', { class: 'ch-wiz-tlist' });
+          textItems.forEach(({ ek, txt }) => {
+            const on = !state.excludedEntries.has(ek);
+            tlist.append(h('button', {
+              type: 'button',
+              class: 'ch-wiz-tcard' + (on ? ' on' : ' off'),
+              onclick: () => {
+                if (state.excludedEntries.has(ek)) state.excludedEntries.delete(ek);
+                else state.excludedEntries.add(ek);
+                renderStep();
+              }
+            },
+              h('span', { class: 'ch-wiz-ttxt', text: txt.length > 140 ? txt.slice(0, 140) + '…' : txt }),
+              h('span', { class: 'ch-wiz-check', text: on ? '✓' : '' })
+            ));
+          });
+          daySec.append(tlist);
+        }
+        box.append(daySec);
+      });
+      body.append(box);
+    };
+
+    const renderStep3 = () => {
+      const box = h('div', { class: 'ch-wiz-pane' });
+      box.append(
+        h('h2', { class: 'ch-wiz-h', text: 'Назва та оформлення' }),
+        h('p', { class: 'ch-wiz-sub', text: 'Потягніть обкладинку пальцем, щоб налаштувати композицію кадру.' })
+      );
+
+      const photos = selectedPhotoPaths();
+      if (state.coverPath) {
+        const stage = h('div', { class: 'ch-wiz-cov-stage' });
+        const img = h('img', { alt: '' });
+        img.style.objectPosition = formatFocus(state.coverFocus);
+        cloud.getMedia(state.coverPath).then(b => { img.src = keep(URL.createObjectURL(b)); }).catch(() => {});
+        const hint = h('div', { class: 'ch-wiz-cov-hint', text: 'Потягніть фото пальцем' });
+        stage.append(img, hint);
+
+        let drag = null;
+        stage.addEventListener('touchstart', ev => {
+          if (ev.touches.length !== 1) return;
+          drag = { x: ev.touches[0].clientX, y: ev.touches[0].clientY, fx: state.coverFocus.x, fy: state.coverFocus.y };
+        }, { passive: true });
+        stage.addEventListener('touchmove', ev => {
+          if (!drag || ev.touches.length !== 1) return;
+          const r = stage.getBoundingClientRect();
+          const dx = (ev.touches[0].clientX - drag.x) / Math.max(1, r.width);
+          const dy = (ev.touches[0].clientY - drag.y) / Math.max(1, r.height);
+          state.coverFocus = {
+            x: Math.max(0, Math.min(100, drag.fx - dx * 90)),
+            y: Math.max(0, Math.min(100, drag.fy - dy * 90))
+          };
+          img.style.objectPosition = formatFocus(state.coverFocus);
+          if (ev.cancelable) ev.preventDefault();
+        }, { passive: false });
+        stage.addEventListener('touchend', () => { drag = null; }, { passive: true });
+
+        box.append(stage);
+      }
+
+      if (photos.length > 1) {
+        const strip = h('div', { class: 'ch-wiz-cov-strip' });
+        photos.slice(0, 24).forEach(p => {
+          const b = h('button', {
+            type: 'button',
+            class: 'ch-wiz-cov-thumb' + (state.coverPath === p ? ' on' : ''),
+            onclick: () => { state.coverPath = p; state.coverFocus = { x: 50, y: 50 }; renderStep(); }
+          });
+          const im = h('img', { alt: '', loading: 'lazy' });
+          cloud.getMedia(p).then(bl => { im.src = keep(URL.createObjectURL(bl)); }).catch(() => {});
+          b.append(im);
+          strip.append(b);
+        });
+        box.append(strip);
+      }
+
+      const tInp = h('input', { type: 'text', class: 'ch-wiz-inp', placeholder: 'Назва глави', value: state.title });
+      const sInp = h('input', { type: 'text', class: 'ch-wiz-inp', placeholder: 'Короткий підзаголовок (необов’язково)', value: state.subtitle });
+      tInp.oninput = () => { state.title = tInp.value; updateChrome(); };
+      sInp.oninput = () => { state.subtitle = sInp.value; };
+
+      box.append(
+        h('div', { class: 'ch-wiz-fields' },
+          h('label', { class: 'ch-wiz-fl' }, h('small', { text: 'Назва' }), tInp),
+          h('label', { class: 'ch-wiz-fl' }, h('small', { text: 'Підзаголовок' }), sInp)
+        )
+      );
+
+      const thGrid = h('div', { class: 'ch-wiz-themes' });
+      Object.entries(CH_THEMES).forEach(([k, info]) => {
+        thGrid.append(h('button', {
+          type: 'button',
+          class: 'ch-wiz-thcard ' + info.cls + (state.theme === k ? ' on' : ''),
+          onclick: () => { state.theme = k; renderStep(); }
+        },
+          h('span', { class: 'ch-wiz-thdot' }),
+          h('b', { text: info.label }),
+          h('small', { text: info.desc })
+        ));
+      });
+      box.append(h('div', { class: 'ch-wiz-fl' }, h('small', { text: 'Оформлення' }), thGrid));
+      body.append(box);
+    };
+
+    const renderStep4 = () => {
+      const filtered = buildFilteredDays();
+      const draft = {
+        title: state.title.trim() || 'Без назви',
+        subtitle: state.subtitle.trim(),
+        start: state.start,
+        end: state.end,
+        period: fmtChPeriod(state.start, state.end),
+        theme: state.theme,
+        coverPath: state.coverPath,
+        coverFocus: state.coverFocus,
+        count: filtered.count,
+        days: filtered.days
+      };
+      const frame = h('div', { class: 'ch-wiz-preview-wrap' }, buildChapterReader(draft));
+      body.append(frame);
+    };
+
+    const renderStep = () => {
+      body.textContent = '';
+      body.scrollTop = 0;
+      if (state.step === 1) renderStep1();
+      else if (state.step === 2) renderStep2();
+      else if (state.step === 3) renderStep3();
+      else renderStep4();
+      updateChrome();
+    };
+
+    renderStep();
   }
 
   async function drawChapters() {
