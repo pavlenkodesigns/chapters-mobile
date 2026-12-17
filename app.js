@@ -219,6 +219,8 @@ function openComposer(mode, presetDate) {
     panel.style.height = '';
     panel.style.transform = '';
   }
+  document.documentElement.classList.add('sheet-open');
+  document.body.classList.add('sheet-open');
   sheet.hidden = false;
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
@@ -246,6 +248,8 @@ function closeComposer() {
   compCloseTimer = setTimeout(() => {
     sheet.hidden = true;
     if (panel) panel.classList.remove('is-full');
+    document.documentElement.classList.remove('sheet-open');
+    document.body.classList.remove('sheet-open');
     compCloseTimer = null;
   }, 340);
 }
@@ -352,6 +356,11 @@ function closeComposer() {
   };
   panel.addEventListener('touchend', endDrag, { passive: true });
   panel.addEventListener('touchcancel', endDrag, { passive: true });
+
+  // Block scroll/pull-to-refresh bleed-through on blurred backdrop
+  sheet.addEventListener('touchmove', (e) => {
+    if (e.target === sheet && e.cancelable) e.preventDefault();
+  }, { passive: false });
 
   if (handle) {
     handle.addEventListener('click', () => {
