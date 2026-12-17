@@ -41,6 +41,8 @@ body {
   min-height: 100vh;
   min-height: 100dvh;
   min-height: -webkit-fill-available;
+  /* iPhone: сторінка не нижча за видиму висоту екрана (--app-h задає app.js), інакше нижнє меню «відривається» на коротких вкладках */
+  min-height: max(100%, var(--app-h, 0px));
   font: 16px/1.52 var(--font-sans);
   -webkit-font-smoothing: antialiased;
   padding: 0 env(safe-area-inset-right) calc(env(safe-area-inset-bottom) + 88px) env(safe-area-inset-left);

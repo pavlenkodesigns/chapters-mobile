@@ -1,6 +1,6 @@
 'use strict';
 /* Chapters (мобільний): повноцінний клієнт архіву + надійна черга відправки (Google Drive та Telegram). */
-const VERSION = '2.0';
+const VERSION = '2.0.1';
 const CFG = window.CHAPTERS_CONFIG || {};
 const GW = String(CFG.gateway || '').replace(/\/+$/, '');
 const TG_MAX_FILE = 50 * 1024 * 1024;
@@ -43,6 +43,11 @@ function showNav(name) {
   window.scrollTo(0, 0);
 }
 document.querySelectorAll('#bottom-nav button').forEach(b => { b.onclick = () => showNav(b.dataset.nav); });
+/* iPhone (іконка на екрані «Додому»): на коротких вкладках (Chapters, Пошук) нижнє меню підстрибувало вгору,
+   бо сторінка була нижча за видиму висоту екрана. Передаємо в CSS справжню висоту екрана. */
+const fitH = () => document.documentElement.style.setProperty('--app-h', window.innerHeight + 'px');
+fitH();
+window.addEventListener('resize', fitH);
 
 /* ---------- черга в IndexedDB (Telegram) ---------- */
 let dbp;
