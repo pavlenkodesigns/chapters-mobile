@@ -2039,3 +2039,13 @@ body.lb-open {
   opacity: 0.45;
   pointer-events: none;
 }
+
+html.sheet-open,
+body.sheet-open {
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
+}
+.comp-sheet {
+  touch-action: none;
+}
