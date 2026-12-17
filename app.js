@@ -145,16 +145,25 @@ function drawTray() {
   const t = $('#tray'); t.textContent = '';
   tray.forEach((it, i) => {
     const warn = fileLimitError(it);
-    const row = document.createElement('div'); row.className = 'ti' + (warn ? ' warn' : '');
-    if (it.kind === 'image') { const im = document.createElement('img'); im.src = it.url; im.alt = ''; row.append(im); }
-    else { const ic = document.createElement('div'); ic.className = 'ic'; ic.textContent = it.kind === 'video' ? (/^circle_/i.test(it.file.name || '') ? 'Кружок' : 'Відео') : it.kind === 'audio' ? 'Аудіо' : 'Файл'; row.append(ic); }
-    const sp = document.createElement('span'); sp.textContent = it.file.name || 'файл';
-    const sm = document.createElement('small'); sm.textContent = ' · ' + sz(it.file.size); sp.append(sm);
-    if (warn) { const tw = document.createElement('small'); tw.className = 'tw'; tw.textContent = warn; sp.append(tw); }
-    row.append(sp);
-    const x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.setAttribute('aria-label', 'Прибрати');
-    x.onclick = () => { if (it.url) URL.revokeObjectURL(it.url); tray.splice(i, 1); drawTray(); };
-    row.append(x); t.append(row);
+    const row = document.createElement('div');
+    if (it.kind === 'image') {
+      row.className = 'ti ti-photo' + (warn ? ' warn' : '');
+      const im = document.createElement('img'); im.src = it.url; im.alt = ''; row.append(im);
+      if (warn) { const tw = document.createElement('small'); tw.className = 'tw ti-photo-warn'; tw.textContent = warn; row.append(tw); }
+      const x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.setAttribute('aria-label', 'Прибрати');
+      x.onclick = () => { if (it.url) URL.revokeObjectURL(it.url); tray.splice(i, 1); drawTray(); };
+      row.append(x); t.append(row);
+    } else {
+      row.className = 'ti' + (warn ? ' warn' : '');
+      const ic = document.createElement('div'); ic.className = 'ic'; ic.textContent = it.kind === 'video' ? (/^circle_/i.test(it.file.name || '') ? 'Кружок' : 'Відео') : it.kind === 'audio' ? 'Аудіо' : 'Файл'; row.append(ic);
+      const sp = document.createElement('span'); sp.textContent = it.file.name || 'файл';
+      const sm = document.createElement('small'); sm.textContent = ' · ' + sz(it.file.size); sp.append(sm);
+      if (warn) { const tw = document.createElement('small'); tw.className = 'tw'; tw.textContent = warn; sp.append(tw); }
+      row.append(sp);
+      const x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.setAttribute('aria-label', 'Прибрати');
+      x.onclick = () => { if (it.url) URL.revokeObjectURL(it.url); tray.splice(i, 1); drawTray(); };
+      row.append(x); t.append(row);
+    }
   });
   updCompReady();
 }
@@ -166,9 +175,13 @@ function addFiles(files, openAfter) {
     tray.push(it);
     if (!firstErr) firstErr = fileLimitError(it);
   }
+  const hasPhoto = Array.from(files).some(f => classify(f) === 'image');
   drawTray();
   if (firstErr) toast(firstErr);
   if (openAfter && files.length) openComposer('media');
+  if (hasPhoto || tray.some(x => x.kind === 'image')) {
+    requestAnimationFrame(() => setComposerFull(true));
+  }
 }
 
 const CS_SHORT_MON = ['січ.', 'лют.', 'бер.', 'квіт.', 'трав.', 'черв.', 'лип.', 'серп.', 'вер.', 'жовт.', 'лист.', 'груд.'];
@@ -187,6 +200,8 @@ function updCompReady() {
   const ready = ($('#txt') && $('#txt').value.trim().length > 0) || tray.length > 0;
   if ($('#send')) $('#send').classList.toggle('is-ready', ready);
   if ($('#fdate-wrap')) $('#fdate-wrap').hidden = tray.length === 0;
+  const panel = $('#composer-sheet') && $('#composer-sheet').querySelector('.comp-panel');
+  if (panel) panel.classList.toggle('has-media', tray.length > 0);
 }
 
 let compCloseTimer = null;
@@ -221,10 +236,12 @@ function openComposer(mode, presetDate) {
   }
   document.documentElement.classList.add('sheet-open');
   document.body.classList.add('sheet-open');
+  if (panel) panel.classList.remove('is-recording-circle');
   sheet.hidden = false;
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
       sheet.classList.add('is-open');
+      if (tray.some(x => x.kind === 'image')) setComposerFull(true);
     });
   });
 }
@@ -415,6 +432,9 @@ if ($('#bcircle')) {
   $('#bcircle').onclick = () => {
     $('#voice-box').hidden = true;
     $('#circle-box').hidden = false;
+    const panel = $('#composer-sheet') && $('#composer-sheet').querySelector('.comp-panel');
+    if (panel) panel.classList.add('is-recording-circle');
+    setComposerFull(true);
     toggleCircleRec();
   };
 }
@@ -568,6 +588,9 @@ function stopCircleRec(discard) {
     if ($('#crec')) $('#crec').classList.remove('on');
     if ($('#ctimer')) $('#ctimer').hidden = false;
     if ($('#circle-box')) $('#circle-box').hidden = true;
+    const panel = $('#composer-sheet') && $('#composer-sheet').querySelector('.comp-panel');
+    if (panel) panel.classList.remove('is-recording-circle');
+    if (!tray.some(x => x.kind === 'image')) setComposerFull(false);
     setCircleRing(0);
   }
 }
@@ -580,6 +603,9 @@ async function toggleCircleRec() {
   if (!navigator.mediaDevices || !window.MediaRecorder) {
     toast('Запис кружечків тут недоступний.');
     if ($('#circle-box')) $('#circle-box').hidden = true;
+    const panel = $('#composer-sheet') && $('#composer-sheet').querySelector('.comp-panel');
+    if (panel) panel.classList.remove('is-recording-circle');
+    if (!tray.some(x => x.kind === 'image')) setComposerFull(false);
     return;
   }
   try {
