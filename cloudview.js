@@ -357,6 +357,10 @@ function mount(a) {
     return wrap;
   }
 
+  // одночасно грає лише одне відео: решту ставимо на паузу. Позначка held — відео, яке ще вантажиться,
+  // після завантаження не перебиває інше, а чекає дотику
+  const pauseOtherVideos = cur => document.querySelectorAll('video.cv-video').forEach(o => { if (o !== cur && !o.paused) { o.dataset.held = '1'; o.pause(); } });
+
   /* ---------- рендер картки запису (спільний для Хронології і Дня) ---------- */
   function mediaEl(m, e, compactMulti) {
     const wrap = h('div', { class: 'cm' });
@@ -377,62 +381,106 @@ function mount(a) {
       const isVid = p => /\.(mp4|mov|webm|m4v|ogv)(\?|$)/i.test(p || ''), isImg = p => /\.(jpe?g|png|webp|gif)(\?|$)/i.test(p || '');
       // що грати: оригінал короткого відео (full) або легку версію довгого (lite); оригінали довгих відео — на ПК
       const vidSrcPath = m.full || m.lite || (isVid(m.view) ? m.view : '');
-      const mountVideo = (blobOrUrl, posterUrl, v) => {
-        const url = typeof blobOrUrl === 'string' ? blobOrUrl : keep(URL.createObjectURL(blobOrUrl));
-        v = v || h('video', {});
-        v.className = 'cv-video'; v.controls = true; v.preload = 'metadata';
+      if (m.blob) {
+        // запис ще не відправлено: відео лежить у самому телефоні
+        const v = h('video', { class: 'cv-video' });
+        v.controls = true; v.preload = 'metadata';
         v.onclick = stopEv; v.ontouchstart = stopEv;
         v.setAttribute('webkit-playsinline', '');
         v.setAttribute('playsinline', '');
-        if (posterUrl) v.poster = posterUrl;
-        v.src = url;
-        wrap.classList.remove('vpost');
-        wrap.replaceChildren(v);
-        return v;
-      };
-      if (m.blob) {
-        mountVideo(m.blob, '');
+        v.addEventListener('play', () => pauseOtherVideos(v));
+        v.src = keep(URL.createObjectURL(m.blob));
+        wrap.append(v);
         return wrap;
       }
       const thumbPath = (!compactMulti && isImg(m.view) ? m.view : '') || m.thumb || (isImg(m.view) ? m.view : '');
       if (thumbPath || vidSrcPath) {
         const ph = h('img', { alt: m.title || '', class: 'ph', loading: 'lazy' });
         wrap.append(ph);
-        let posterUrl = '';
         const loadPoster = thumbPath
           ? cloud.getMedia(thumbPath).then(b => {
-              posterUrl = keep(URL.createObjectURL(b));
-              ph.src = posterUrl; ph.classList.remove('ph');
-              return posterUrl;
+              const u = keep(URL.createObjectURL(b));
+              ph.src = u; ph.classList.remove('ph');
+              return u;
             }).catch(() => '')
           : Promise.resolve('');
         if (vidSrcPath) {
-          // відео з хмари вантажимо лише після дотику: легка версія важить десятки МБ, а день може мати кілька відео
+          // Відео з хмари вантажимо лише після дотику: легка версія важить десятки МБ, а день може мати кілька відео.
+          // Обкладинка — звичайна картинка поверх плеєра; прибираємо її самі, щойно відео справді заграло.
+          // Вбудовану обкладинку плеєра (poster) не ставимо: на iPhone вона інколи лишається поверх відео, яке вже грає.
           const badge = h('span', { class: 'vplay', 'aria-label': 'Відтворити відео' }, svgIcon(PLAY_D, 26));
           wrap.classList.add('vpost'); wrap.append(badge);
-          let busy = false;
+          let v = null, state = 'idle'; // idle → loading → ready (iPhone чекає ще одного дотику) → shown
+          const playIcon = () => { badge.classList.remove('loading'); badge.replaceChildren(svgIcon(PLAY_D, 26)); };
+          const reveal = vv => {
+            if (v !== vv || state === 'shown') return;
+            state = 'shown';
+            // плеєр не чіпаємо (не переставляємо), прибираємо лише обкладинку й кнопку
+            [...wrap.children].forEach(c => { if (c !== vv) c.remove(); });
+            wrap.classList.remove('vpost', 'vload');
+            vv.controls = true;
+          };
+          const fail = text => {
+            if (v) { v.remove(); v = null; }
+            state = 'idle';
+            wrap.classList.remove('vload');
+            playIcon();
+            if (text) wrap.append(h('div', { class: 'cnote', text }));
+          };
+          const start = vv => {
+            let p = null;
+            try { p = vv.play(); } catch (err) {}
+            if (p && p.catch) p.catch(() => {
+              // iPhone не дав запустити відео без нового дотику: знову показуємо ▶, наступний дотик запустить його одразу
+              if (v === vv && vv.paused && state === 'loading') { state = 'ready'; playIcon(); }
+            });
+          };
           wrap.onclick = async ev => {
             ev.stopPropagation();
-            if (busy) return;
-            busy = true;
+            if (state === 'ready') { start(v); return; }
+            if (state === 'loading') {
+              // повторний дотик, поки відео вантажиться: саме воно заграє після завантаження
+              delete v.dataset.held;
+              try { const p = v.play(); if (p && p.catch) p.catch(() => {}); } catch (err) {}
+              return;
+            }
+            if (state !== 'idle') return;
+            state = 'loading';
             const note = wrap.querySelector('.cnote'); if (note) note.remove();
-            // створюємо плеєр одразу під час дотику: тоді iPhone дозволить увімкнути відео зі звуком, коли воно завантажиться
-            const v = h('video', {}); v.setAttribute('playsinline', ''); v.setAttribute('webkit-playsinline', '');
-            try { const p0 = v.play(); if (p0 && p0.catch) p0.catch(() => {}); } catch (e) {}
+            // Плеєр одразу ставимо на сторінку під обкладинку і запускаємо ще під час дотику:
+            // тоді iPhone дозволить грати зі звуком, коли відео завантажиться
+            const vv = v = h('video', { class: 'cv-video' });
+            vv.setAttribute('playsinline', ''); vv.setAttribute('webkit-playsinline', '');
+            vv.preload = 'auto';
+            vv.style.aspectRatio = ph.naturalWidth && ph.naturalHeight ? `${ph.naturalWidth} / ${ph.naturalHeight}` : (m.w && m.h ? `${m.w} / ${m.h}` : '16 / 9');
+            vv.onclick = stopEv; vv.ontouchstart = stopEv;
+            vv.addEventListener('play', () => pauseOtherVideos(vv));
+            vv.addEventListener('loadedmetadata', () => { if (vv.videoWidth && vv.videoHeight) vv.style.aspectRatio = `${vv.videoWidth} / ${vv.videoHeight}`; });
+            vv.addEventListener('playing', () => {
+              if (v !== vv || state === 'shown') return;
+              // обкладинку прибираємо, коли на екрані вже є перший кадр відео
+              if (vv.requestVideoFrameCallback) { vv.requestVideoFrameCallback(() => reveal(vv)); setTimeout(() => reveal(vv), 500); }
+              else reveal(vv);
+            });
+            vv.addEventListener('timeupdate', () => { if (vv.currentTime > 0.3 && !vv.paused) reveal(vv); });
+            vv.addEventListener('error', () => { if (v === vv && vv.getAttribute('src') && state !== 'shown') fail('Не вдалося відтворити відео на цьому пристрої.'); });
+            wrap.classList.add('vload');
+            wrap.prepend(vv);
+            try { const p0 = vv.play(); if (p0 && p0.catch) p0.catch(() => {}); } catch (err) {}
             const lbl = h('b', { text: '0%' });
             badge.replaceChildren(lbl); badge.classList.add('loading');
             try {
               let b = await cloud.getMedia(vidSrcPath, { noCache: true, onProgress: (got, total) => {
                 lbl.textContent = total ? Math.min(99, Math.floor(got / total * 100)) + '%' : (got / 1048576).toFixed(0) + ' МБ';
               } });
+              if (v !== vv) return;
+              if (!wrap.isConnected) { fail(''); return; } // запис уже закрили: не вмикаємо відео, якого не видно
               if (!/^video\//i.test(b.type || '')) b = new Blob([b], { type: /\.mov(\?|$)/i.test(vidSrcPath) ? 'video/quicktime' : 'video/mp4' });
-              const pUrl = posterUrl || await loadPoster;
-              mountVideo(b, pUrl, v);
-              const p1 = v.play(); if (p1 && p1.catch) p1.catch(() => {});
+              vv.src = keep(URL.createObjectURL(b));
+              if (vv.dataset.held) { state = 'ready'; playIcon(); return; } // поки вантажилось, увімкнули інше відео
+              start(vv);
             } catch (err) {
-              busy = false;
-              badge.classList.remove('loading'); badge.replaceChildren(svgIcon(PLAY_D, 26));
-              wrap.append(h('div', { class: 'cnote', text: 'Не вдалося завантажити відео. Торкніться ще раз.' }));
+              if (v === vv) fail('Не вдалося завантажити відео. Торкніться ще раз.');
             }
           };
         } else {

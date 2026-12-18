@@ -2755,8 +2755,19 @@ body.sheet-open {
 .cm.vpost img {
   cursor: pointer;
 }
+/* Поки відео вантажиться, плеєр уже стоїть на сторінці, а обкладинка лежить поверх нього */
+.cm.vload > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  z-index: 1;
+}
 .vplay {
   position: absolute;
+  z-index: 2;
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
