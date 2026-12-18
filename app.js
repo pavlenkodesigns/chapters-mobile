@@ -1,6 +1,6 @@
 'use strict';
 /* Chapters (мобільний): повноцінний клієнт архіву + надійна черга відправки (Google Drive та Telegram). */
-const VERSION = '2.2.1';
+const VERSION = '2.2.2';
 const CFG = window.CHAPTERS_CONFIG || {};
 const GW = String(CFG.gateway || '').replace(/\/+$/, '');
 const TG_MAX_FILE = 50 * 1024 * 1024;
@@ -29,7 +29,7 @@ let toastT;
 function toast(t) { const e = $('#toast'); e.textContent = t; e.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { e.hidden = true; }, 4000); }
 
 /* ---------- навігація (4 розділи) ---------- */
-const TITLES = { arch: 'Chapters', chapters: 'Chapters', search: 'Пошук', settings: 'Налаштування' };
+const TITLES = { arch: 'Chapters', chapters: 'Розділи', search: 'Пошук', settings: 'Налаштування' };
 let currentNav = 'arch';
 function showNav(name) {
   currentNav = name;

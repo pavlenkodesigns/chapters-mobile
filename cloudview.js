@@ -947,7 +947,7 @@ function mount(a) {
         return { cls: 'err', final: true, retry: true, text: 'Повну версію не вдалося зібрати', note: msg ? msg.charAt(0).toUpperCase() + msg.slice(1) : '' };
       }
     }
-    if (ch.syncState && ch.syncState !== 'synced') return { cls: 'wait', text: 'Повна версія: чекає синхронізації з Google Drive', note: 'Глава ще не потрапила в Google Drive. Перевірте інтернет.' };
+    if (ch.syncState && ch.syncState !== 'synced') return { cls: 'wait', text: 'Повна версія: чекає синхронізації з Google Drive', note: 'Розділ ще не потрапив у Google Drive. Перевірте інтернет.' };
     return { cls: 'wait', text: 'Повна версія: чекає, поки увімкнеться комп’ютер',
       note: `${chOrigText(ch.full.videos || 0)} Коли на комп’ютері буде відкрита програма Chapters, вона сама збере повну версію.` };
   };
@@ -980,7 +980,7 @@ function mount(a) {
     const sub = h('small', { class: 'ch-export-sub', text: 'Будь ласка, не закривайте сторінку' });
     const el = h('div', { class: 'ch-export-overlay' },
       h('div', { class: 'ch-export-card' },
-        h('b', { text: 'Експорт Chapter' }),
+        h('b', { text: 'Експорт розділу' }),
         lbl,
         h('div', { class: 'ch-export-bar' }, barFill),
         sub
@@ -1200,7 +1200,7 @@ function mount(a) {
     const stats = days.length ? chStatsText(days) : '';
     const kindCls = coverUrl || st.cover === 'minimal' ? st.cover : 'minimal';
     const bg = coverUrl ? ` style="background-image:url('${coverUrl}');background-position:${fx}% ${fy}%"` : '';
-    const hero = `<header class="hero ${kindCls}${coverUrl ? ' img' : ''}"${bg}><div class="in"><h1>${escHtml(ch.title || 'Chapter')}</h1>${ch.subtitle ? `<p class="sub">${escHtml(ch.subtitle)}</p>` : ''}<p class="meta">${escHtml(rng)}${stats ? ' · ' + escHtml(stats) : ''}</p></div></header>`;
+    const hero = `<header class="hero ${kindCls}${coverUrl ? ' img' : ''}"${bg}><div class="in"><h1>${escHtml(ch.title || 'Розділ')}</h1>${ch.subtitle ? `<p class="sub">${escHtml(ch.subtitle)}</p>` : ''}<p class="meta">${escHtml(rng)}${stats ? ' · ' + escHtml(stats) : ''}</p></div></header>`;
     const intro = st.intro.trim() ? `<section class="intro">${chLinkifyHtml(escHtml(st.intro.trim()))}</section>` : '';
     let tocHtml = '', tocBtn = '';
     if (toc.length >= 4) {
@@ -1216,7 +1216,7 @@ function mount(a) {
     }
 
     const html = `<!doctype html><html lang="uk" data-theme="${escHtml(st.theme)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${escHtml(ch.title || 'Chapter')}</title><style>
+<title>${escHtml(ch.title || 'Розділ')}</title><style>
 :root{--bg:#1c1c1e;--card:#262628;--t:#f5f5f7;--t2:#98989f;--line:#38383b;--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;--serif:Georgia,"Iowan Old Style","Times New Roman",serif;--head:var(--sans);--body:var(--sans);color-scheme:dark}
 @media(prefers-color-scheme:light){html[data-theme=auto]{--bg:#f6f6f4;--card:#fff;--t:#1d1d1f;--t2:#6e6e73;--line:#dcdcd8;color-scheme:light}}
 html[data-theme=light]{--bg:#f6f6f4;--card:#fff;--t:#1d1d1f;--t2:#6e6e73;--line:#dcdcd8;color-scheme:light}
@@ -1278,7 +1278,7 @@ footer{text-align:center;color:var(--t2);font-size:13px;padding:50px 20px 60px}
 #lb button{position:absolute;background:rgba(255,255,255,.12);border:0;color:#fff;border-radius:50%;width:46px;height:46px;font-size:22px;cursor:pointer}
 #pv{left:16px;top:50%}#nx{right:16px;top:50%}#x{top:14px;right:16px}
 @media(max-width:640px){.pgal{margin:0 0 14px}.pgal img{height:170px}.gr{flex-wrap:wrap}.gr:not(.solo) figure{flex:1 1 40%}}
-</style></head><body>${hero}<nav id="bar"><b>${escHtml(ch.title || 'Chapter')}</b><span class="sp"></span>${tocBtn}<div id="prog"></div></nav>${intro}<main>${parts.join('')}</main><footer>Створено в Chapters</footer>${tocHtml}<div id="lb"><img alt=""><p></p><button id="pv">‹</button><button id="nx">›</button><button id="x">✕</button></div><script>
+</style></head><body>${hero}<nav id="bar"><b>${escHtml(ch.title || 'Розділ')}</b><span class="sp"></span>${tocBtn}<div id="prog"></div></nav>${intro}<main>${parts.join('')}</main><footer>Створено в Chapters</footer>${tocHtml}<div id="lb"><img alt=""><p></p><button id="pv">‹</button><button id="nx">›</button><button id="x">✕</button></div><script>
 const $=s=>document.querySelector(s),hero=$('.hero'),bar=$('#bar'),prog=$('#prog');
 const im=[...document.querySelectorAll('img.z')],lb=$('#lb');let k=0;
 function show(n){if(!im.length)return;k=(n+im.length)%im.length;lb.querySelector('img').src=im[k].src;
@@ -1314,7 +1314,7 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
       prog.close();
 
       if (skipped.length) {
-        alert(`Chapter експортовано (${fmtMb(file.size)}), але деякі файли пропущено:\n• ` + skipped.slice(0, 8).join('\n• ') + (skipped.length > 8 ? `\n…та ще ${skipped.length - 8}` : ''));
+        alert(`Розділ експортовано (${fmtMb(file.size)}), але деякі файли пропущено:\n• ` + skipped.slice(0, 8).join('\n• ') + (skipped.length > 8 ? `\n…та ще ${skipped.length - 8}` : ''));
       }
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         try { await navigator.share({ title: ch.title, files: [file] }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
@@ -1325,7 +1325,7 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
       setTimeout(() => URL.revokeObjectURL(u), 2000);
     } catch (e) {
       prog.close();
-      alert('Не вдалося експортувати Chapter: ' + (e && e.message ? e.message : 'невідома помилка'));
+      alert('Не вдалося експортувати розділ: ' + (e && e.message ? e.message : 'невідома помилка'));
     }
   }
 
@@ -1488,7 +1488,7 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
     wrap.append(
       h('div', { class: 'ch-wiz-top ch-view-top' },
         h('button', { class: 'ch-wiz-btn', type: 'button', text: 'Закрити', onclick: close }),
-        h('div', { class: 'ch-wiz-step-lbl', text: 'Chapter' }),
+        h('div', { class: 'ch-wiz-step-lbl', text: 'Розділ' }),
         h('button', { class: 'ch-wiz-btn ch-wiz-btn-r', type: 'button', text: 'Поділитися', onclick: () => shareChapter(ch) })
       ),
       h('div', { class: 'ch-wiz-body ch-view-body' }, buildChapterReader(ch))
@@ -1656,7 +1656,7 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
       } else {
         const filtered = buildFilteredDays();
         footMeta.textContent = chStatsText(filtered.days);
-        nextBtn.textContent = state.saving ? 'Зберігаю…' : (existing ? 'Зберегти зміни' : 'Створити Chapter');
+        nextBtn.textContent = state.saving ? 'Зберігаю…' : (existing ? 'Зберегти зміни' : 'Створити розділ');
         nextBtn.disabled = state.saving || !filtered.days.length;
         nextBtn.onclick = async () => {
           if (state.saving) return;
@@ -1919,7 +1919,7 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
       const nv = chPcOnlyVideos(filtered.days);
       if (nv) body.append(h('div', { class: 'ch-full ch-full-wiz wait' },
         h('b', { class: 'ch-full-t', text: 'Повна версія збереться на комп’ютері' }),
-        h('small', { class: 'ch-full-n', text: `${chOrigText(nv)} Коли на комп’ютері буде відкрита програма Chapters, вона сама збере повну версію з оригіналами. Тут, у списку глав, буде видно, коли вона готова.` })));
+        h('small', { class: 'ch-full-n', text: `${chOrigText(nv)} Коли на комп’ютері буде відкрита програма Chapters, вона сама збере повну версію з оригіналами. Тут, у списку розділів, буде видно, коли вона готова.` })));
       body.append(h('div', { class: 'ch-wiz-preview-wrap' }, buildChapterReader(draft)));
     };
 
@@ -1943,12 +1943,12 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
     const all = cloudList.concat(localList);
     a.chaptersRoot.append(
       h('div', { class: 'ch-top' },
-        h('p', { text: all.length ? `Глав у бібліотеці: ${all.length}` : 'Збирайте вибрані періоди життя в окремі історії.' }),
+        h('p', { text: all.length ? `Розділів у бібліотеці: ${all.length}` : 'Збирайте вибрані періоди життя в окремі історії.' }),
         h('button', { class: 'ch-create-btn', type: 'button', text: 'Створити', onclick: () => editOrCreateChapter(null) })
       )
     );
     if (!all.length) {
-      a.chaptersRoot.append(h('p', { class: 'empty', text: 'Поки немає жодного Chapter. Натисніть «Створити», щоб зібрати главу за обраний період із вашого архіву.' }));
+      a.chaptersRoot.append(h('p', { class: 'empty', text: 'Поки немає жодного розділу. Натисніть «Створити», щоб зібрати розділ за обраний період із вашого архіву.' }));
       return;
     }
     const grid = h('div', { class: 'ch-grid' });
@@ -1978,7 +1978,7 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
       if (ch.source !== 'cloud') {
         acts.append(
           h('button', { class: 'link', type: 'button', text: 'Змінити', onclick: () => editOrCreateChapter(ch) }),
-          h('button', { class: 'link', type: 'button', text: 'Видалити', onclick: async () => { if (confirm(`Видалити Chapter «${ch.title}»? Записи в архіві залишаться.`)) { await cloud.deleteLocalChapter(ch.id); drawChapters(); } } })
+          h('button', { class: 'link', type: 'button', text: 'Видалити', onclick: async () => { if (confirm(`Видалити розділ «${ch.title}»? Записи в архіві залишаться.`)) { await cloud.deleteLocalChapter(ch.id); drawChapters(); } } })
         );
       }
       const syncTxt = ch.source === 'cloud' ? 'Google Drive' : (ch.syncState === 'synced' ? 'Синхронізовано з Drive' : (ch.syncState === 'quota_full' ? 'Диск переповнено (локально)' : 'Очікує синхронізації'));
