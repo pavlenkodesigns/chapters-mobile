@@ -348,12 +348,27 @@ function create(opts) {
     }
   }
 
-  /* --- медіа: превʼю з кешем (LRU) --- */
-  async function getMedia(path) {
-    const c = await tx('blobs', 'readonly', s => s.get(path));
+  /* --- медіа: превʼю з кешем (LRU). opt.noCache — великий файл (оригінал фото, відео): не кладемо в кеш, щоб він не витіснив превʼю;
+     opt.onProgress(отримано, усього) — для відсотків під час завантаження --- */
+  async function getMedia(path, opt) {
+    opt = opt || {};
+    const c = opt.noCache ? null : await tx('blobs', 'readonly', s => s.get(path));
     if (c) { const idx = (await kvGet('blobidx')) || {}; idx[path] = { t: o.now(), s: c.size }; kvSet('blobidx', idx); return c.blob; }
     const f = await findFile(path); if (!f) throw new CloudError('notfound', 'Файл превʼю не знайдено в хмарі.');
-    const blob = await (await gfetch(`${API}/files/${f.id}?alt=media`)).blob();
+    const r = await gfetch(`${API}/files/${f.id}?alt=media`);
+    let blob;
+    if (opt.onProgress && r.body && r.body.getReader) {
+      const total = Number(f.size) || Number(r.headers.get('content-length')) || 0, rd = r.body.getReader(), parts = [];
+      let got = 0;
+      for (;;) {
+        const { done, value } = await rd.read();
+        if (done) break;
+        parts.push(value); got += value.length;
+        try { opt.onProgress(got, total); } catch (e) {}
+      }
+      blob = new Blob(parts, { type: r.headers.get('content-type') || '' });
+    } else blob = await r.blob();
+    if (opt.noCache) return blob;
     await tx('blobs', 'readwrite', s => s.put({ blob, size: blob.size }, path));
     const idx = (await kvGet('blobidx')) || {}; idx[path] = { t: o.now(), s: blob.size };
     let total = 0; const keys = Object.keys(idx).sort((a, b) => idx[a].t - idx[b].t); keys.forEach(k => total += idx[k].s);

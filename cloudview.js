@@ -99,7 +99,7 @@ function mount(a) {
   document.addEventListener('click', () => closeAllMenus(null));
   const freeUrls = () => { urls.forEach(u => URL.revokeObjectURL(u)); urls = []; };
 
-  function openLightbox(src, cap) {
+  function openLightbox(src, cap, fullPath) {
     const lb = document.querySelector('#lightbox'), body = document.querySelector('#lb-body'), capEl = document.querySelector('#lb-cap');
     if (!lb || !body) return;
     body.textContent = '';
@@ -107,10 +107,13 @@ function mount(a) {
     body.style.transform = '';
     lb.style.transition = '';
     lb.style.background = '';
-    body.append(h('img', { src, alt: '' }));
+    const im = h('img', { src, alt: '' });
+    body.append(im);
     if (capEl) capEl.textContent = cap || '';
     document.body.classList.add('lb-open');
     lb.hidden = false;
+    // спершу одразу показуємо превʼю, а оригінал фото з хмари тихо підміняє його, коли завантажиться
+    if (fullPath) cloud.getMedia(fullPath, { noCache: true }).then(b => { if (im.isConnected && !lb.hidden) im.src = keep(URL.createObjectURL(b)); }).catch(() => {});
   }
 
   const fmtSec = sec => {
@@ -275,12 +278,13 @@ function mount(a) {
       if (vid) return Promise.resolve(vid);
       if (loadingPromise) return loadingPromise;
       loadingPromise = (async () => {
-        const srcPath = m.full || m.view;
+        // лише відеофайл: у m.view може лежати картинка-обкладинка, яку ПК робить з 17.12.2026
+        const srcPath = m.full || m.lite || (/\.(mp4|mov|webm|m4v|ogv)(\?|$)/i.test(m.view || '') ? m.view : '');
         let url = '';
         const cachedBlob = !m.blob && m.name && window.CSCircleCache ? await window.CSCircleCache.get(m.name) : null;
         if (m.blob) url = keep(URL.createObjectURL(m.blob));
         else if (cachedBlob) url = keep(URL.createObjectURL(cachedBlob));
-        else if (srcPath) url = keep(URL.createObjectURL(await cloud.getMedia(srcPath)));
+        else if (srcPath) url = keep(URL.createObjectURL(await cloud.getMedia(srcPath, { noCache: true })));
         else {
           const gw = String((window.CHAPTERS_CONFIG && window.CHAPTERS_CONFIG.gateway) || '').replace(/\/+$/, '');
           let tok = ''; try { tok = JSON.parse(localStorage.getItem('lf_token') || '""'); } catch (ex) {}
@@ -370,28 +374,27 @@ function mount(a) {
     }
     if (m.kind === 'video') {
       const stopEv = ev => ev.stopPropagation();
-      const vidSrcPath = m.full || (m.view && /\.(mp4|mov|webm|m4v|ogv)(\?|$)/i.test(m.view) ? m.view : '');
-      const mountVideo = (blobOrUrl, posterUrl) => {
+      const isVid = p => /\.(mp4|mov|webm|m4v|ogv)(\?|$)/i.test(p || ''), isImg = p => /\.(jpe?g|png|webp|gif)(\?|$)/i.test(p || '');
+      // що грати: оригінал короткого відео (full) або легку версію довгого (lite); оригінали довгих відео — на ПК
+      const vidSrcPath = m.full || m.lite || (isVid(m.view) ? m.view : '');
+      const mountVideo = (blobOrUrl, posterUrl, v) => {
         const url = typeof blobOrUrl === 'string' ? blobOrUrl : keep(URL.createObjectURL(blobOrUrl));
-        const v = h('video', {
-          class: 'cv-video',
-          controls: true,
-          playsinline: true,
-          preload: 'metadata',
-          src: url,
-          onclick: stopEv,
-          ontouchstart: stopEv
-        });
+        v = v || h('video', {});
+        v.className = 'cv-video'; v.controls = true; v.preload = 'metadata';
+        v.onclick = stopEv; v.ontouchstart = stopEv;
         v.setAttribute('webkit-playsinline', '');
         v.setAttribute('playsinline', '');
         if (posterUrl) v.poster = posterUrl;
+        v.src = url;
+        wrap.classList.remove('vpost');
         wrap.replaceChildren(v);
+        return v;
       };
       if (m.blob) {
         mountVideo(m.blob, '');
         return wrap;
       }
-      const thumbPath = m.thumb || (m.view && /\.(jpe?g|png|webp|gif)(\?|$)/i.test(m.view) ? m.view : '');
+      const thumbPath = (!compactMulti && isImg(m.view) ? m.view : '') || m.thumb || (isImg(m.view) ? m.view : '');
       if (thumbPath || vidSrcPath) {
         const ph = h('img', { alt: m.title || '', class: 'ph', loading: 'lazy' });
         wrap.append(ph);
@@ -404,16 +407,34 @@ function mount(a) {
             }).catch(() => '')
           : Promise.resolve('');
         if (vidSrcPath) {
-          Promise.all([loadPoster, cloud.getMedia(vidSrcPath).catch(() => null)]).then(([pUrl, vb]) => {
-            if (vb && (/^video\//i.test(vb.type || '') || /\.(mp4|mov|webm|m4v|ogv)$/i.test(vidSrcPath))) {
-              mountVideo(vb, pUrl);
-            } else if (!pUrl) {
-              wrap.replaceChildren(h('div', { class: 'cnote', text: 'Відео недоступне: ' + (m.name || '') }));
-            } else if (!compactMulti) {
-              ph.onclick = () => openLightbox(pUrl, capText);
-              wrap.append(h('div', { class: 'cnote', text: 'Відео (оригінал на ПК)' }));
+          // відео з хмари вантажимо лише після дотику: легка версія важить десятки МБ, а день може мати кілька відео
+          const badge = h('span', { class: 'vplay', 'aria-label': 'Відтворити відео' }, svgIcon(PLAY_D, 26));
+          wrap.classList.add('vpost'); wrap.append(badge);
+          let busy = false;
+          wrap.onclick = async ev => {
+            ev.stopPropagation();
+            if (busy) return;
+            busy = true;
+            const note = wrap.querySelector('.cnote'); if (note) note.remove();
+            // створюємо плеєр одразу під час дотику: тоді iPhone дозволить увімкнути відео зі звуком, коли воно завантажиться
+            const v = h('video', {}); v.setAttribute('playsinline', ''); v.setAttribute('webkit-playsinline', '');
+            try { const p0 = v.play(); if (p0 && p0.catch) p0.catch(() => {}); } catch (e) {}
+            const lbl = h('b', { text: '0%' });
+            badge.replaceChildren(lbl); badge.classList.add('loading');
+            try {
+              let b = await cloud.getMedia(vidSrcPath, { noCache: true, onProgress: (got, total) => {
+                lbl.textContent = total ? Math.min(99, Math.floor(got / total * 100)) + '%' : (got / 1048576).toFixed(0) + ' МБ';
+              } });
+              if (!/^video\//i.test(b.type || '')) b = new Blob([b], { type: /\.mov(\?|$)/i.test(vidSrcPath) ? 'video/quicktime' : 'video/mp4' });
+              const pUrl = posterUrl || await loadPoster;
+              mountVideo(b, pUrl, v);
+              const p1 = v.play(); if (p1 && p1.catch) p1.catch(() => {});
+            } catch (err) {
+              busy = false;
+              badge.classList.remove('loading'); badge.replaceChildren(svgIcon(PLAY_D, 26));
+              wrap.append(h('div', { class: 'cnote', text: 'Не вдалося завантажити відео. Торкніться ще раз.' }));
             }
-          });
+          };
         } else {
           loadPoster.then(pUrl => {
             if (!pUrl) { ph.replaceWith(h('div', { class: 'cnote', text: 'Превʼю відео недоступне' })); return; }
@@ -431,7 +452,7 @@ function mount(a) {
         cloud.getMedia(m.view || m.thumb || path).then(b => {
           const u = keep(URL.createObjectURL(b));
           img.src = u; img.classList.remove('ph');
-          img.onclick = () => openLightbox(u, capText);
+          img.onclick = () => openLightbox(u, capText, m.full);
         }).catch(() => img.replaceWith(h('div', { class: 'cnote', text: 'Превʼю недоступне' })));
       } else {
         wrap.append(h('div', { class: 'cnote', text: 'Фото: ' + (m.name || '') }));
