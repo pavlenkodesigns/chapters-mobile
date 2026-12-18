@@ -97,6 +97,26 @@ function mount(a) {
     document.querySelectorAll('.more-menu').forEach(m => { if (m !== except) m.hidden = true; });
   };
   document.addEventListener('click', () => closeAllMenus(null));
+  /* «⋯» з невеликим меню, як у записів. items: [[текст, дія, клас]] */
+  function moreMenu(label, items) {
+    const menu = h('div', { class: 'more-menu', hidden: true },
+      items.map(([text, fn, cls]) => h('button', { class: cls || '', type: 'button', text, onclick: () => { menu.hidden = true; fn(); } })));
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', '16'); svg.setAttribute('height', '16');
+    svg.setAttribute('fill', 'currentColor'); svg.setAttribute('aria-hidden', 'true');
+    [5, 12, 19].forEach(cx => {
+      const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      c.setAttribute('cx', String(cx)); c.setAttribute('cy', '12'); c.setAttribute('r', '1.8');
+      svg.append(c);
+    });
+    const btn = h('button', { class: 'more-btn', type: 'button', 'aria-label': label, title: label, onclick: ev => {
+      ev.stopPropagation();
+      const open = menu.hidden;
+      closeAllMenus(menu);
+      menu.hidden = !open;
+    } }, svg);
+    return h('div', { class: 'more-wrap' }, btn, menu);
+  }
   const freeUrls = () => { urls.forEach(u => URL.revokeObjectURL(u)); urls = []; };
 
   function openLightbox(src, cap, fullPath) {
@@ -1489,7 +1509,9 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
       h('div', { class: 'ch-wiz-top ch-view-top' },
         h('button', { class: 'ch-wiz-btn', type: 'button', text: 'Закрити', onclick: close }),
         h('div', { class: 'ch-wiz-step-lbl', text: 'Розділ' }),
-        h('button', { class: 'ch-wiz-btn ch-wiz-btn-r', type: 'button', text: 'Поділитися', onclick: () => shareChapter(ch) })
+        h('div', { class: 'ch-view-r' },
+          h('button', { class: 'ch-wiz-btn ch-wiz-btn-r', type: 'button', text: 'Поділитися', onclick: () => shareChapter(ch) }),
+          ch.source !== 'cloud' ? moreMenu('Ще', [['Видалити', () => askDeleteChapter(ch, close), 'danger']]) : null)
       ),
       h('div', { class: 'ch-wiz-body ch-view-body' }, buildChapterReader(ch))
     );
@@ -1934,6 +1956,14 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
     renderStep();
   }
 
+  /* видалення глави — свідома дія: «⋯» → «Видалити» → питання. hide — прибрати її з екрана одразу, не чекаючи Drive */
+  async function askDeleteChapter(ch, hide) {
+    if (!confirm(`Видалити розділ «${ch.title}»? Записи в архіві залишаться.`)) return;
+    const done = cloud.deleteLocalChapter(ch.id);  // телефон одразу запам’ятовує видалення, тож повернутися вона вже не може
+    if (hide) hide();
+    await done.catch(() => {});
+    drawChapters();
+  }
   let chFullTimer = 0;
   async function drawChapters() {
     clearTimeout(chFullTimer);
@@ -1977,12 +2007,15 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
       );
       if (ch.source !== 'cloud') {
         acts.append(
-          h('button', { class: 'link', type: 'button', text: 'Змінити', onclick: () => editOrCreateChapter(ch) }),
-          h('button', { class: 'link', type: 'button', text: 'Видалити', onclick: async () => { if (confirm(`Видалити розділ «${ch.title}»? Записи в архіві залишаться.`)) { await cloud.deleteLocalChapter(ch.id); drawChapters(); } } })
+          h('button', { class: 'link', type: 'button', text: 'Змінити', onclick: () => editOrCreateChapter(ch) })
         );
       }
       const syncTxt = ch.source === 'cloud' ? 'Google Drive' : (ch.syncState === 'synced' ? 'Синхронізовано з Drive' : (ch.syncState === 'quota_full' ? 'Диск переповнено (локально)' : 'Очікує синхронізації'));
-      grid.append(h('article', { class: 'ch-card' }, cov, h('div', { class: 'ch-body' }, h('b', { text: ch.title }), ch.subtitle ? h('small', { text: ch.subtitle }) : null, h('small', { text: `Записів: ${ch.count || (ch.days ? ch.days.reduce((s, d) => s + d.entries.length, 0) : 0)}` }), h('small', { class: 'ch-sync-badge', text: syncTxt }), fullEl, acts)));
+      const card = h('article', { class: 'ch-card' }, cov, h('div', { class: 'ch-body' },
+        h('div', { class: 'ch-head' }, h('b', { text: ch.title }),
+          ch.source !== 'cloud' ? moreMenu('Ще', [['Видалити', () => askDeleteChapter(ch, () => card.remove()), 'danger']]) : null),
+        ch.subtitle ? h('small', { text: ch.subtitle }) : null, h('small', { text: `Записів: ${ch.count || (ch.days ? ch.days.reduce((s, d) => s + d.entries.length, 0) : 0)}` }), h('small', { class: 'ch-sync-badge', text: syncTxt }), fullEl, acts));
+      grid.append(card);
     });
     a.chaptersRoot.append(grid);
     // поки якась повна версія ще в дорозі, раз на 30 секунд перевіряємо стан від ПК (лише коли список глав на екрані)

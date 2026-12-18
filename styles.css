@@ -1161,6 +1161,19 @@ input[type="checkbox"] {
   font-size: 13px;
   color: var(--t2);
 }
+.ch-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ch-head b {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ch-head .more-wrap {
+  margin: -3px -6px 0 0;
+}
 
 .ch-panel {
   max-height: 92vh;
@@ -2179,6 +2192,8 @@ body.sheet-open {
   padding: 0 14px;
 }
 .ch-view-top {
+  position: relative;
+  z-index: 3;
   padding-top: max(10px, env(safe-area-inset-top));
   background: rgba(16, 16, 19, 0.72);
   -webkit-backdrop-filter: saturate(180%) blur(20px);
@@ -2875,6 +2890,20 @@ body.sheet-open {
 /* ---------- Desktop-Parity Chapter Wizard & Editorial Reader ---------- */
 .ch-wiz-btn-r {
   margin-left: auto;
+}
+.ch-view-r {
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.ch-view-top .more-btn {
+  color: inherit;
+  opacity: 0.86;
+}
+.ch-wiz.ch-theme-light .ch-view-top .more-btn:active,
+.ch-wiz.ch-theme-paper .ch-view-top .more-btn:active {
+  background: rgba(0, 0, 0, 0.08);
 }
 .ch-wiz-gap {
   margin-top: 14px;
