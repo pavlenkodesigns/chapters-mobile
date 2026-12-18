@@ -577,6 +577,15 @@ function create(opts) {
       return b && typeof b === 'object' ? b : {};
     } catch (e) { return {}; }
   }
+  /* глави, видалені в програмі на ПК (цей файл пише тільки ПК): { id глави: {at, title} }. Телефон прибирає їх у себе */
+  async function deletedChapterIds() {
+    if (sessionStatus() !== 'ok') return new Set();
+    try {
+      const r = await readJson('chapters/deleted.json', { ttl: 45000 });
+      const d = r && r.data && r.data.deleted;
+      return new Set(d && typeof d === 'object' ? Object.keys(d) : []);
+    } catch (e) { return new Set(); }
+  }
   const stripChapterBlobs = ch => {
     const clean = Object.assign({}, ch);
     clean.days = (ch.days || []).map(d => ({
@@ -597,11 +606,18 @@ function create(opts) {
     if (chSyncP) return chSyncP;
     chSyncP = (async () => {
       try {
-        const local = await tx('chapters', 'readonly', s => s.getAll()).then(a => a || []);
+        const gone = await deletedChapterIds();
+        let local = await tx('chapters', 'readonly', s => s.getAll()).then(a => a || []);
+        if (local.some(c => gone.has(c.id))) {  // главу видалили на ПК: прибираємо її й тут, щоб не повернути в Drive
+          for (const c of local) if (gone.has(c.id)) await tx('chapters', 'readwrite', s => s.delete(c.id)).catch(() => {});
+          local = local.filter(c => !gone.has(c.id));
+        }
         const payload = JSON.stringify({ updated: o.now(), chapters: local.map(stripChapterBlobs) });
         const blob = new Blob([payload], { type: 'application/json' });
-        await upload(['chapters'], 'mobile_chapters.json', blob, 'application/json');
-        await tx('docs', 'readwrite', s => s.put({ path: 'chapters/mobile_chapters.json', data: { updated: o.now(), chapters: local.map(stripChapterBlobs) }, t: o.now() })).catch(() => {});
+        const ur = await upload(['chapters'], 'mobile_chapters.json', blob, 'application/json');
+        let fid = null; try { fid = (await ur.json()).id || null; } catch (e) {}
+        // збережена копія списку — та, що щойно пішла в Drive: інакше щойно видалена глава поверталася б зі старої копії
+        await tx('docs', 'readwrite', s => s.put({ data: JSON.parse(payload), fileId: fid, t: o.now() }, 'chapters/mobile_chapters.json')).catch(() => {});
         for (const ch of local) {
           if (ch.syncState !== 'synced') {
             ch.syncState = 'synced';
@@ -619,13 +635,19 @@ function create(opts) {
   }
   async function listLocalChapters() {
     const local = await tx('chapters', 'readonly', s => s.getAll()).then(a => a || []);
+    const gone = await deletedChapterIds();
     const byId = new Map();
-    for (const c of local) byId.set(c.id, c);
+    let dropped = false;
+    for (const c of local) {
+      if (gone.has(c.id)) { dropped = true; await tx('chapters', 'readwrite', s => s.delete(c.id)).catch(() => {}); continue; }  // видалили на ПК
+      byId.set(c.id, c);
+    }
     if (sessionStatus() === 'ok' && st.online) {
       try {
         const r = await readJson('chapters/mobile_chapters.json', { ttl: 45000 });
         const remote = r && r.data && Array.isArray(r.data.chapters) ? r.data.chapters : [];
         for (const rc of remote) {
+          if (gone.has(rc.id)) continue;
           const lc = byId.get(rc.id);
           if (!lc || ((rc.updated || rc.created || 0) > (lc.updated || lc.created || 0) && lc.syncState !== 'pending')) {
             const merged = Object.assign({}, rc, { source: 'local', syncState: 'synced' });
@@ -635,6 +657,7 @@ function create(opts) {
         }
       } catch (e) {}
     }
+    if (dropped) syncChaptersToDrive().catch(() => {});  // список у Drive — без видалених глав
     return Array.from(byId.values()).sort((x, y) => (y.created || 0) - (x.created || 0));
   }
   async function saveLocalChapter(ch) {
