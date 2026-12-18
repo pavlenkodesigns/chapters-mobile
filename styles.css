@@ -3246,3 +3246,26 @@ body.sheet-open {
 .ch-reader-pub.ch-theme-paper .ch-pub-post a {
   color: #7c5832;
 }
+
+/* ---------- Повна версія глави (збирає програма на ПК) ---------- */
+.ch-full {
+  display: grid;
+  gap: 3px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--s2);
+}
+.ch-full[hidden] { display: none; }
+.ch-full .ch-full-t { font-size: 13.5px; font-weight: 600; line-height: 1.3; letter-spacing: 0; color: var(--t); }
+.ch-full .ch-full-n { font-size: 12.5px; line-height: 1.4; color: var(--t2); }
+.ch-full.ok .ch-full-t { color: var(--ok); }
+.ch-full.wait .ch-full-t, .ch-full.busy .ch-full-t { color: var(--warn); }
+.ch-full.err .ch-full-t { color: var(--bad); }
+.ch-full.busy .ch-full-t::before {
+  content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%;
+  background: currentColor; vertical-align: 1px; animation: chFullPulse 1.2s ease-in-out infinite;
+}
+@keyframes chFullPulse { 50% { opacity: 0.25; } }
+.ch-full .ch-full-retry { justify-self: start; margin: 4px 0 0 -6px; font-size: 13px; color: var(--t); }
+.ch-full-wiz { margin: 14px 16px 0; }

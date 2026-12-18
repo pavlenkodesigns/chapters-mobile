@@ -569,6 +569,14 @@ function create(opts) {
     } catch (e) {}
     return [];
   }
+  /* стан повних версій глав, які збирає програма на ПК (цей файл пише тільки ПК): { id глави: {rev, state, ...} } */
+  async function getChapterBuilds(opt) {
+    try {
+      const r = await readJson('chapters/builds.json', { ttl: 20000, force: !!(opt && opt.force) });
+      const b = r && r.data && r.data.builds;
+      return b && typeof b === 'object' ? b : {};
+    } catch (e) { return {}; }
+  }
   const stripChapterBlobs = ch => {
     const clean = Object.assign({}, ch);
     clean.days = (ch.days || []).map(d => ({
@@ -800,7 +808,7 @@ function create(opts) {
 
   return {
     init, signIn, resume, signOut, refresh, flush, retryFailed, retryOp, dropOp, getQuota: () => st.quota, refreshQuota, MAX_FILE,
-    getDay, listMonth, listDates, search, searchArchive, listChapters, listLocalChapters, saveLocalChapter, deleteLocalChapter, syncChapters: syncChaptersToDrive, getMedia, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps,
+    getDay, listMonth, listDates, search, searchArchive, listChapters, listLocalChapters, getChapterBuilds, saveLocalChapter, deleteLocalChapter, syncChapters: syncChaptersToDrive, getMedia, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps,
     onChange: f => { subs.add(f); return () => subs.delete(f); }, state: snapshot,
     isSignedIn: () => sessionStatus() === 'ok', hasSession: () => !!sess.token, setOnline: v => set({ online: !!v }),
     getManifest: () => readJson('manifest.json', { ttl: 3600000 }).then(r => r.data),

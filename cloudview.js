@@ -929,6 +929,40 @@ function mount(a) {
     return s.join(' · ');
   };
 
+  /* Повна версія глави. Оригінали довгих відео лежать лише на комп’ютері, тож главу з ними збирає програма на ПК:
+     телефон кладе в главу запит full = {rev, videos}, ПК пише стан у chapters/builds.json. */
+  const chPcOnlyVideos = days => (days || []).reduce((s, d) => s + (d.entries || []).reduce((t, e) => t + (e.media || []).filter(m => m && m.kind === 'video' && !m.full).length, 0), 0);
+  const chFmtSize = n => n >= 1e8 ? `${(n / 1e9).toFixed(1).replace('.', ',')} ГБ` : `${Math.max(1, Math.round(n / 1e6))} МБ`;
+  const chOrigText = n => n === 1 ? 'Оригінал 1 відео є лише на комп’ютері.' : `Оригінали ${n} відео є лише на комп’ютері.`;
+  const chFullState = (ch, builds) => {
+    if (!ch || !ch.full || !ch.full.rev) return null;
+    const b = builds && builds[ch.id];
+    if (b && b.rev === ch.full.rev) {
+      if (b.state === 'done') return { cls: 'ok', final: true, text: `Повна версія готова · ${chFmtSize(b.size || 0)}`,
+        note: 'Лежить на комп’ютері, у папці Chapters поруч із програмою.' + (b.missing ? ` Не знайдено на комп’ютері файлів: ${b.missing}.` : '') };
+      if (b.state === 'building') return { cls: 'busy', text: 'Повна версія: комп’ютер збирає…', note: 'Не вимикайте комп’ютер, поки збирання не закінчиться.' };
+      if (b.state === 'waiting') return { cls: 'wait', text: 'Повна версія: чекає файли з телефона', note: 'Комп’ютер збере її, щойно отримає нові файли з цього телефона.' };
+      if (b.state === 'error') {
+        const msg = String(b.msg || '').trim();
+        return { cls: 'err', final: true, retry: true, text: 'Повну версію не вдалося зібрати', note: msg ? msg.charAt(0).toUpperCase() + msg.slice(1) : '' };
+      }
+    }
+    if (ch.syncState && ch.syncState !== 'synced') return { cls: 'wait', text: 'Повна версія: чекає синхронізації з Google Drive', note: 'Глава ще не потрапила в Google Drive. Перевірте інтернет.' };
+    return { cls: 'wait', text: 'Повна версія: чекає, поки увімкнеться комп’ютер',
+      note: `${chOrigText(ch.full.videos || 0)} Коли на комп’ютері буде відкрита програма Chapters, вона сама збере повну версію.` };
+  };
+  const chPaintFull = (el, ch, builds, onRetry) => {
+    const s = chFullState(ch, builds);
+    el.textContent = '';
+    el.hidden = !s;
+    if (!s) return;
+    el.className = 'ch-full ' + s.cls;
+    el.dataset.final = s.final ? '1' : '';
+    el.append(h('b', { class: 'ch-full-t', text: s.text }));
+    if (s.note) el.append(h('small', { class: 'ch-full-n', text: s.note }));
+    if (s.retry && onRetry) el.append(h('button', { class: 'link ch-full-retry', type: 'button', text: 'Спробувати ще раз', onclick: onRetry }));
+  };
+
   const MAX_EMBED_SINGLE = 20 * 1024 * 1024;
   const MAX_EMBED_TOTAL  = 45 * 1024 * 1024;
 
@@ -1628,6 +1662,7 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
           if (state.saving) return;
           state.saving = true; updateChrome();
           try {
+            const nv = chPcOnlyVideos(filtered.days);
             const ch = {
               id: existing ? existing.id : ('ch-' + Date.now()),
               title: state.title.trim(),
@@ -1643,6 +1678,7 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
               coverFocus: { x: state.coverFocus.x, y: state.coverFocus.y },
               count: filtered.count,
               days: filtered.days,
+              full: nv ? { rev: Date.now(), videos: nv } : null, // запит до ПК: зібрати главу з оригіналами відео
               created: existing ? existing.created : Date.now(),
               source: 'local'
             };
@@ -1880,6 +1916,10 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
         count: filtered.count,
         days: filtered.days
       };
+      const nv = chPcOnlyVideos(filtered.days);
+      if (nv) body.append(h('div', { class: 'ch-full ch-full-wiz wait' },
+        h('b', { class: 'ch-full-t', text: 'Повна версія збереться на комп’ютері' }),
+        h('small', { class: 'ch-full-n', text: `${chOrigText(nv)} Коли на комп’ютері буде відкрита програма Chapters, вона сама збере повну версію з оригіналами. Тут, у списку глав, буде видно, коли вона готова.` })));
       body.append(h('div', { class: 'ch-wiz-preview-wrap' }, buildChapterReader(draft)));
     };
 
@@ -1894,9 +1934,12 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
     renderStep();
   }
 
+  let chFullTimer = 0;
   async function drawChapters() {
+    clearTimeout(chFullTimer);
     a.chaptersRoot.textContent = '';
-    const [cloudList, localList] = await Promise.all([cloud.listChapters(), cloud.listLocalChapters()]);
+    const [cloudList, localList, builds] = await Promise.all([cloud.listChapters(), cloud.listLocalChapters(),
+      cloud.getChapterBuilds ? cloud.getChapterBuilds() : Promise.resolve({})]);
     const all = cloudList.concat(localList);
     a.chaptersRoot.append(
       h('div', { class: 'ch-top' },
@@ -1909,7 +1952,19 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
       return;
     }
     const grid = h('div', { class: 'ch-grid' });
+    const fulls = [];
     all.forEach(ch => {
+      let fullEl = null;
+      if (ch.source !== 'cloud' && ch.full) {
+        fullEl = h('div', { class: 'ch-full' });
+        const retry = async () => {
+          fullEl.querySelectorAll('button').forEach(b => { b.disabled = true; });
+          await cloud.saveLocalChapter(Object.assign({}, ch, { full: { rev: Date.now(), videos: ch.full.videos || chPcOnlyVideos(ch.days) } }));
+          drawChapters();
+        };
+        chPaintFull(fullEl, ch, builds, retry);
+        fulls.push([fullEl, ch, retry]);
+      }
       const cov = h('div', { class: 'ch-cover' + (ch.coverPath ? ' has' : ''), onclick: () => viewChapter(ch) },
         h('span', { text: ch.period || '' })
       );
@@ -1927,9 +1982,23 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
         );
       }
       const syncTxt = ch.source === 'cloud' ? 'Google Drive' : (ch.syncState === 'synced' ? 'Синхронізовано з Drive' : (ch.syncState === 'quota_full' ? 'Диск переповнено (локально)' : 'Очікує синхронізації'));
-      grid.append(h('article', { class: 'ch-card' }, cov, h('div', { class: 'ch-body' }, h('b', { text: ch.title }), ch.subtitle ? h('small', { text: ch.subtitle }) : null, h('small', { text: `Записів: ${ch.count || (ch.days ? ch.days.reduce((s, d) => s + d.entries.length, 0) : 0)}` }), h('small', { class: 'ch-sync-badge', text: syncTxt }), acts)));
+      grid.append(h('article', { class: 'ch-card' }, cov, h('div', { class: 'ch-body' }, h('b', { text: ch.title }), ch.subtitle ? h('small', { text: ch.subtitle }) : null, h('small', { text: `Записів: ${ch.count || (ch.days ? ch.days.reduce((s, d) => s + d.entries.length, 0) : 0)}` }), h('small', { class: 'ch-sync-badge', text: syncTxt }), fullEl, acts)));
     });
     a.chaptersRoot.append(grid);
+    // поки якась повна версія ще в дорозі, раз на 30 секунд перевіряємо стан від ПК (лише коли список глав на екрані)
+    const pending = () => fulls.some(([el]) => !el.hidden && el.dataset.final !== '1');
+    const poll = () => {
+      chFullTimer = setTimeout(async () => {
+        if (!fulls.length || !fulls[0][0].isConnected) return;
+        if (document.visibilityState === 'visible' && a.chaptersRoot.offsetParent !== null) {
+          const nb = await cloud.getChapterBuilds({ force: true });
+          if (!fulls[0][0].isConnected) return;
+          fulls.forEach(([el, ch, retry]) => chPaintFull(el, ch, nb, retry));
+        }
+        if (pending()) poll();
+      }, 30000);
+    };
+    if (pending()) poll();
   }
 
   /* ---------- Pull-to-refresh на Хронології ---------- */
