@@ -552,6 +552,23 @@ function mount(a) {
           img.src = u; img.classList.remove('ph');
           img.onclick = () => openLightbox(u, capText, m.full);
         }).catch(() => img.replaceWith(h('div', { class: 'cnote', text: 'Превʼю недоступне' })));
+      } else if (isPoster(m.poster)) {
+        // фото, якого ПК ще не обробив, з іншого пристрою (2.5.0): маленька копія від телефона, оригінал на весь екран — із Google Drive
+        const orig = m.transit ? () => transitMedia(m, e, pm => pm.full || pm.view, { noCache: true }) : null;
+        wrap.append(h('img', { alt: m.title || '', src: m.poster, onclick: () => openLightbox(m.poster, capText, orig) }));
+      } else if (m.transit) {
+        // такий самий запис, але від старої версії, без маленької копії: оригінал качаємо лише на дотик, щоб не тягнути мегабайти
+        const btn = h('button', { class: 'cnote cphoto', type: 'button', text: 'Фото · натисніть, щоб відкрити' });
+        btn.onclick = () => {
+          if (btn.disabled) return;
+          btn.disabled = true; btn.textContent = 'Фото · завантажую…';
+          transitMedia(m, e, pm => pm.view || pm.full, { noCache: true }).then(b => {
+            const u = keep(URL.createObjectURL(b));
+            btn.replaceWith(h('img', { alt: m.title || '', src: u, onclick: () => openLightbox(u, capText) }));
+            openLightbox(u, capText);
+          }).catch(() => { btn.disabled = false; btn.textContent = 'Фото не завантажилось · спробувати ще раз'; });
+        };
+        wrap.append(btn);
       } else {
         wrap.append(h('div', { class: 'cnote', text: 'Фото: ' + (m.name || '') }));
       }
@@ -651,6 +668,9 @@ function mount(a) {
   const TL_SNAP_KEY = 'cs_tl_snap_v1';
   let tlDates = [], tlCursor = 0, tlBusy = false, tlLastY = null, tlLastM = null, tlObs = null;
   let tlLoaded = false, tlDirty = false, tlSig = '';
+  // кожне перемальовування Хронології має свій номер: якщо поки воно чекало на дані, почалося новіше, старе нічого
+  // не малює. Інакше два оновлення одночасно (наприклад, свайп униз і записи з іншого пристрою) дублювали дні (2.5.0)
+  let tlGen = 0, tlDrawing = 0;
   const TL_BATCH = 7;
 
   function makeDaySection(dateStr, entries) {
@@ -704,12 +724,13 @@ function mount(a) {
   async function loadMoreTimeline() {
     if (tlBusy || tlCursor >= tlDates.length) return;
     tlBusy = true;
-    const sent = a.timeline.querySelector('#tl-sentinel');
+    const sent = a.timeline.querySelector('#tl-sentinel'), gen = tlGen;
     if (sent) { sent.hidden = false; }
     try {
       const slice = tlDates.slice(tlCursor, tlCursor + TL_BATCH);
       tlCursor += slice.length;
       const results = await Promise.all(slice.map(item => cloud.getDay(item.date).catch(() => ({ date: item.date, entries: [] }))));
+      if (gen !== tlGen) return;  // Хронологію тим часом перемалювали
       const frag = document.createDocumentFragment();
       results.forEach((d, idx) => {
         const visible = (d.entries || []).filter(e => !isDeletedLocal(e.id));
@@ -734,6 +755,10 @@ function mount(a) {
   }
 
   async function drawTimeline(force) {
+    const gen = ++tlGen; tlDrawing++;
+    try { await drawTimelineNow(force, gen); } finally { tlDrawing--; }
+  }
+  async function drawTimelineNow(force, gen) {
     if (tlObs) { tlObs.disconnect(); tlObs = null; }
     const snap = !force && !tlLoaded ? readTlSnap() : null;
     if (snap && snap.dates && snap.dates.length && snap.days && snap.days.length) {
@@ -759,6 +784,7 @@ function mount(a) {
     const initLoader = h('div', { class: 'tl-loader' }, h('span', { class: 'spinner', 'aria-label': 'Завантаження' }));
     a.timeline.append(initLoader);
     const ld = await cloud.listDates({ force });
+    if (gen !== tlGen) return;  // почалося новіше перемальовування
     initLoader.remove();
     tlDates = ld.dates || [];
     if (!tlDates.length) {
@@ -768,6 +794,7 @@ function mount(a) {
     }
     const firstSlice = tlDates.slice(0, TL_BATCH);
     const firstDocs = await Promise.all(firstSlice.map(item => cloud.getDay(item.date, { force }).catch(() => ({ date: item.date, entries: [] }))));
+    if (gen !== tlGen) return;
     tlCursor = firstSlice.length;
     firstDocs.forEach((d, idx) => {
       const visible = (d.entries || []).filter(e => !isDeletedLocal(e.id));
@@ -779,20 +806,25 @@ function mount(a) {
     mountSentinel();
   }
 
-  let quietBusy = false;
+  let quietBusy = false, quietAgain = false;
   async function syncTimelineQuiet(force) {
-    if (quietBusy || !tlLoaded) return;
+    if (!tlLoaded) return;
+    if (quietBusy) { quietAgain = true; return; }  // попросили, поки йде попереднє: повторимо, щойно воно скінчиться
     quietBusy = true;
+    const gen = tlGen;
     try {
       const ld = await cloud.listDates({ force: !!force });
       const freshDates = ld.dates || [];
       if (!freshDates.length) return;
       const firstSlice = freshDates.slice(0, TL_BATCH);
       const firstDocs = await Promise.all(firstSlice.map(item => cloud.getDay(item.date, { force: !!force }).catch(() => ({ date: item.date, entries: [] }))));
+      // поки чекали на дані, Хронологію почали перемальовувати повністю: вона й покаже свіже
+      if (gen !== tlGen || tlDrawing) return;
       const newSig = snapSig(freshDates, firstDocs);
       const mapped = firstDocs.map((d, idx) => ({ date: firstSlice[idx].date, entries: d.entries || [] }));
       saveTlSnap(freshDates, mapped);
       if (newSig !== tlSig) {
+        tlGen++;  // а якщо в цей час чекає старіше підвантаження, хай не дописує свої дні
         if (tlObs) { tlObs.disconnect(); tlObs = null; }
         freeUrls();
         a.timeline.textContent = '';
@@ -809,6 +841,7 @@ function mount(a) {
       }
     } finally {
       quietBusy = false;
+      if (quietAgain) { quietAgain = false; syncTimelineQuiet(false); }
     }
   }
 
@@ -1081,6 +1114,15 @@ function mount(a) {
           if (m.kind === 'image') {
             const p = m.view || m.thumb;
             if (p) blob = await cloud.getMedia(p);
+            else if (m.transit && e) {
+              // фото з телефона, якого ПК ще не обробив, на іншому пристрої (2.5.0): оригінал із Google Drive, у файл — копія до 1280 точок
+              const orig = await transitMedia(m, e, pm => pm.view || pm.full, { noCache: true }).catch(() => null);
+              blob = orig && orig.size > 400 * 1024 && cloud.shrinkPhoto ? await cloud.shrinkPhoto(orig).catch(() => orig) : orig;
+              if (!blob && isPoster(m.poster)) {
+                totalBytes += Math.round(m.poster.length * 0.75);  // не вдалося завантажити: хоча б маленька копія з запису
+                return { dataUrl: m.poster, usedThumbOnly: true, size: 0 };
+              }
+            }
           } else if (m.kind === 'video') {
             const vp = m.full || (m.view && /\.(mp4|mov|webm|m4v|ogv)(\?|$)/i.test(m.view) ? m.view : '');
             if (vp) {
@@ -1189,7 +1231,7 @@ function mount(a) {
           for (const m of ms) {
             const lbl = m.name || m.title || m.kind || 'файл';
             if (m.kind === 'image') {
-              const r = await loadAndEmbed(m, lbl, false);
+              const r = await loadAndEmbed(m, lbl, false, e);
               if (r) imgs.push(r.dataUrl);
             } else if (m.kind === 'audio') {
               const r = await loadAndEmbed(m, lbl, false, e);
@@ -1224,7 +1266,7 @@ function mount(a) {
           const cap = e.caption || m.title || '';
           const isCircle = m.kind === 'video' && (/circle|video_note/i.test(m.name || '') || e.kind === 'video_note');
           if (m.kind === 'image') {
-            const r = await loadAndEmbed(m, lbl, false);
+            const r = await loadAndEmbed(m, lbl, false, e);
             if (r) {
               const ar = (m.w && m.h) ? Math.max(0.35, Math.min(3.2, m.w / m.h)) : 1.5;
               gal.push({ src: r.dataUrl, ar, cap });
@@ -1868,7 +1910,11 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
               const im = h('img', { alt: '', loading: 'lazy' });
               cloud.getMedia(srcPath).then(b => { im.src = keep(URL.createObjectURL(b)); }).catch(() => {});
               tile.append(im);
-            } else if (m.kind === 'video') tile.append(h('span', { class: 'ch-wiz-vbadge', text: /^circle_/i.test(m.name || m.view || '') ? '● Кружок' : '▶ Відео' }));
+            } else if (m.kind === 'image' && (m.blob || isPoster(m.poster))) {
+              // фото, якого ПК ще не обробив: копія в телефоні або маленька копія з запису
+              tile.append(h('img', { alt: '', src: m.blob ? keep(URL.createObjectURL(m.blob)) : m.poster }));
+            } else if (m.kind === 'image') tile.append(h('span', { class: 'ch-wiz-vbadge', text: 'Фото' }));
+            else if (m.kind === 'video') tile.append(h('span', { class: 'ch-wiz-vbadge', text: /^circle_/i.test(m.name || m.view || '') ? '● Кружок' : '▶ Відео' }));
             else tile.append(h('span', { class: 'ch-wiz-vbadge', text: '♪ Аудіо' }));
             tile.append(h('span', { class: 'ch-wiz-check', text: on ? '✓' : '' }));
             grid.append(tile);

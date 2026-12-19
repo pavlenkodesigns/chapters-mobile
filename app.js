@@ -1,6 +1,6 @@
 'use strict';
 /* Chapters (мобільний): повноцінний клієнт архіву + надійна черга відправки (Google Drive та Telegram). */
-const VERSION = '2.4.2';
+const VERSION = '2.5.0';
 const CFG = window.CHAPTERS_CONFIG || {};
 const GW = String(CFG.gateway || '').replace(/\/+$/, '');
 const TG_MAX_FILE = 50 * 1024 * 1024;
@@ -1166,7 +1166,7 @@ function initCloud() {
     openComposer: d => openComposer('note', d),
     onOpenDay: () => showNav('arch')
   });
-  let prev = '', prevPending = -1;
+  let prev = '', prevPending = -1, prevRrev = -1;
   const apply = s => {
     const out = s.status === 'signed_out' || s.status === 'signing_in';
     $('#gate').hidden = !out;
@@ -1188,8 +1188,9 @@ function initCloud() {
       $('#quotaline').hidden = true;
     }
     $('#crev').hidden = !(CLOUD.hasSession ? CLOUD.hasSession() : CLOUD.isSignedIn());
-    if (prevPending !== -1 && prevPending !== s.pending && cloudViewRef) (cloudViewRef.syncQuiet ? cloudViewRef.syncQuiet() : cloudViewRef.refresh());
-    prevPending = s.pending;
+    // змінилась черга або прийшли записи з іншого пристрою (inbox/ у Google Drive, 2.5.0): тихо оновлюємо архів
+    if (((prevPending !== -1 && prevPending !== s.pending) || (prevRrev !== -1 && prevRrev !== s.rrev)) && cloudViewRef) (cloudViewRef.syncQuiet ? cloudViewRef.syncQuiet() : cloudViewRef.refresh());
+    prevPending = s.pending; prevRrev = s.rrev || 0;
     render();
   };
   CLOUD.onChange(apply);

@@ -1,7 +1,8 @@
 /* Chapters (мобільний): провайдер Google Drive.
    Читає легке хмарне дзеркало, яке будує ПК (manifest.json, calendar.json, days/…, search/…, media/…),
    і надсилає нові записи та зміни в inbox/ (оригінали фото й файлів у transit/). У days/, search/ і calendar.json телефон НІКОЛИ не пише:
-   їх збирає лише ПК, тож гонок запису немає. Доступ: scope drive.file. Без власного сервера.
+   їх збирає лише ПК, тож гонок запису немає. Записи з inbox/, яких ПК ще не зібрав, телефон теж читає (2.5.0): так їх видно
+   на будь-якому пристрої. Доступ: scope drive.file. Без власного сервера.
    Підключення: window.GoogleDriveProvider.create({clientId, redirectUri}) -> об’єкт провайдера (див. return у кінці). */
 (function (root) {
 'use strict';
@@ -128,7 +129,8 @@ function create(opts) {
   const saveSess = () => lsSet(SKEY, JSON.stringify(sess));
   const PCKEY = 'cs_pc';  // чи підключалась уже програма на ПК до цього Drive: '1' так, '0' ще ні (немає manifest.json)
   const st = { status: 'signed_out', email: '', online: true, error: null, folder: 'unknown', syncedAt: 0, pending: 0, failed: 0, busy: false, quota: null,
-    pc: lsGet(PCKEY) === '1' ? true : lsGet(PCKEY) === '0' ? false : null };
+    pc: lsGet(PCKEY) === '1' ? true : lsGet(PCKEY) === '0' ? false : null,
+    rrev: 0 };  // rrev росте, коли змінився список записів з inbox/ від інших пристроїв: тоді екран оновлюється
   const subs = new Set();
   const snapshot = () => Object.assign({}, st);
   const emit = () => subs.forEach(f => { try { f(snapshot()); } catch (e) {} });
@@ -245,8 +247,9 @@ function create(opts) {
   async function signOut(a) {
     a = a || {};
     if (a.revoke && sess.token) { try { await o.fetch('https://oauth2.googleapis.com/revoke?' + qs({ token: sess.token }), { method: 'POST' }); } catch (e) {} }
-    sess = {}; saveSess(); lsDel('cs_gd_state'); lsDel(PCKEY); dirs = {}; rootP = null;
+    sess = {}; saveSess(); lsDel('cs_gd_state'); lsDel(PCKEY); dirs = {}; rootP = null; rIdxP = null; rGen++;
     await Promise.all([tx('docs', 'readwrite', s => s.clear()), tx('blobs', 'readwrite', s => s.clear()), tx('kv', 'readwrite', s => s.clear())]).catch(() => {});
+    rIdxP = null;  // ще раз: поки чистили базу, хтось міг прочитати старий список
     set({ status: 'signed_out', email: '', error: null, folder: 'unknown', syncedAt: 0, quota: null, pc: null });
   }
 
@@ -488,6 +491,128 @@ function create(opts) {
     return [...by.values()].sort((a, b) => (a.time + a.id).localeCompare(b.time + b.id));
   }
 
+  /* --- записи з inbox/ у Google Drive, яких ще не зібрав ПК (2.5.0) ---
+     Раніше телефон показував лише власну чергу (ops). На другому телефоні, планшеті чи після очищення Safari записи,
+     які ПК ще не забрав, зникали з екрана, хоча в Google Drive вони цілі. Тепер телефон читає й самі дії з inbox/.
+     Кожен файл inbox/<opid>.json — одна дія. Після відправки вона не змінюється, тож качаємо її один раз.
+     Легкий список (без картинок) лежить у kv 'rops', повна дія з обкладинками й копіями фото — у docs під ключем 'rop:<opid>'.
+     Свої дії не качаємо: вони є в черзі телефона. Коли ПК обробив дію, він прибирає файл з inbox/, а запис з'являється
+     в days/: тоді забуваємо дію й ми. Збій тут не заважає решті оновлення. */
+  const OPS = ['add', 'edit', 'delete', 'move'], KINDS = ['note', 'post', 'image', 'video', 'audio', 'file'];
+  const isDay = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+  const okPoster = u => typeof u === 'string' && u.length <= 300000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(u);
+  const okId = v => typeof v === 'string' && v.length > 0 && v.length <= 120;
+  // дія з Drive: беремо лише відомі поля потрібного вигляду (файл міг зіпсуватися або бути не нашим)
+  function cleanRemote(p, opid) {
+    if (!p || typeof p !== 'object' || p.opid !== opid || !OPS.includes(p.op) || !okId(p.id) || !isDay(p.date)) return null;
+    if (p.op === 'move' && !isDay(p.to)) return null;
+    if (p.op === 'add' && !KINDS.includes(p.kind)) return null;
+    const s = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
+    const c = { op: p.op, opid, id: p.id, date: p.date, updated_at: s(p.updated_at, 40), device: s(p.device, 60) };
+    if (KINDS.includes(p.kind)) c.kind = p.kind;
+    if (typeof p.text === 'string') c.text = p.text.slice(0, 20000);
+    if (typeof p.caption === 'string') c.caption = p.caption.slice(0, 5000);
+    if ('private' in p) c.private = !!p.private;
+    if (p.op === 'move') c.to = p.to;
+    if (p.op === 'add') {
+      c.time = /^\d{2}:\d{2}:\d{2}$/.test(p.time) ? p.time : '00:00:00';
+      c.media = (Array.isArray(p.media) ? p.media : []).filter(m => m && typeof m === 'object' && okId(m.id)).slice(0, 100).map(m => {
+        const x = { id: m.id, name: s(m.name, 300), size: Math.max(0, +m.size || 0), title: s(m.title, 200) };
+        if (typeof m.transit === 'string' && /^transit\/[^/\\]+$/.test(m.transit)) x.transit = m.transit;
+        if (okPoster(m.poster)) x.poster = m.poster;
+        return x;
+      });
+    }
+    return c;
+  }
+  // легка копія дії для списку: без картинок (pv — картинка є в повній дії)
+  const lightOp = p => p.op !== 'add' || !p.media.some(m => m.poster) ? p
+    : Object.assign({}, p, { media: p.media.map(m => { if (!m.poster) return m; const c = Object.assign({}, m); delete c.poster; c.pv = true; return c; }) });
+  // дія з inbox/ у тому ж вигляді, що й своя з черги: файли вже в transit/, копій у телефоні немає
+  const remoteX = p => ({ opid: p.opid, op: p, state: 'sent', created: Date.parse(p.updated_at) || 0, remote: true,
+    files: (p.media || []).map(m => ({ mid: m.id, name: m.name, kind: p.kind === 'post' ? classify(m.name) : p.kind, size: m.size, title: m.title, blob: null,
+      done: !!m.transit, transitName: m.transit ? m.transit.slice(8) : '' })) });
+  let rIdxP = null, rSync = null, rGen = 0;
+  const remoteIdx = () => rIdxP || (rIdxP = kvGet('rops').catch(() => null).then(v => new Map(Object.entries((v && v.ops) || {}))));
+  const fullRemote = async p => {
+    if (!(p.media || []).some(m => m.pv)) return p;
+    const c = await tx('docs', 'readonly', s => s.get('rop:' + p.opid)).catch(() => null);
+    return c && c.data ? c.data : p;
+  };
+  /* повертає { names: усі дії, що зараз лежать в inbox/ (і свої), listedAt: коли почали дивитися, gone: дії інших
+     пристроїв, які ПК уже забрав }; null — людина тим часом вийшла з Google */
+  function refreshRemote() {
+    if (rSync) return rSync;
+    const gen = rGen;
+    rSync = (async () => {
+      const listedAt = o.now();
+      const dir = await dirId(['inbox'], false);
+      const files = dir ? (await list(dir)).filter(f => /^[\w-]{6,80}\.json$/.test(f.name)) : [];
+      const names = new Set(files.map(f => f.name.slice(0, -5)));
+      const [idx, loc] = await Promise.all([remoteIdx(), allOps()]);
+      const mine = new Set(loc.map(x => x.opid)), next = new Map(), todo = [], full = [];
+      for (const f of files) {
+        const opid = f.name.slice(0, -5);
+        if (mine.has(opid)) continue;  // своя дія: вона вже є в черзі телефона
+        if (idx.has(opid)) next.set(opid, idx.get(opid)); else todo.push([opid, f.id]);
+      }
+      for (let i = 0; i < todo.length; i += 4) {  // нові дії — по 4 одночасно
+        await Promise.all(todo.slice(i, i + 4).map(async ([opid, fid]) => {
+          let raw;
+          try { raw = await (await gfetch(`${API}/files/${fid}?alt=media`)).text(); }
+          catch (e) { if (e && e.code && e.code !== 'notfound') throw e; return; }  // файл щойно прибрав ПК або обірвався зв’язок: наступного разу
+          let p = null; try { p = cleanRemote(JSON.parse(raw), opid); } catch (e) {}
+          if (!p) { next.set(opid, { opid, op: 'bad' }); return; }  // зіпсована або чужа дія: пропускаємо й більше не качаємо
+          const lite = lightOp(p); next.set(opid, lite); if (lite !== p) full.push(p);
+        }));
+      }
+      if (gen !== rGen) return null;  // людина тим часом вийшла з Google
+      const gone = [...idx.keys()].filter(k => !next.has(k)), info = { names, listedAt, gone: gone.map(k => idx.get(k)).filter(p => p && !names.has(p.opid)) };
+      if (!gone.length && !full.length && next.size === idx.size) return info;
+      for (const p of full) await tx('docs', 'readwrite', s => s.put({ data: p, t: o.now() }, 'rop:' + p.opid));
+      for (const k of gone) await tx('docs', 'readwrite', s => s.delete('rop:' + k)).catch(() => {});
+      await kvSet('rops', { v: 1, ops: Object.fromEntries(next) });
+      if (gen !== rGen) return null;
+      rIdxP = Promise.resolve(next); set({ rrev: st.rrev + 1 });
+      return info;
+    })().finally(() => { rSync = null; });
+    return rSync;
+  }
+  /* своя черга й дії з inbox/ від інших пристроїв, за часом. date — для показу дня: тоді «додати» цього дня й перенесені
+     сюди записи беремо повністю, з картинками */
+  async function opsAll(date) {
+    const [loc, idx] = await Promise.all([allOps(), remoteIdx()]);
+    if (!idx.size) return loc;
+    const mine = new Set(loc.map(x => x.opid)), rem = [];
+    const here = new Set(); if (date) for (const p of idx.values()) if (p.op === 'move' && p.to === date) here.add(p.id);
+    for (const p of idx.values()) {
+      if (mine.has(p.opid) || !OPS.includes(p.op)) continue;
+      rem.push(remoteX(date && p.op === 'add' && (p.date === date || here.has(p.id)) ? await fullRemote(p) : p));
+    }
+    return rem.length ? loc.concat(rem).sort((x, y) => x.created - y.created) : loc;
+  }
+  // запис, який інший пристрій переніс на цей день: беремо його з дії «додати» або з дня, який зібрав ПК
+  async function movedSnap(p, ops) {
+    const add = ops.find(y => y.op.op === 'add' && y.op.id === p.id);
+    if (add) return Object.assign(fromAdd(add), { date: p.to });
+    try {
+      const r = await readJson(dayPath(p.date), {}), e = ((r.data && r.data.entries) || []).find(z => z.id === p.id && !z.deleted);
+      return e ? Object.assign(normRemote(e), { date: p.to }) : null;
+    } catch (e) { return null; }
+  }
+  // записи, яких ще не зібрав ПК: де вони зараз і з яким текстом, з урахуванням правок, перенесень і видалень
+  function pendingView(ops) {
+    const ents = new Map(), moved = {};
+    for (const x of ops) {
+      const p = x.op;
+      if (p.op === 'add') ents.set(p.id, { id: p.id, date: p.date, text: p.text || '', caption: p.caption || '' });
+      else if (p.op === 'edit') { const e = ents.get(p.id); if (e) { if (p.text != null) e.text = p.text; if (p.caption != null) e.caption = p.caption; } }
+      else if (p.op === 'delete') ents.delete(p.id);
+      else if (p.op === 'move' && p.to) { const e = ents.get(p.id); if (e) e.date = p.to; else moved[p.to] = (moved[p.to] || 0) + 1; }
+    }
+    return { ents: [...ents.values()], moved };
+  }
+
   /* --- публічне читання --- */
   const dayPath = d => `days/${d.slice(0, 4)}/${d}.json`;
   const errInfo = e => e ? { code: e.code || 'error', msg: e.message } : null;
@@ -495,7 +620,9 @@ function create(opts) {
     let doc = null, stale = false, err = null;
     try { const r = await readJson(dayPath(date), a); doc = r.data; stale = !!r.stale; if (r.error) err = r.error; } catch (e) { err = e; }
     const remote = ((doc && doc.entries) || []).filter(e => !e.deleted).map(normRemote);
-    return { date, entries: overlay(remote, await allOps(), date), stale, error: errInfo(err) };
+    const ops = await opsAll(date);
+    for (const x of ops) if (x.remote && x.op.op === 'move' && x.op.to === date && !x.snap) x.snap = await movedSnap(x.op, ops);
+    return { date, entries: overlay(remote, ops, date), stale, error: errInfo(err) };
   }
   /* запис уже обробив ПК, і файлу в transit/ більше немає: беремо медіа з дня, який зібрав ПК (id медіа ПК лишає той самий) */
   async function processedMedia(date, entryId, mediaId) {
@@ -508,13 +635,14 @@ function create(opts) {
     try { const r = await readJson('calendar.json', a); cal = r.data || {}; if (r.error) err = r.error; } catch (e) { err = e; }
     const pre = `${y}-${pad(m)}-`, out = {};
     for (const d of Object.keys(cal)) if (d.startsWith(pre) && cal[d] > 0) out[+d.slice(8)] = cal[d];
-    for (const x of await allOps()) if (x.op.op === 'add' && x.op.date.startsWith(pre)) out[+x.op.date.slice(8)] = (out[+x.op.date.slice(8)] || 0) + 1;
+    const { ents, moved } = pendingView(await opsAll()), add = (d, n) => { if (d.startsWith(pre)) out[+d.slice(8)] = (out[+d.slice(8)] || 0) + n; };
+    ents.forEach(e => add(e.date, 1)); Object.keys(moved).forEach(d => add(d, moved[d]));
     return { days: out, error: errInfo(err) };
   }
   const norm = s => String(s || '').toLowerCase();
   async function search(q) {
     const terms = norm(q).split(/\s+/).filter(Boolean); if (!terms.length) return { results: [], error: null };
-    const ops = await allOps(); let years = new Set(), err = null;
+    const ops = await opsAll(); let years = new Set(), err = null;
     try { Object.keys((await readJson('calendar.json', {})).data || {}).forEach(d => years.add(d.slice(0, 4))); } catch (e) { err = e; }
     ops.forEach(x => years.add(x.op.date.slice(0, 4)));
     const res = [], snip = (t, w) => { const i = norm(t).indexOf(w); return t.slice(Math.max(0, i - 30), i + 90).replace(/\s+/g, ' '); };
@@ -522,7 +650,7 @@ function create(opts) {
       try { const r = await readJson(`search/${y}.json`, { ttl: 600000 }); for (const it of ((r.data || {}).items || [])) if (terms.every(t => norm(it.t).includes(t))) res.push({ id: it.id, date: it.d, snippet: snip(it.t, terms[0]) }); }
       catch (e) { err = err || e; }
     }
-    for (const x of ops) { const p = x.op, t = (p.text || '') + ' ' + (p.caption || ''); if (p.op === 'add' && terms.every(w => norm(t).includes(w))) res.push({ id: p.id, date: p.date, snippet: snip(t, terms[0]), pending: true }); }
+    for (const e of pendingView(ops).ents) { const t = e.text + ' ' + e.caption; if (terms.every(w => norm(t).includes(w))) res.push({ id: e.id, date: e.date, snippet: snip(t, terms[0]), pending: true }); }
     res.sort((a, b) => b.date.localeCompare(a.date)); return { results: res.slice(0, 200), error: errInfo(err) };
   }
   async function listDates(a) {
@@ -530,11 +658,9 @@ function create(opts) {
     try { const r = await readJson('calendar.json', a); cal = r.data || {}; stale = !!r.stale; if (r.error) err = r.error; } catch (e) { err = e; }
     const map = {};
     for (const d of Object.keys(cal)) if (cal[d] > 0) map[d] = cal[d];
-    for (const x of await allOps()) {
-      const p = x.op;
-      if (p.op === 'add') map[p.date] = (map[p.date] || 0) + 1;
-      else if (p.op === 'move' && p.to) map[p.to] = (map[p.to] || 0) + 1;
-    }
+    const { ents, moved } = pendingView(await opsAll());  // і своя черга, і записи з inbox/ від інших пристроїв
+    ents.forEach(e => { map[e.date] = (map[e.date] || 0) + 1; });
+    Object.keys(moved).forEach(d => { map[d] = (map[d] || 0) + moved[d]; });
     const dates = Object.keys(map).sort((x, y) => y.localeCompare(x)).map(d => ({ date: d, count: map[d] }));
     return { dates, stale, error: errInfo(err) };
   }
@@ -739,19 +865,59 @@ function create(opts) {
   const AGED = 'ПК не обробив запис за 45 днів.';
   const isAged = x => x.state === 'failed' && !!x.sentAt && (!!x.aged || x.error === AGED);
   async function refreshAcks() {
-    const sent = (await allOps()).filter(x => x.state === 'sent' || isAged(x)); if (!sent.length) return;
+    const all = await allOps(), sent = all.filter(x => x.state === 'sent' || isAged(x)); if (!sent.length) return;
     const dates = new Set(); sent.forEach(x => { dates.add(x.op.date); if (x.op.to) dates.add(x.op.to); });
     const docs = {};
     for (const d of dates) { try { const r = await readJson(dayPath(d), { force: true }); if (r.stale) return; docs[d] = r.data; } catch (e) { return; } }
     const since = await pcSince(); if (since == null) return;
-    for (const x of sent) {
-      if (acked(x.op, docs)) { await delOp(x.opid); continue; }
-      // 45 днів рахуємо від відправки, але не раніше, ніж ПК уперше підключився: до того запис чекає на ПК скільки завгодно
-      const late = since > 0 && !!x.sentAt && o.now() - Math.max(x.sentAt, since) > 45 * DAY;
+    const open = new Set();  // записи, у яких є ще не підтверджена дія (2.5.0)
+    for (const x of all) {
+      if (!(x.state === 'sent' || isAged(x))) { open.add(x.op.id); continue; }
+      // видалення й перенесення не підтверджуємо, поки не підтверджена попередня дія з тим самим записом: «запису немає
+      // в дні» буває й тоді, коли ПК його ще не створив. Коли ПК забере обидві дії, їх разом прибере ackProcessed
+      if (acked(x.op, docs) && !((x.op.op === 'delete' || x.op.op === 'move') && open.has(x.op.id))) { await delOp(x.opid); continue; }
+      open.add(x.op.id);
+      // 45 днів рахуємо від відправки, але не раніше, ніж ПК уперше підключився: до того запис чекає на ПК скільки завгодно.
+      // Дію, яку ПК уже забрав з inbox/ (goneAt), не вважаємо простроченою: про неї дбає ackProcessed
+      const late = since > 0 && !!x.sentAt && !x.goneAt && o.now() - Math.max(x.sentAt, since) > 45 * DAY;
       if (late && x.state === 'sent') { x.state = 'failed'; x.aged = true; x.error = AGED; await putOp(x); }
       else if (!late && x.state === 'failed') { x.state = 'sent'; x.aged = false; x.error = ''; await putOp(x); }  // помилку поставила стара версія, поки ПК ще не було
     }
     await countOps();
+  }
+  /* Дія вже оброблена ПК (її файлу немає в inbox/), а в днях її не видно (2.5.0). Так буває, коли запис потім видалили
+     або перенесли, на цьому чи на іншому пристрої, і ПК застосував обидві дії разом. Без цього стара дія лишалася б у черзі:
+     видалений запис повертався б на екран, а через 45 днів з’являлася б хибна помилка. Прибираємо таку дію, коли:
+     • ПК обробив видалення цього запису (своє чи з іншого пристрою) або перенесення, і запис уже видно на новому дні;
+     • або ПК після того заново зібрав цей день (зміну помічаємо за підписом дня): тоді день уже показує, чим скінчилась
+       ця дія, навіть якщо ПК її не застосував (наприклад, на ПК запис змінили пізніше);
+     • або минуло 45 днів від відправки.
+     Якщо ПК забрав дію, але днів ще не оновив (наприклад, комп’ютер вимкнули посеред синхронізації), дія лишається */
+  async function ackProcessed(info) {
+    const { names, listedAt, gone } = info, all = await allOps();
+    const sentX = x => (x.state === 'sent' || isAged(x)) && !!x.sentAt && x.sentAt < listedAt;
+    const delIds = new Set(gone.filter(p => p.op === 'delete').map(p => p.id));
+    const movTo = new Map(gone.filter(p => p.op === 'move').map(p => [p.id, p.to]));
+    for (const x of all) if (sentX(x) && !names.has(x.opid)) { if (x.op.op === 'delete') delIds.add(x.op.id); else if (x.op.op === 'move') movTo.set(x.op.id, x.op.to); }
+    const docs = {}, day = async d => d in docs ? docs[d] : (docs[d] = await readJson(dayPath(d), { force: true }).then(r => r.stale ? undefined : r.data, () => undefined));
+    const live = (doc, id) => !!doc && (doc.entries || []).some(e => e.id === id && !e.deleted);
+    const sig = doc => doc ? (doc.entries || []).map(e => e.id + ':' + (e.updated_at || '') + ':' + (e.deleted ? 1 : 0)).join(',') : '-';
+    let changed = false;
+    for (const x of all) {
+      if (!sentX(x)) continue;
+      if (names.has(x.opid)) { if (x.goneAt) { x.goneAt = 0; x.goneSig = null; await putOp(x); } continue; }  // ще чекає в inbox/
+      const p = x.op;
+      let drop = delIds.has(p.id);
+      if (!drop && movTo.has(p.id)) drop = live(await day(movTo.get(p.id)), p.id);
+      if (!drop) {
+        const d = await day(p.op === 'move' ? p.to : p.date); if (d === undefined) continue;  // немає зв’язку: наступного разу
+        const s = sig(d);
+        if (!x.goneAt) { x.goneAt = o.now(); x.goneSig = s; await putOp(x); continue; }
+        drop = s !== x.goneSig || o.now() - x.sentAt > 45 * DAY;
+      }
+      if (drop) { await delOp(x.opid); changed = true; }
+    }
+    if (changed) await countOps();
   }
   let refreshing = null;
   function refresh() {  // оновити календар і підтвердження; викликати при відкритті й поверненні в застосунок
@@ -759,7 +925,9 @@ function create(opts) {
     refreshing = (async () => {
       if (sessionStatus() === 'signed_out') return;
       set({ busy: true });
-      try { const r = await readJson('calendar.json', { force: true }); await refreshAcks(); pcSince().catch(() => {}); refreshQuota().catch(() => {}); syncChaptersToDrive().catch(() => {}); slimSent(); set({ syncedAt: o.now(), error: null, folder: 'ok' }); return r.data; }
+      try { const r = await readJson('calendar.json', { force: true }); await refreshAcks();
+        const rinfo = await refreshRemote().catch(() => null); if (rinfo) await ackProcessed(rinfo).catch(() => {});
+        pcSince().catch(() => {}); refreshQuota().catch(() => {}); syncChaptersToDrive().catch(() => {}); slimSent(); set({ syncedAt: o.now(), error: null, folder: 'ok' }); return r.data; }
       catch (e) { setErr(e); throw e; } finally { set({ busy: false }); refreshing = null; }
     })();
     return refreshing;
@@ -836,6 +1004,7 @@ function create(opts) {
               await upload(['transit'], f.transitName, f.blob, f.mime || 'application/octet-stream', f, () => putOp(x));
               f.done = true; f.uploadUrl = null; await putOp(x);
             }
+            await addPreviews(x).catch(() => {});
             await upload(['inbox'], x.opid + '.json', new Blob([JSON.stringify(x.op)], { type: 'application/json' }), 'application/json');
             x.state = 'sent'; x.sentAt = o.now(); x.error = ''; x.files.forEach(f => { if (f.kind !== 'image') f.blob = null; }); await putOp(x);
           } catch (e) {
@@ -864,22 +1033,49 @@ function create(opts) {
      Так фото не займає місце в телефоні двічі (у «Фото» і в застосунку), навіть коли ПК ще немає.
      Те саме робимо й із фото, надісланими раніше (запускається після відправки та при оновленні). */
   const SLIM_SIDE = 1280, SLIM_MIN = 300 * 1024;
-  const shrinkImage = 'shrinkImage' in o ? o.shrinkImage : (o.doc && o.doc.createElement && root.Image && root.URL) ? blob => new Promise((res, rej) => {
+  // shrinkImage(фото, сторона, якість) → JPEG, у якого більша сторона не довша за side
+  const shrinkImage = 'shrinkImage' in o ? o.shrinkImage : (o.doc && o.doc.createElement && root.Image && root.URL) ? (blob, side, q) => new Promise((res, rej) => {
     const url = root.URL.createObjectURL(blob), img = new root.Image();
     const end = (fn, v) => { root.URL.revokeObjectURL(url); fn(v); };
     img.onload = () => {
       try {
-        const k = Math.min(1, SLIM_SIDE / Math.max(img.naturalWidth, img.naturalHeight)), c = o.doc.createElement('canvas');
+        const k = Math.min(1, (side || SLIM_SIDE) / Math.max(img.naturalWidth, img.naturalHeight)), c = o.doc.createElement('canvas');
         c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
         const g = c.getContext('2d');
         if (!/jpe?g/i.test(blob.type || '')) { g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); }  // прозоре тло PNG у JPEG стало б чорним
         g.drawImage(img, 0, 0, c.width, c.height);  // поворот фото (EXIF) браузер уже врахував
-        c.toBlob(b => b ? end(res, b) : end(rej, new Error('toBlob')), 'image/jpeg', 0.8);
+        c.toBlob(b => b ? end(res, b) : end(rej, new Error('toBlob')), 'image/jpeg', q || 0.8);
       } catch (e) { end(rej, e); }
     };
     img.onerror = () => end(rej, new Error('decode'));
     img.src = url;
   }) : null;
+
+  /* --- маленька копія фото для інших пристроїв (2.5.0) ---
+     Іде разом із записом в inbox/, у тому ж полі poster, що й обкладинка відео (ПК це поле пропускає).
+     Тоді на другому телефоні, планшеті чи після очищення Safari фото видно одразу, без завантаження оригіналу.
+     Робимо її перед відправкою запису, поки оригінал ще в телефоні; не вийшло — запис іде без неї, як раніше */
+  const PREVIEW = [[800, 0.7], [560, 0.6]];  // друга спроба — якщо перша вийшла завеликою для запису
+  async function blobDataUrl(b) {
+    const u8 = new Uint8Array(await b.arrayBuffer()); let s = '';
+    for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    return 'data:' + (b.type || 'image/jpeg') + ';base64,' + root.btoa(s);
+  }
+  async function addPreviews(x) {
+    if (!shrinkImage || x.op.op !== 'add') return;
+    let changed = false;
+    for (const f of x.files || []) {
+      const m = (x.op.media || []).find(z => z.id === f.mid);
+      if (!m || m.poster || f.kind !== 'image' || !f.blob || f.pvTried) continue;
+      for (const [side, q] of PREVIEW) {
+        let url = ''; try { url = await blobDataUrl(await shrinkImage(f.blob, side, q)); } catch (e) { break; }
+        if (okPoster(url)) { m.poster = url; break; }
+      }
+      if (!m.poster) f.pvTried = true;
+      changed = true;
+    }
+    if (changed) await putOp(x);
+  }
   // що зменшувати: фото, вже надіслане в transit/, більше 300 КБ, ще не зменшене і не спробуване; GIF не чіпаємо (там анімація)
   const slimOk = f => f.kind === 'image' && f.done && f.blob && !f.small && !f.slimTried && f.blob.size > SLIM_MIN && !/gif/i.test(f.mime || f.blob.type || '');
   // підміна — однією дією з базою: якщо запис тим часом підтвердив ПК і його прибрали, назад він не повернеться
@@ -941,6 +1137,7 @@ function create(opts) {
   return {
     init, signIn, resume, signOut, refresh, flush, retryFailed, retryOp, dropOp, getQuota: () => st.quota, refreshQuota, MAX_FILE,
     getDay, listMonth, listDates, search, searchArchive, listChapters, listLocalChapters, getChapterBuilds, saveLocalChapter, deleteLocalChapter, syncChapters: syncChaptersToDrive, getMedia, processedMedia, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps, slimSent,
+    shrinkPhoto: b => shrinkImage ? shrinkImage(b) : Promise.resolve(b),  // копія фото до 1280 точок (для файлу глави)
     onChange: f => { subs.add(f); return () => subs.delete(f); }, state: snapshot,
     isSignedIn: () => sessionStatus() === 'ok', hasSession: () => !!sess.token, setOnline: v => set({ online: !!v }),
     getManifest: () => readJson('manifest.json', { ttl: 3600000 }).then(r => r.data),

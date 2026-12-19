@@ -655,6 +655,16 @@ input[type="checkbox"] {
   border-radius: var(--r-sm);
   margin: 4px 0 8px;
 }
+/* фото з іншого пристрою без маленької копії: відкривається на дотик (2.5.0) */
+button.cnote.cphoto {
+  display: block;
+  width: 100%;
+  border: 0;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
 
 .clnk {
   display: inline-block;
