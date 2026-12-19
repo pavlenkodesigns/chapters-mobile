@@ -149,6 +149,20 @@ function mount(a) {
     p.setAttribute('d', d); s.append(p); return s;
   };
   const PLAY_D = 'M8 5.14v14l11-7-11-7z', PAUSE_D = 'M6 5h4v14H6zm8 0h4v14h-4z';
+  const isVidPath = p => /\.(mp4|mov|webm|m4v|ogv)(\?|$)/i.test(p || '');
+  const vidPick = pm => pm.full || pm.lite || (isVidPath(pm.view) ? pm.view : '');
+  /* Файл запису, який ще не обробив ПК, беремо з transit/ у Google Drive. Коли ПК його обробить, звідти файл зникає:
+     тоді беремо копію, яку зібрав ПК (pick обирає її шлях). Так працюють і розділи, зібрані з таких записів */
+  async function transitMedia(m, e, pick, opt) {
+    try { return await cloud.getMedia(m.transit, opt); }
+    catch (err) {
+      if (!err || err.code !== 'notfound' || !cloud.processedMedia) throw err;
+      const pm = await cloud.processedMedia(e.date, e.id, m.id).catch(() => null);
+      const p = pm && pick(pm);
+      if (!p) throw err;
+      return cloud.getMedia(p, opt);
+    }
+  }
 
   function voicePlayerEl(m, e) {
     const speeds = [1, 1.2, 1.5, 2];
@@ -189,6 +203,7 @@ function mount(a) {
         let src = '';
         if (m.blob) src = keep(URL.createObjectURL(m.blob));
         else if (m.full) src = keep(URL.createObjectURL(await cloud.getMedia(m.full)));
+        else if (m.transit) src = keep(URL.createObjectURL(await transitMedia(m, e, pm => pm.full)));
         else throw new Error('no-src');
         audio = new Audio(src);
         audio.playbackRate = speeds[spIdx];
@@ -216,7 +231,7 @@ function mount(a) {
           playBtn.textContent = ''; playBtn.append(svgIcon(PLAY_D, 16));
         }
       } catch (err) {
-        timeEl.textContent = e.pending ? 'Очікує відправки' : 'Аудіо недоступне';
+        timeEl.textContent = m.transit ? 'Спробуйте ще раз' : e.pending ? 'Очікує відправки' : 'Аудіо недоступне';
       }
     };
 
@@ -305,6 +320,7 @@ function mount(a) {
         if (m.blob) url = keep(URL.createObjectURL(m.blob));
         else if (cachedBlob) url = keep(URL.createObjectURL(cachedBlob));
         else if (srcPath) url = keep(URL.createObjectURL(await cloud.getMedia(srcPath, { noCache: true })));
+        else if (m.transit) url = keep(URL.createObjectURL(await transitMedia(m, e, vidPick, { noCache: true })));
         else {
           const gw = String((window.CHAPTERS_CONFIG && window.CHAPTERS_CONFIG.gateway) || '').replace(/\/+$/, '');
           let tok = ''; try { tok = JSON.parse(localStorage.getItem('lf_token') || '""'); } catch (ex) {}
@@ -399,8 +415,9 @@ function mount(a) {
     if (m.kind === 'video') {
       const stopEv = ev => ev.stopPropagation();
       const isVid = p => /\.(mp4|mov|webm|m4v|ogv)(\?|$)/i.test(p || ''), isImg = p => /\.(jpe?g|png|webp|gif)(\?|$)/i.test(p || '');
-      // що грати: оригінал короткого відео (full) або легку версію довгого (lite); оригінали довгих відео — на ПК
-      const vidSrcPath = m.full || m.lite || (isVid(m.view) ? m.view : '');
+      // що грати: оригінал короткого відео (full) або легку версію довгого (lite); оригінали довгих відео — на ПК.
+      // Запис, який ПК ще не обробив, — з transit/ у Google Drive
+      const vidSrcPath = m.full || m.lite || (isVid(m.view) ? m.view : '') || m.transit || '';
       if (m.blob) {
         // запис ще не відправлено: відео лежить у самому телефоні
         const v = h('video', { class: 'cv-video' });
@@ -415,7 +432,8 @@ function mount(a) {
       }
       const thumbPath = (!compactMulti && isImg(m.view) ? m.view : '') || m.thumb || (isImg(m.view) ? m.view : '');
       if (thumbPath || vidSrcPath) {
-        const ph = h('img', { alt: m.title || '', class: 'ph', loading: 'lazy' });
+        // обкладинки ще немає (ПК її не зробив): просте сіре поле. Порожня картинка без адреси на iPhone може не показатися зовсім
+        const ph = thumbPath ? h('img', { alt: m.title || '', class: 'ph', loading: 'lazy' }) : h('div', { class: 'vph' });
         wrap.append(ph);
         const loadPoster = thumbPath
           ? cloud.getMedia(thumbPath).then(b => {
@@ -490,9 +508,10 @@ function mount(a) {
             const lbl = h('b', { text: '0%' });
             badge.replaceChildren(lbl); badge.classList.add('loading');
             try {
-              let b = await cloud.getMedia(vidSrcPath, { noCache: true, onProgress: (got, total) => {
+              const vOpt = { noCache: true, onProgress: (got, total) => {
                 lbl.textContent = total ? Math.min(99, Math.floor(got / total * 100)) + '%' : (got / 1048576).toFixed(0) + ' МБ';
-              } });
+              } };
+              let b = vidSrcPath === m.transit ? await transitMedia(m, e, vidPick, vOpt) : await cloud.getMedia(vidSrcPath, vOpt);
               if (v !== vv) return;
               if (!wrap.isConnected) { fail(''); return; } // запис уже закрили: не вмикаємо відео, якого не видно
               if (!/^video\//i.test(b.type || '')) b = new Blob([b], { type: /\.mov(\?|$)/i.test(vidSrcPath) ? 'video/quicktime' : 'video/mp4' });
@@ -526,7 +545,7 @@ function mount(a) {
         wrap.append(h('div', { class: 'cnote', text: 'Фото: ' + (m.name || '') }));
       }
     } else if (m.kind === 'audio') {
-      if (m.blob || m.full) {
+      if (m.blob || m.full || m.transit) {
         wrap.append(voicePlayerEl(m, e));
       } else {
         wrap.append(h('div', { class: 'cnote', text: 'Аудіо: ' + (m.title || m.name) + (e.pending ? '' : ' (на ПК)') }));
@@ -571,7 +590,9 @@ function mount(a) {
       if (/^https?:\/\//.test(l.url)) body.append(h('a', { class: 'clnk', href: l.url, target: '_blank', rel: 'noopener noreferrer', text: l.title || l.url }));
     });
 
-    const pLabel = e.pending === 'queued' ? 'очікує відправки' : e.pending === 'sending' ? 'надсилається' : e.pending === 'sent' ? 'надіслано, чекає на ПК' : e.pending === 'failed' ? 'помилка відправки' : '';
+    // «чекає на ПК» — лише коли програма на ПК уже підключена. Хто поки працює тільки з телефона, у того запис просто лежить у Google Drive
+    const sentLabel = cloud.state && cloud.state().pc ? 'надіслано, чекає на ПК' : '';
+    const pLabel = e.pending === 'queued' ? 'очікує відправки' : e.pending === 'sending' ? 'надсилається' : e.pending === 'sent' ? sentLabel : e.pending === 'failed' ? 'помилка відправки' : '';
     const meta = [e.time ? e.time.slice(0, 5) : '', e.private ? '🔒' : '', pLabel].filter(Boolean).join(' · ');
     const act = h('div', { class: 'cact', hidden: true });
     const menu = h('div', { class: 'more-menu', hidden: true },

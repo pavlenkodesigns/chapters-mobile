@@ -126,7 +126,9 @@ function create(opts) {
   const lsDel = k => { try { o.ls.removeItem(k); } catch (e) {} };
   let sess = (() => { try { return JSON.parse(lsGet(SKEY)) || {}; } catch (e) { return {}; } })();
   const saveSess = () => lsSet(SKEY, JSON.stringify(sess));
-  const st = { status: 'signed_out', email: '', online: true, error: null, folder: 'unknown', syncedAt: 0, pending: 0, failed: 0, busy: false, quota: null };
+  const PCKEY = 'cs_pc';  // чи підключалась уже програма на ПК до цього Drive: '1' так, '0' ще ні (немає manifest.json)
+  const st = { status: 'signed_out', email: '', online: true, error: null, folder: 'unknown', syncedAt: 0, pending: 0, failed: 0, busy: false, quota: null,
+    pc: lsGet(PCKEY) === '1' ? true : lsGet(PCKEY) === '0' ? false : null };
   const subs = new Set();
   const snapshot = () => Object.assign({}, st);
   const emit = () => subs.forEach(f => { try { f(snapshot()); } catch (e) {} });
@@ -243,9 +245,9 @@ function create(opts) {
   async function signOut(a) {
     a = a || {};
     if (a.revoke && sess.token) { try { await o.fetch('https://oauth2.googleapis.com/revoke?' + qs({ token: sess.token }), { method: 'POST' }); } catch (e) {} }
-    sess = {}; saveSess(); lsDel('cs_gd_state'); dirs = {}; rootP = null;
+    sess = {}; saveSess(); lsDel('cs_gd_state'); lsDel(PCKEY); dirs = {}; rootP = null;
     await Promise.all([tx('docs', 'readwrite', s => s.clear()), tx('blobs', 'readwrite', s => s.clear()), tx('kv', 'readwrite', s => s.clear())]).catch(() => {});
-    set({ status: 'signed_out', email: '', error: null, folder: 'unknown', syncedAt: 0, quota: null });
+    set({ status: 'signed_out', email: '', error: null, folder: 'unknown', syncedAt: 0, quota: null, pc: null });
   }
 
   /* --- HTTP до Drive: токен, повтори, зрозумілі помилки --- */
@@ -466,7 +468,9 @@ function create(opts) {
     const p = x.op;
     return { id: p.id, date: p.date, time: p.time, kind: p.kind, text: p.kind === 'note' || p.kind === 'post' ? p.text || '' : '', caption: p.caption || '', links: [], private: !!p.private,
       updated_at: p.updated_at, hasOriginalOnDesktop: false, cloudPreviewOnly: false, pending: x.state,
-      media: (x.files || []).map(f => ({ id: f.mid, name: f.name, kind: f.kind, size: f.size, title: f.title || '', blob: f.blob || null, thumb: null, view: null, full: null })) };
+      media: (x.files || []).map(f => ({ id: f.mid, name: f.name, kind: f.kind, size: f.size, title: f.title || '', blob: f.blob || null, thumb: null, view: null, full: null,
+        // копії в телефоні вже немає, а сам файл лежить у Google Drive (transit/): звідти його й відкриваємо, поки ПК не обробив запис
+        transit: !f.blob && f.done && f.transitName ? 'transit/' + f.transitName : null })) };
   }
   function overlay(remote, ops, date) {
     const by = new Map(remote.map(e => [e.id, e]));
@@ -488,6 +492,12 @@ function create(opts) {
     try { const r = await readJson(dayPath(date), a); doc = r.data; stale = !!r.stale; if (r.error) err = r.error; } catch (e) { err = e; }
     const remote = ((doc && doc.entries) || []).filter(e => !e.deleted).map(normRemote);
     return { date, entries: overlay(remote, await allOps(), date), stale, error: errInfo(err) };
+  }
+  /* запис уже обробив ПК, і файлу в transit/ більше немає: беремо медіа з дня, який зібрав ПК (id медіа ПК лишає той самий) */
+  async function processedMedia(date, entryId, mediaId) {
+    const r = await readJson(dayPath(date), { force: true });
+    const e = ((r.data && r.data.entries) || []).find(x => x.id === entryId && !x.deleted);
+    return e ? (e.media || []).find(m => m.id === mediaId) || null : null;
   }
   async function listMonth(y, m, a) {
     let cal = {}, err = null;
@@ -710,12 +720,32 @@ function create(opts) {
     }
     return false;
   }
+  /* Коли програма на ПК уперше вивантажила архів у цей Drive (вона пише manifest.json). 0 — ще жодного разу: людина поки
+     працює лише з телефона, і записи спокійно чекають у Drive. null — перевірити не вдалося (немає зв’язку) */
+  async function pcSince() {
+    try {
+      const r = await readJson('manifest.json', { ttl: 3600000 });
+      if (r.stale) return null;
+      const since = r.data ? Date.parse(r.data.created || '') || 1 : 0;
+      lsSet(PCKEY, since ? '1' : '0'); if (st.pc !== !!since) set({ pc: !!since });
+      return since;
+    } catch (e) { return null; }
+  }
+  const AGED = 'ПК не обробив запис за 45 днів.';
+  const isAged = x => x.state === 'failed' && !!x.sentAt && (!!x.aged || x.error === AGED);
   async function refreshAcks() {
-    const sent = (await allOps()).filter(x => x.state === 'sent'); if (!sent.length) return;
+    const sent = (await allOps()).filter(x => x.state === 'sent' || isAged(x)); if (!sent.length) return;
     const dates = new Set(); sent.forEach(x => { dates.add(x.op.date); if (x.op.to) dates.add(x.op.to); });
     const docs = {};
     for (const d of dates) { try { const r = await readJson(dayPath(d), { force: true }); if (r.stale) return; docs[d] = r.data; } catch (e) { return; } }
-    for (const x of sent) { if (acked(x.op, docs, x)) await delOp(x.opid); else if (o.now() - x.sentAt > 45 * DAY) { x.state = 'failed'; x.error = 'ПК не обробив запис за 45 днів.'; await putOp(x); } }
+    const since = await pcSince(); if (since == null) return;
+    for (const x of sent) {
+      if (acked(x.op, docs)) { await delOp(x.opid); continue; }
+      // 45 днів рахуємо від відправки, але не раніше, ніж ПК уперше підключився: до того запис чекає на ПК скільки завгодно
+      const late = since > 0 && !!x.sentAt && o.now() - Math.max(x.sentAt, since) > 45 * DAY;
+      if (late && x.state === 'sent') { x.state = 'failed'; x.aged = true; x.error = AGED; await putOp(x); }
+      else if (!late && x.state === 'failed') { x.state = 'sent'; x.aged = false; x.error = ''; await putOp(x); }  // помилку поставила стара версія, поки ПК ще не було
+    }
     await countOps();
   }
   let refreshing = null;
@@ -724,7 +754,7 @@ function create(opts) {
     refreshing = (async () => {
       if (sessionStatus() === 'signed_out') return;
       set({ busy: true });
-      try { const r = await readJson('calendar.json', { force: true }); await refreshAcks(); refreshQuota().catch(() => {}); syncChaptersToDrive().catch(() => {}); set({ syncedAt: o.now(), error: null, folder: 'ok' }); return r.data; }
+      try { const r = await readJson('calendar.json', { force: true }); await refreshAcks(); pcSince().catch(() => {}); refreshQuota().catch(() => {}); syncChaptersToDrive().catch(() => {}); set({ syncedAt: o.now(), error: null, folder: 'ok' }); return r.data; }
       catch (e) { setErr(e); throw e; } finally { set({ busy: false }); refreshing = null; }
     })();
     return refreshing;
@@ -844,7 +874,7 @@ function create(opts) {
 
   return {
     init, signIn, resume, signOut, refresh, flush, retryFailed, retryOp, dropOp, getQuota: () => st.quota, refreshQuota, MAX_FILE,
-    getDay, listMonth, listDates, search, searchArchive, listChapters, listLocalChapters, getChapterBuilds, saveLocalChapter, deleteLocalChapter, syncChapters: syncChaptersToDrive, getMedia, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps,
+    getDay, listMonth, listDates, search, searchArchive, listChapters, listLocalChapters, getChapterBuilds, saveLocalChapter, deleteLocalChapter, syncChapters: syncChaptersToDrive, getMedia, processedMedia, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps,
     onChange: f => { subs.add(f); return () => subs.delete(f); }, state: snapshot,
     isSignedIn: () => sessionStatus() === 'ok', hasSession: () => !!sess.token, setOnline: v => set({ online: !!v }),
     getManifest: () => readJson('manifest.json', { ttl: 3600000 }).then(r => r.data),

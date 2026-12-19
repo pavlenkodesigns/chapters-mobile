@@ -2770,6 +2770,23 @@ body.sheet-open {
 .cm.vpost img {
   cursor: pointer;
 }
+/* Відео без обкладинки (ПК її ще не зробив): сіре поле з кнопкою ▶ */
+.cm .vph {
+  width: 100%;
+  height: 180px;
+  border-radius: var(--r-md);
+  background: var(--s2);
+}
+.cm-grid .cm .vph {
+  height: auto;
+  aspect-ratio: 1;
+}
+.cm.vload > .vph {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  z-index: 1;
+}
 /* Поки відео вантажиться, плеєр уже стоїть на сторінці, а обкладинка лежить поверх нього */
 .cm.vload > img {
   position: absolute;
