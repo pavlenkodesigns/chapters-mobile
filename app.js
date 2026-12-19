@@ -1,6 +1,6 @@
 'use strict';
 /* Chapters (мобільний): повноцінний клієнт архіву + надійна черга відправки (Google Drive та Telegram). */
-const VERSION = '2.4.0';
+const VERSION = '2.4.1';
 const CFG = window.CHAPTERS_CONFIG || {};
 const GW = String(CFG.gateway || '').replace(/\/+$/, '');
 const TG_MAX_FILE = 50 * 1024 * 1024;
@@ -128,56 +128,92 @@ function compress(file, max = 2560, q = 0.85) {
 }
 /* Обкладинка відео: кадр приблизно з першої секунди, до 640 точок по довшому боці (data:image/jpeg).
    Телефон робить її сам, щойно людина обрала відео: у записі одразу видно кадр, а не сіре поле.
-   Якщо браузер не відкрив відео (буває з HEVC на Android) або не встиг за 8 секунд — запис просто без обкладинки */
-function videoPoster(file, max = 640) {
-  return new Promise(resolve => {
-    const v = document.createElement('video'), url = URL.createObjectURL(file), timers = [];
-    let done = false, retried = false;
-    const later = (fn, ms) => timers.push(setTimeout(fn, ms));
-    const finish = r => {
-      if (done) return; done = true; timers.forEach(clearTimeout);
-      v.onloadedmetadata = v.onseeked = v.onerror = null;
-      try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) {}
-      v.remove(); URL.revokeObjectURL(url); resolve(r);
-    };
-    const grab = () => {
-      if (done) return;
-      const w = v.videoWidth, h = v.videoHeight;
-      if (!w || !h) return finish(null);
-      const k = Math.min(1, max / Math.max(w, h)), c = document.createElement('canvas');
-      c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
-      try {
-        const g = c.getContext('2d'); g.drawImage(v, 0, 0, c.width, c.height);
-        const px = g.getImageData(0, 0, c.width, c.height).data;
-        let seen = false, lit = false;  // чи є кадр узагалі і чи він не суцільно чорний
-        for (let i = 0; i < px.length; i += 4 * 97) if (px[i + 3]) { seen = true; if (px[i] > 8 || px[i + 1] > 8 || px[i + 2] > 8) { lit = true; break; } }
-        if (!lit && !retried) {
-          // кадр ще не готовий (iPhone тоді малює порожнечу або чорне): на мить запускаємо відео без звуку і пробуємо ще раз
-          retried = true;
-          const p = v.play(); if (p && p.catch) p.catch(() => {});
-          return later(() => { try { v.pause(); } catch (e) {} grab(); }, 400);
-        }
-        if (!seen) return finish(null);
-        finish({ url: c.toDataURL('image/jpeg', 0.7), w, h });
-      } catch (e) { finish(null); }
-    };
+   iPhone (2.4.1): не вантажить кадри, поки відео не запустити, а перший знімок кадру в нього часто порожній.
+   Тому: файл із явним типом відео → адреса з «#t=0.1» → якщо кадрів нема, на мить запускаємо без звуку →
+   кілька спроб «перейти на кадр і зняти» (чорний кадр не беремо) → інші способи взяти кадр. Не довше ~12 секунд.
+   Повертає { url, w, h, diag }: url порожній, якщо не вийшло; diag — короткий код кроків (без назви файлу),
+   тимчасово видно під назвою відео у вікні додавання. Значення: тип файлу; M ширина×висота/стан; f, w — запасні
+   способи відкрити; R — помилка відкриття; T — не дочекались; L — кадри є без запуску; P — запуск допоміг;
+   Pt — запуск не відповів; X… — запуск заборонено; r — стан перед знімками; S/Sn — перехід на кадр (вдався / ні);
+   ok/b/k/E… — знімок (вдався / порожній / чорний / помилка); I…, F… — інші способи; у кінці — скільки мс тривало */
+const waitEv = (el, evs, ms) => new Promise(res => {
+  let t = 0; const h = ev => done(ev.type);
+  const done = r => { clearTimeout(t); evs.forEach(e => el.removeEventListener(e, h)); res(r); };
+  evs.forEach(e => el.addEventListener(e, h)); t = setTimeout(() => done('timeout'), ms);
+});
+async function videoPoster(file, max = 640) {
+  const t0 = Date.now(), log = [(file.type || '-').replace('video/', '')];
+  // без типу (так буває з файлами iPhone) браузер може не відкрити відео: даємо тип за розширенням, файл при цьому не копіюється
+  const src = /^video\//.test(file.type || '') ? file : new Blob([file], { type: /\.mov$/i.test(file.name || '') ? 'video/quicktime' : 'video/mp4' });
+  const v = document.createElement('video'), url = URL.createObjectURL(src);
+  const out = (u, w, h) => {
+    try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) {}
+    v.remove(); URL.revokeObjectURL(url);
+    return { url: u || '', w: w || 0, h: h || 0, diag: log.join(' ') + ' ' + (Date.now() - t0) + 'ms' };
+  };
+  const play = () => { try { return Promise.resolve(v.play()).then(() => 'P', e => 'X' + String((e && e.name) || '').slice(0, 3)); } catch (e) { return Promise.resolve('X!'); } };
+  try {
     v.muted = true; v.defaultMuted = true; v.playsInline = true;
     v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.setAttribute('webkit-playsinline', '');
     v.preload = 'auto';
-    v.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none;z-index:-1';
-    v.onerror = () => finish(null);
-    v.onloadedmetadata = () => {
-      // не найперший кадр: на початку відео часто чорний
-      const d = v.duration, t = isFinite(d) && d > 0.3 ? Math.min(1, d / 3) : 0.001;
-      v.onseeked = () => { v.onseeked = null; grab(); };
-      try { v.currentTime = t; } catch (e) { grab(); }
-    };
-    later(() => finish(null), 8000);
-    // iPhone інколи не вантажить відео, поки його не запустити
-    later(() => { if (!done && v.readyState < 1) { const p = v.play(); if (p && p.catch) p.catch(() => {}); } }, 2500);
+    v.style.cssText = 'position:fixed;left:0;bottom:0;width:48px;height:48px;opacity:.01;pointer-events:none;z-index:-1';
     document.body.append(v);
-    v.src = url;
-  });
+    // «#t=0.1» — відомий прийом для iPhone: так він сам підвантажує кадр, навіть без запуску відео
+    v.src = url + '#t=0.1'; try { v.load(); } catch (e) {}
+    if (v.readyState < 1) {
+      let r = await waitEv(v, ['loadedmetadata', 'error'], 3000);
+      if (r === 'error') { log.push('f'); v.src = url; try { v.load(); } catch (e) {} r = await waitEv(v, ['loadedmetadata', 'error'], 3000); }  // раптом телефон не зрозумів «#t=»
+      if (r === 'timeout') { log.push('w'); play(); r = await waitEv(v, ['loadedmetadata', 'error'], 3000); }
+      if (r !== 'loadedmetadata') { log.push(r === 'error' ? 'R' + (v.error ? v.error.code : '') : 'T'); return out(); }
+    }
+    const w = v.videoWidth, h = v.videoHeight; log.push('M' + w + 'x' + h + '/' + v.readyState);
+    if (!w || !h) return out();
+    const k = Math.min(1, max / Math.max(w, h)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    const g = c.getContext('2d', { willReadFrequently: true });
+    // знімок кадру: ok — є картинка, b — порожньо, k — суцільно чорне, E… — помилка браузера
+    const shoot = s => {
+      try {
+        g.clearRect(0, 0, c.width, c.height); g.drawImage(s, 0, 0, c.width, c.height);
+        const px = g.getImageData(0, 0, c.width, c.height).data; let seen = false;
+        for (let i = 0; i < px.length; i += 4 * 97) if (px[i + 3]) { seen = true; if (px[i] > 8 || px[i + 1] > 8 || px[i + 2] > 8) return 'ok'; }
+        return seen ? 'k' : 'b';
+      } catch (e) { return 'E' + String((e && e.name) || '?').slice(0, 3); }
+    };
+    const done = () => out(c.toDataURL('image/jpeg', 0.7), w, h);
+    if (v.readyState < 2) {  // кадрів ще немає: трохи чекаємо, а тоді на мить запускаємо відео без звуку — так iPhone їх вантажить
+      await waitEv(v, ['loadeddata', 'canplay', 'seeked'], 1200);
+      if (v.readyState < 2) {
+        const r = await Promise.race([waitEv(v, ['playing', 'timeupdate', 'loadeddata'], 2500), play().then(x => x === 'P' ? new Promise(() => {}) : x)]);
+        log.push(r === 'timeout' ? 'Pt' : r[0] === 'X' ? r : 'P');
+      } else log.push('L');
+    }
+    try { v.pause(); } catch (e) {}
+    log.push('r' + v.readyState);
+    // куди переходити: не найперший кадр (на початку часто чорне), поруч ще раз (у Safari перший знімок часто порожній),
+    // а якщо там темно — середина і кінець відео
+    const d = isFinite(v.duration) && v.duration > 0.3 ? v.duration : 0, base = d ? Math.min(1, d / 3) : 0;
+    const spots = d > 2.5 ? [base, base + 0.04, d * 0.5, d * 0.8] : [base, base + 0.04, base + 0.08, base + 0.12];
+    shoot(v);  // перший знімок у Safari лише готує видачу кадрів і часто порожній
+    for (let i = 0; i < spots.length && Date.now() - t0 < 12000; i++) {
+      const at = spots[i];
+      if (Math.abs(v.currentTime - at) > 0.001) { v.currentTime = at; log.push((await waitEv(v, ['seeked'], 2000)) === 'seeked' ? 'S' : 'Sn'); }
+      await new Promise(res => { let f = false; const go = () => { if (!f) { f = true; res(); } }; if (v.requestVideoFrameCallback) try { v.requestVideoFrameCallback(go); } catch (e) {} setTimeout(go, 250); });
+      const r = shoot(v); log.push(r);
+      if (r === 'ok') return done();
+    }
+    // інші способи взяти кадр: на деяких телефонах вони спрацьовують, коли звичайний ні
+    if (window.createImageBitmap) {
+      try {
+        const b = await Promise.race([createImageBitmap(v), new Promise((_, no) => setTimeout(() => no(new Error('t')), 2000))]);
+        const r = shoot(b); if (b.close) b.close(); log.push('I' + r); if (r === 'ok') return done();
+      } catch (e) { log.push('I!'); }
+    }
+    if (window.VideoFrame) {
+      try { const f = new VideoFrame(v), r = shoot(f); f.close(); log.push('F' + r); if (r === 'ok') return done(); } catch (e) { log.push('F!'); }
+    }
+    return out();
+  } catch (e) { log.push('!' + String((e && e.name) || '')); return out(); }
 }
 let posterQ = Promise.resolve(null);
 const queuePoster = f => (posterQ = posterQ.catch(() => null).then(() => videoPoster(f)).catch(() => null));  // по одному відео за раз: так менше пам’яті
@@ -215,6 +251,8 @@ function drawTray() {
       const sp = document.createElement('span'); sp.textContent = it.file.name || 'файл';
       const sm = document.createElement('small'); sm.textContent = ' · ' + sz(it.file.size); sp.append(sm);
       if (warn) { const tw = document.createElement('small'); tw.className = 'tw'; tw.textContent = warn; sp.append(tw); }
+      // тимчасово (2.4.1), поки налаштовуємо обкладинки на iPhone: код кроків, якщо обкладинка не вийшла
+      if (it.kind === 'video' && !it.poster && it.posterDiag) { const dg = document.createElement('small'); dg.className = 'pdiag'; dg.style.cssText = 'display:block;white-space:normal;font-size:11px;margin-top:2px'; dg.textContent = 'Без обкладинки · код: ' + it.posterDiag; sp.append(dg); }
       row.append(sp);
       const x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.setAttribute('aria-label', 'Прибрати');
       x.onclick = () => { if (it.url) URL.revokeObjectURL(it.url); tray.splice(i, 1); drawTray(); };
@@ -228,7 +266,11 @@ function addFiles(files, openAfter) {
   for (const f of files) {
     const kind = classify(f);
     const it = { file: f, kind, url: kind === 'image' || kind === 'audio' ? URL.createObjectURL(f) : '' };
-    if (kind === 'video') it.posterP = queuePoster(f).then(p => { it.poster = p; if (p && tray.includes(it)) drawTray(); return p; }).catch(() => null);
+    if (kind === 'video') it.posterP = queuePoster(f).then(p => {
+      it.poster = p && p.url ? p : null; it.posterDiag = p ? p.diag : '?';
+      if (tray.includes(it)) drawTray();
+      return it.poster;
+    }).catch(() => null);
     tray.push(it);
     if (!firstErr) firstErr = fileLimitError(it);
   }
