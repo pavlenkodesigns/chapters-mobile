@@ -618,8 +618,11 @@ input[type="checkbox"] {
 }
 .cm img {
   width: 100%;
-  max-height: 460px;
-  object-fit: cover;
+  height: auto;
+  /* фото видно цілком, без обрізки (2.6.0); дуже високе вписується в екран */
+  max-height: 85vh;
+  max-height: 85dvh;
+  object-fit: contain;
   border-radius: var(--r-md);
   display: block;
   background: var(--s2);
@@ -1979,29 +1982,6 @@ body.lb-open {
   padding-top: 8px;
 }
 
-.fdate-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  margin-bottom: 10px;
-  padding: 5px 11px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 0.5px solid rgba(255, 255, 255, 0.12);
-  color: rgba(245, 245, 247, 0.78);
-  font-size: 12.5px;
-  cursor: pointer;
-}
-.fdate-chip[hidden] {
-  display: none;
-}
-.fdate-chip input[type="checkbox"] {
-  width: 15px;
-  height: 15px;
-  margin: 0;
-  accent-color: #f5f5f7;
-}
-
 .comp-panel .comp-toolbar {
   display: flex;
   align-items: center;
@@ -3325,3 +3305,178 @@ body.sheet-open {
 @keyframes chFullPulse { 50% { opacity: 0.25; } }
 .ch-full .ch-full-retry { justify-self: start; margin: 4px 0 0 -6px; font-size: 13px; color: var(--t); }
 .ch-full-wiz { margin: 14px 16px 0; }
+
+/* ---------- 2.6.0: тип запису, замітка й публікація (19.12.2026) ---------- */
+/* Перемикач «Замітка | Публікація» у вікні «Новий запис»: видно, коли у записі є фото чи відео; стоїть просто над ними */
+.comp-body .ptype {
+  flex: 0 0 auto;
+  margin: 10px 0 0;
+}
+.ptype button:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+.ptype-hint {
+  flex: 0 0 auto;
+  margin: 6px 2px 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--t2);
+}
+
+/* Підпис замітки: дрібний і неяскравий, до трьох рядків, дотик показує весь */
+.ccap {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--t2);
+  margin: 8px 2px 0;
+}
+.cm + .ccap {
+  margin-top: -2px;
+}
+.ccap.ccap-clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  cursor: pointer;
+}
+.ccap.ccap-clamp.ccap-expanded {
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+  overflow: visible;
+}
+
+/* Кілька фото й відео в публікації: гортаються вбік, кожне цілком; під ними крапки */
+.ccar {
+  position: relative;
+  margin-bottom: 10px;
+}
+.ccar:last-child {
+  margin-bottom: 0;
+}
+.ccar-track {
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  border-radius: var(--r-md);
+  background: var(--s2);
+  aspect-ratio: var(--car, 1);
+}
+.ccar-track::-webkit-scrollbar {
+  display: none;
+}
+.ccar-slide {
+  flex: 0 0 100%;
+  min-width: 0;
+  height: 100%;
+  scroll-snap-align: center;
+  scroll-snap-stop: always;
+}
+.ccar-slide > .cm {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ccar-slide > .cm > img,
+.ccar-slide > .cm > video,
+.ccar-slide > .cm > .cv-video,
+.ccar-slide > .cm > .vph {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  aspect-ratio: auto !important;
+  object-fit: contain;
+  border-radius: 0;
+  background: transparent;
+}
+.ccar-slide > .cm > .vph {
+  background: var(--s2);
+}
+.ccar-slide .cnote {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  z-index: 3;
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+}
+.ccar-dots {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.ccar-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--t3);
+  transition: background-color 0.2s;
+}
+.ccar-dots i.on {
+  background: var(--t);
+}
+.ccar-n {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+}
+.ccar-btn {
+  position: absolute;
+  top: calc(50% - 25px);
+  z-index: 3;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  display: none;
+}
+.ccar-btn.prev { left: 8px; }
+.ccar-btn.next { right: 8px; }
+@media (hover: hover) and (pointer: fine) {
+  .ccar-btn { display: block; }
+}
+
+/* Глава в застосунку: замітка — файл на всю ширину, під ним підпис; публікація — одним цілим, фото зверху */
+.ch-pub-zam .ch-pub-cap {
+  margin-top: 8px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--t2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ch-pub-post > .cm,
+.ch-pub-post > .ccar {
+  margin-bottom: 4px;
+}

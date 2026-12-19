@@ -1,6 +1,6 @@
 'use strict';
 /* Chapters (мобільний): повноцінний клієнт архіву + надійна черга відправки (Google Drive та Telegram). */
-const VERSION = '2.5.0';
+const VERSION = '2.6.0';
 const CFG = window.CHAPTERS_CONFIG || {};
 const GW = String(CFG.gateway || '').replace(/\/+$/, '');
 const TG_MAX_FILE = 50 * 1024 * 1024;
@@ -232,6 +232,43 @@ function fileLimitError(it) {
 
 /* ---------- плаваюча кнопка «+», меню та форма додавання ---------- */
 let tray = []; // {file, kind, url}
+/* Тип запису (2.6.0): «Замітка» — фото чи відео з коротким підписом; «Публікація» — фото й відео,
+   під ними повний текст і голосове, одним цілим. Перемикач видно, коли у записі є фото чи відео. Тип завжди обирає
+   людина: застосунок нічого не підказує й підпис не обрізає. Два файли й більше — завжди публікація.
+   Голосове чи кружечок із текстом без фото — це замітка: текст під ними в тому ж стилі, що підпис під фото */
+let ptype = 'note';
+const isCircleFile = f => /^circle_/i.test((f && f.name) || '');
+const visualItems = () => tray.filter(x => (x.kind === 'image' || x.kind === 'video') && !isCircleFile(x.file));
+function updType() {
+  const box = $('#ptype'); if (!box) return;
+  const show = visualItems().length > 0, many = tray.length > 1;
+  if (many) ptype = 'post';
+  box.hidden = !show;
+  box.querySelectorAll('button[data-t]').forEach(b => {
+    const on = b.dataset.t === ptype;
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    if (b.dataset.t === 'note') b.disabled = many;
+  });
+  const hint = $('#ptype-hint');
+  if (hint) {
+    hint.hidden = !show;
+    hint.textContent = !show ? '' : many ? 'Кілька файлів — це завжди публікація' : ptype === 'post' ? 'Фото, під ним текст і голосове — одним цілим' : 'Фото з коротким підписом';
+  }
+  const t = $('#txt'); if (t) t.placeholder = show && ptype === 'note' ? 'Підпис (за бажанням)' : 'Про що розкажеш?';
+}
+if ($('#ptype')) $('#ptype').onclick = e => {
+  const b = e.target.closest('button[data-t]');
+  if (!b || b.disabled) return;
+  ptype = b.dataset.t; updType();
+};
+/* День нового запису (2.6.0): якщо в «День» відкрито якийсь день — саме він. Інакше сьогодні. У майбутні дні не можна */
+const MON_GEN = ['січня', 'лютого', 'березня', 'квітня', 'травня', 'червня', 'липня', 'серпня', 'вересня', 'жовтня', 'листопада', 'грудня'];
+const longDay = ds => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ds || ''); return m ? `${+m[3]} ${MON_GEN[+m[2] - 1]} ${m[1]}` : ds; };
+function contextDay() {
+  const t = isoDay(new Date()), c = cloudViewRef && cloudViewRef.current ? cloudViewRef.current() : null;
+  return currentNav === 'arch' && c && c.mode === 'day' && /^\d{4}-\d{2}-\d{2}$/.test(c.day || '') && c.day <= t ? c.day : t;
+}
+const FUTURE_MSG = 'У майбутні дні додавати записи не можна.';
 function drawTray() {
   const t = $('#tray'); t.textContent = '';
   tray.forEach((it, i) => {
@@ -259,6 +296,7 @@ function drawTray() {
       row.append(x); t.append(row);
     }
   });
+  updType();
   updCompReady();
 }
 function addFiles(files, openAfter) {
@@ -289,6 +327,7 @@ function updDayLabel() {
   const inp = $('#day');
   if (!lbl || !inp) return;
   const v = inp.value || isoDay(new Date());
+  if (v === isoDay(new Date())) { lbl.textContent = 'Сьогодні'; return; }
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
   if (!m) { lbl.textContent = v; return; }
   const y = Number(m[1]), mo = Number(m[2]) - 1, d = Number(m[3]);
@@ -298,7 +337,6 @@ function updDayLabel() {
 function updCompReady() {
   const ready = ($('#txt') && $('#txt').value.trim().length > 0) || tray.length > 0;
   if ($('#send')) $('#send').classList.toggle('is-ready', ready);
-  if ($('#fdate-wrap')) $('#fdate-wrap').hidden = tray.length === 0;
   const panel = $('#composer-sheet') && $('#composer-sheet').querySelector('.comp-panel');
   if (panel) panel.classList.toggle('has-media', tray.length > 0);
 }
@@ -313,12 +351,15 @@ function setComposerFull(isFull) {
 }
 function openComposer(mode, presetDate) {
   $('#add-menu').hidden = true;
-  if (presetDate) $('#day').value = presetDate;
-  else if (!$('#day').value) $('#day').value = isoDay(new Date());
+  // день: той, з якого відкрили (кнопка «Додати в цей день» або «+» у відкритому дні), інакше сьогодні; майбутніх днів не буває
+  const today = isoDay(new Date());
+  let d = presetDate || contextDay();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d > today) d = today;
+  $('#day').value = d; $('#day').max = today;
   updDayLabel();
+  updType();
   updCompReady();
-  const titles = { note: 'Нова нотатка', voice: 'Голосовий запис', media: 'Додати матеріали' };
-  $('#comp-title').textContent = titles[mode] || 'Новий запис';
+  $('#comp-title').textContent = 'Новий запис';
   $('#voice-box').hidden = mode !== 'voice';
   if ($('#circle-box')) $('#circle-box').hidden = true;
   const sheet = $('#composer-sheet');
@@ -486,7 +527,13 @@ function closeComposer() {
 })();
 
 if ($('#txt')) $('#txt').addEventListener('input', updCompReady);
-if ($('#day')) $('#day').addEventListener('change', updDayLabel);
+if ($('#day')) $('#day').addEventListener('change', () => {
+  // iPhone не завжди зважає на max у виборі дати: майбутній день повертаємо на сьогодні
+  const t = isoDay(new Date()), inp = $('#day');
+  if (!inp.value) inp.value = t;
+  else if (inp.value > t) { inp.value = t; toast(FUTURE_MSG); }
+  updDayLabel();
+});
 
 $('#fab-add').onclick = () => openComposer('note');
 $('#amx').onclick = () => { $('#add-menu').hidden = true; };
@@ -889,12 +936,14 @@ async function filePart(it, caption, date, mode, i) {
     }
   } else if (it.kind === 'video') { if (type === 'video/mp4' || e === 'mp4' || e === 'm4v') { kind = 'video'; type = 'video/mp4'; } else if (e === 'webm' && /^circle_/i.test(name)) { kind = 'video'; type = 'video/webm'; } }
   else if (it.kind === 'audio') { if (['m4a', 'mp3', 'mp4'].includes(e) || /audio\/(mp4|mpeg|x-m4a)/.test(type)) kind = 'audio'; }
-  const fd = $('#fdate').checked && f.lastModified ? isoDay(new Date(f.lastModified)) : date;
-  return { rid: uid(), kind, name, type, blob, size: blob.size, caption: caption || '', date: fd && fd !== isoDay(new Date()) ? fd : null, status: 'wait', error: '' };
+  return { rid: uid(), kind, name, type, blob, size: blob.size, caption: caption || '', date: date || null, status: 'wait', error: '' };
 }
+// після збереження в інший день, ніж сьогодні, коротко кажемо, куди пішов запис (2.6.0: без питань, просто напис)
+const dayToast = (day, base, plain) => toast(day !== isoDay(new Date()) ? `Додано в ${longDay(day)}.${base ? ' ' + base : ''}` : plain);
 async function save() {
   const text = $('#txt').value.trim(), files = tray.slice();
   if (!text && !files.length) { toast('Додайте текст або файл.'); return; }
+  if (($('#day').value || '') > isoDay(new Date())) { toast(FUTURE_MSG); return; }
   if (dest() === 'drive') return saveDrive(text, files);
   if (!token()) { toast('Спочатку підключіть Telegram у Налаштуваннях.'); showNav('settings'); closeComposer(); return; }
   for (const it of files) { const err = fileLimitError(it); if (err) { toast(err); return; } }
@@ -911,13 +960,14 @@ async function save() {
     }
     await dbPut(e);
     resetComposerState(files);
+    if (date) toast(`Додано в ${longDay(day)}.`);
     await render(); flush();
   } catch (x) { toast('Не вдалося зберегти запис. Спробуйте ще раз.'); }
   finally { $('#send').disabled = false; }
 }
 function resetComposerState(files) {
   files.forEach(it => it.url && URL.revokeObjectURL(it.url));
-  tray = []; drawTray();
+  ptype = 'note'; tray = []; drawTray();
   $('#txt').value = ''; $('#day').value = isoDay(new Date()); updDayLabel(); updCompReady();
   if (voicePreviewUrl) { URL.revokeObjectURL(voicePreviewUrl); voicePreviewUrl = ''; }
   $('#vprev').hidden = true; $('#vprev').removeAttribute('src');
@@ -925,6 +975,7 @@ function resetComposerState(files) {
   closeComposer();
 }
 async function saveDrive(text, files) {
+  const day = $('#day').value || isoDay(new Date()), type = ptype;
   for (const it of files) { const err = fileLimitError(it); if (err) { toast(err); return; } }
   const q = CLOUD.getQuota ? CLOUD.getQuota() : null;
   if (q && q.limit != null && q.available != null) {
@@ -944,13 +995,13 @@ async function saveDrive(text, files) {
         }
       }
     }
-    await CLOUD.saveEntry({ date: $('#day').value || isoDay(new Date()), text, files: files.map(x => x.file), useFileDate: $('#fdate').checked, posters });
+    await CLOUD.saveEntry({ date: day, text, files: files.map(x => x.file), type, posters });
     resetComposerState(files);
     const cs = CLOUD.state();
-    if (cs.status === 'signed_out') toast('Збережено на пристрої. Увійдіть у Google Drive, щоб надіслати.');
-    else if (cs.status === 'expired') toast('Збережено на пристрої. Сесія Google завершилась — увійдіть знову.');
-    else if (!navigator.onLine || !cs.online) toast('Збережено на пристрої. Піде в Google Drive, щойно буде мережа.');
-    else toast('Збережено в архів.');
+    if (cs.status === 'signed_out') dayToast(day, 'Поки на пристрої: увійдіть у Google Drive, щоб надіслати.', 'Збережено на пристрої. Увійдіть у Google Drive, щоб надіслати.');
+    else if (cs.status === 'expired') dayToast(day, 'Поки на пристрої: сесія Google завершилась — увійдіть знову.', 'Збережено на пристрої. Сесія Google завершилась — увійдіть знову.');
+    else if (!navigator.onLine || !cs.online) dayToast(day, 'Піде в Google Drive, щойно буде мережа.', 'Збережено на пристрої. Піде в Google Drive, щойно буде мережа.');
+    else dayToast(day, '', 'Збережено в архів.');
     refreshBanner();
     await render();
     if (cloudViewRef) {

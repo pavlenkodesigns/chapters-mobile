@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
-<link rel="stylesheet" href="styles.css?v=46">
+<link rel="stylesheet" href="styles.css?v=47">
 <title>Chapters</title>
 </head>
 <body>
@@ -179,7 +179,7 @@
       <div class="sheet-handle"></div>
     </div>
     <div class="ph comp-ph">
-      <b id="comp-title">Нова нотатка</b>
+      <b id="comp-title">Новий запис</b>
       <label class="date-chip" for="day">
         <span id="day-label">Сьогодні</span>
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
@@ -207,10 +207,15 @@
           <button id="ccancel" class="link" type="button">Скасувати</button>
         </div>
       </div>
+      <!-- тип запису стоїть просто над вибраними фото й відео (2.6.0) -->
+      <div id="ptype" class="seg ptype" role="group" aria-label="Тип запису" hidden>
+        <button type="button" data-t="note" class="on" aria-pressed="true">Замітка</button>
+        <button type="button" data-t="post" aria-pressed="false">Публікація</button>
+      </div>
+      <p id="ptype-hint" class="ptype-hint" hidden></p>
       <div id="tray" class="tray"></div>
     </div>
     <div class="comp-footer">
-      <label id="fdate-wrap" class="ck fdate-chip" hidden><input id="fdate" type="checkbox"> <span>дата з файлу</span></label>
       <div class="comp-toolbar">
         <div class="comp-tools-left">
           <div class="attach-wrap">
@@ -280,9 +285,9 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="config.js"></script>
-<script src="googleDriveProvider.js?v=46"></script>
-<script src="auth.js?v=46"></script>
-<script src="cloudview.js?v=46"></script>
-<script src="app.js?v=46"></script>
+<script src="googleDriveProvider.js?v=47"></script>
+<script src="auth.js?v=47"></script>
+<script src="cloudview.js?v=47"></script>
+<script src="app.js?v=47"></script>
 </body>
 </html>

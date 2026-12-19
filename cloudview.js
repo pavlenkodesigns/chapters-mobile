@@ -93,6 +93,21 @@ function mount(a) {
   const hasPc = () => !!(cloud.state && cloud.state().pc);
   // обкладинка відео, яку зробив телефон: лише справжня картинка data:image/…;base64 (без лапок — безпечно і в атрибуті файлу глави)
   const isPoster = s => typeof s === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s);
+  /* Як показати запис (2.6.0): 'text' — просто текст (нотатка); 'zam' — «Замітка»: фото, відео,
+     голосове чи кружечок, під ним короткий неяскравий підпис (або без підпису); 'pub' — «Публікація»: фото й відео
+     (кілька гортаються вбік), під ними повний текст, під ним голосове — одним цілим. Так і в Хронології, і в дні, і в главах.
+     Нові записи несуть тип самі: допис (kind 'post') або style: 'note'. Старі — за таким правилом:
+     підпис до 150 знаків — замітка, довший підпис і дописи з кількох файлів — публікація */
+  const LONG_CAP = 150;
+  const isCircleMedia = (m, e) => !!m && m.kind === 'video' && (/circle|video_note/i.test(m.name || '') || e.kind === 'video_note');
+  const isVisual = (m, e) => !!m && (m.kind === 'image' || m.kind === 'video') && !isCircleMedia(m, e);
+  const textOf = e => String((e.kind === 'note' || e.kind === 'post' ? e.text : e.caption) || '');
+  function lookOf(e) {
+    if (e.kind === 'note') return 'text';
+    if (e.kind === 'post' || (e.media || []).length > 1) return 'pub';
+    if (e.style === 'note') return 'zam';
+    return textOf(e).trim().length > LONG_CAP ? 'pub' : 'zam';
+  }
   let mode = 'timeline'; // за замовчуванням: «Хронологія»
   let V = { y: T.getFullYear(), m: T.getMonth() + 1 }, sel = today, urls = [], focusId = null;
 
@@ -584,36 +599,76 @@ function mount(a) {
     return wrap;
   }
 
-  function entryEl(e, onMutate) {
-    const imgs = (e.media || []).filter(m => m.kind === 'image' || m.kind === 'video');
-    const others = (e.media || []).filter(m => m.kind !== 'image' && m.kind !== 'video');
-    const hasVisual = imgs.length > 0;
-    const el = h('article', { class: 'cen' + (hasVisual ? ' media-first' : '') + (e.id === focusId ? ' focus' : '') });
-    const body = h('div', { class: 'cbody' });
-
-    if (imgs.length > 1) {
-      const grid = h('div', { class: 'cm-grid' });
-      imgs.forEach(m => grid.append(mediaEl(m, e, true)));
-      body.append(grid);
-    } else {
-      imgs.forEach(m => body.append(mediaEl(m, e, false)));
-    }
-
-    const txt = e.kind === 'note' || e.kind === 'post' ? e.text : e.caption;
-    if (txt) {
-      const ctxEl = h('div', { class: 'ctx', text: txt });
-      body.append(ctxEl);
-      requestAnimationFrame(() => {
-        if (ctxEl.scrollHeight > 142) {
-          ctxEl.classList.add('ctx-clamp');
-          ctxEl.onclick = ev => {
-            ev.stopPropagation();
-            ctxEl.classList.toggle('ctx-expanded');
-          };
-        }
+  /* Кілька фото й відео в публікації (2.6.0): гортаються пальцем убік, кожне видно цілком, без обрізки.
+     Під ними крапки — скільки всього файлів (якщо їх більше 10 — замість крапок лічильник у куті).
+     Висота стрічки — за першим фото (не вужча за 3:4 і не ширша за 1,91:1), решта вписуються в неї цілком */
+  const CAR_MIN = 0.75, CAR_MAX = 1.91;
+  function carouselEl(list, e) {
+    const n = list.length, track = h('div', { class: 'ccar-track' });
+    const slides = list.map(m => { const s = h('div', { class: 'ccar-slide' }, mediaEl(m, e, false)); track.append(s); return s; });
+    const dots = n <= 10 ? h('div', { class: 'ccar-dots', 'aria-hidden': 'true' }, list.map((_, i) => h('i', { class: i ? '' : 'on' }))) : null;
+    const count = n > 10 ? h('span', { class: 'ccar-n', text: `1/${n}` }) : null;
+    let cur = 0, raf = 0, ratioSet = false;
+    const setRatio = (w, hh) => { if (ratioSet || !w || !hh) return; ratioSet = true; track.style.setProperty('--car', String(Math.max(CAR_MIN, Math.min(CAR_MAX, w / hh)))); };
+    if (list[0] && list[0].w && list[0].h) setRatio(list[0].w, list[0].h);
+    // подія load не спливає, тож ловимо її на шляху вниз: перше фото (чи обкладинка відео) задає висоту стрічки
+    track.addEventListener('load', ev => { const t = ev.target; if (t && t.tagName === 'IMG' && slides[0].contains(t) && t.naturalWidth) setRatio(t.naturalWidth, t.naturalHeight); }, true);
+    track.addEventListener('scroll', () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const i = Math.max(0, Math.min(n - 1, Math.round(track.scrollLeft / (track.clientWidth || 1))));
+        if (i === cur) return;
+        cur = i;
+        if (dots) [...dots.children].forEach((d, k) => d.classList.toggle('on', k === i));
+        if (count) count.textContent = `${i + 1}/${n}`;
+        // відео, яке відгорнули, замовкає
+        slides.forEach((s, k) => { if (k !== i) s.querySelectorAll('video').forEach(v => { try { v.pause(); } catch (x) {} }); });
       });
+    }, { passive: true });
+    // мишкою гортати вбік незручно: стрілки (видно лише на пристроях із мишкою)
+    const go = d => track.scrollTo({ left: Math.max(0, Math.min(n - 1, cur + d)) * track.clientWidth, behavior: 'smooth' });
+    return h('div', { class: 'ccar' }, track, count, dots,
+      h('button', { class: 'ccar-btn prev', type: 'button', 'aria-label': 'Попереднє', text: '‹', onclick: ev => { ev.stopPropagation(); go(-1); } }),
+      h('button', { class: 'ccar-btn next', type: 'button', 'aria-label': 'Наступне', text: '›', onclick: ev => { ev.stopPropagation(); go(1); } }));
+  }
+  // повний текст (нотатка, публікація): довгий згортається, дотик розгортає
+  function textBlock(txt) {
+    const el = h('div', { class: 'ctx', text: txt });
+    requestAnimationFrame(() => {
+      if (el.scrollHeight > 142) {
+        el.classList.add('ctx-clamp');
+        el.onclick = ev => { ev.stopPropagation(); el.classList.toggle('ctx-expanded'); };
+      }
+    });
+    return el;
+  }
+  // підпис замітки: дрібний і неяскравий, до трьох рядків; дотик показує весь
+  function capBlock(txt) {
+    const el = h('div', { class: 'ccap ccap-clamp', text: txt });
+    el.onclick = ev => { ev.stopPropagation(); el.classList.toggle('ccap-expanded'); };
+    return el;
+  }
+
+  function entryEl(e, onMutate) {
+    const look = lookOf(e), ms = e.media || [];
+    const vis = ms.filter(m => isVisual(m, e)), rest = ms.filter(m => !isVisual(m, e));
+    const el = h('article', { class: 'cen look-' + look + (vis.length ? ' media-first' : '') + (e.id === focusId ? ' focus' : '') });
+    const body = h('div', { class: 'cbody' });
+    const txt = textOf(e);
+    if (look === 'pub') {
+      // публікація: фото й відео → повний текст → голосове та інші файли, одним цілим
+      if (vis.length > 1) body.append(carouselEl(vis, e));
+      else vis.forEach(m => body.append(mediaEl(m, e, false)));
+      if (txt) body.append(textBlock(txt));
+      rest.forEach(m => body.append(mediaEl(m, e, false)));
+    } else if (look === 'zam') {
+      // замітка: фото, відео, голосове чи кружечок, під ним підпис
+      ms.forEach(m => body.append(mediaEl(m, e, false)));
+      if (txt) body.append(capBlock(txt));
+    } else {
+      if (txt) body.append(textBlock(txt));
+      ms.forEach(m => body.append(mediaEl(m, e, false)));
     }
-    others.forEach(m => body.append(mediaEl(m, e, false)));
     (e.links || []).forEach(l => {
       if (/^https?:\/\//.test(l.url)) body.append(h('a', { class: 'clnk', href: l.url, target: '_blank', rel: 'noopener noreferrer', text: l.title || l.url }));
     });
@@ -884,7 +939,8 @@ function mount(a) {
     day.append(
       h('div', { class: 'dhead' },
         h('div', {}, h('b', { text: dt.toLocaleDateString('uk-UA', { weekday: 'long' }) }), h('div', { class: 'dsub', text: dt.toLocaleDateString('uk-UA', { day: 'numeric', month: 'long', year: 'numeric' }) })),
-        h('button', { class: 'chip', type: 'button', text: 'Додати в цей день', onclick: () => a.openComposer(sel) })
+        // у майбутні дні записів не додаємо (2.6.0)
+        sel <= isoDay(new Date()) ? h('button', { class: 'chip', type: 'button', text: 'Додати в цей день', onclick: () => a.openComposer(sel) }) : null
       )
     );
     const dayEntries = (d.entries || []).filter(e => !isDeletedLocal(e.id));
@@ -1014,7 +1070,7 @@ function mount(a) {
     if (nPhoto) s.push(`${nPhoto} фото`);
     if (nVid) s.push(`${nVid} відео`);
     if (nAud) s.push(`${nAud} ${chPlural(nAud, ['аудіозапис', 'аудіозаписи', 'аудіозаписів'])}`);
-    if (nPost) s.push(`${nPost} ${chPlural(nPost, ['допис', 'дописи', 'дописів'])}`);
+    if (nPost) s.push(`${nPost} ${chPlural(nPost, ['публікація', 'публікації', 'публікацій'])}`);
     if (nNote) s.push(`${nNote} ${chPlural(nNote, ['нотатка', 'нотатки', 'нотаток'])}`);
     return s.join(' · ');
   };
@@ -1218,30 +1274,56 @@ function mount(a) {
         gal = [];
       };
 
+      // відео у файл глави: { html, thumbOnly } або null. Обкладинка — від ПК (thumb) або та, що зробив телефон
+      const embedVideo = async (m, lbl, e, cls) => {
+        let posterAttr = '';
+        if (m.thumb) {
+          try {
+            const pb = await cloud.getMedia(m.thumb);
+            if (pb && pb.size <= 3 * 1024 * 1024 && totalBytes + pb.size <= MAX_EMBED_TOTAL) {
+              const pUrl = await blobToDataUrl(pb); totalBytes += pb.size; posterAttr = ` poster="${pUrl}"`;
+            }
+          } catch (_) {}
+        }
+        const r = await loadAndEmbed(m, lbl, true, e);
+        if (!r) return null;
+        if (r.usedThumbOnly) return { html: `<img class="z" loading="lazy" alt="" src="${r.dataUrl}">`, thumbOnly: true };
+        // обкладинка від телефона (перевірена isPoster: без лапок, тож в атрибут кладемо як є)
+        if (!posterAttr && isPoster(m.poster)) { posterAttr = ` poster="${m.poster}"`; totalBytes += Math.round(m.poster.length * 0.75); }
+        return { html: `<video controls playsinline webkit-playsinline preload="metadata"${posterAttr} src="${r.dataUrl}"></video>`, thumbOnly: false };
+      };
+      const pcVideoNote = () => (hasPc() ? 'Відео (оригінал на ПК)' : 'Відео (завелике для цього файлу)');
+      // типи записів (2.6.0): просто фото — у галерею глави (як обрано в оформленні); замітка — файл на всю ширину,
+      // під ним короткий підпис; публікація — одним цілим: фото й відео (кілька гортаються вбік), під ними текст, під ним голосове
       for (const e of d.entries) {
-        const ms = e.media || [];
-        if (e.kind === 'note' || (!ms.length && e.text)) {
+        const ms = e.media || [], look = lookOf(e), txt = textOf(e).trim();
+        if (look === 'text' || (!ms.length && look !== 'pub')) {
           flushGal();
-          if (e.text && e.text.trim()) parts.push(`<div class="note">${chLinkifyHtml(escHtml(e.text.trim()))}</div>`);
+          if (txt) parts.push(`<div class="note">${chLinkifyHtml(escHtml(txt))}</div>`);
           continue;
         }
-        if (e.kind === 'post') {
+        if (look === 'pub') {
           flushGal();
-          const imgs = [], auds = [], vids = [], others = [];
+          const vis = [], auds = [], others = [];
+          let thumbNote = false;
           for (const m of ms) {
             const lbl = m.name || m.title || m.kind || 'файл';
-            if (m.kind === 'image') {
-              const r = await loadAndEmbed(m, lbl, false, e);
-              if (r) imgs.push(r.dataUrl);
+            if (isVisual(m, e)) {
+              if (m.kind === 'image') {
+                const r = await loadAndEmbed(m, lbl, false, e);
+                if (r) vis.push(`<img class="z" loading="lazy" alt="" src="${r.dataUrl}">`);
+              } else {
+                const v = await embedVideo(m, lbl, e);
+                if (v) { vis.push(v.html); if (v.thumbOnly) thumbNote = true; }
+              }
             } else if (m.kind === 'audio') {
               const r = await loadAndEmbed(m, lbl, false, e);
-              if (r) auds.push([r.dataUrl, m.title || m.name || 'Аудіо']);
+              if (r) auds.push(`<div class="aud">${m.title ? `<span>${escHtml(m.title)}</span>` : ''}<audio controls preload="none" src="${r.dataUrl}"></audio></div>`);
             } else if (m.kind === 'video') {
-              const r = await loadAndEmbed(m, lbl, true, e);
-              if (r && !r.usedThumbOnly) vids.push([r.dataUrl, m.title || '']);
-              else if (r && r.usedThumbOnly) imgs.push(r.dataUrl);
+              const v = await embedVideo(m, lbl, e);  // кружечок у публікації
+              if (v) auds.push(v.thumbOnly ? `<div class="aud">${v.html}</div>` : `<figure class="vid-c">${v.html}</figure>`);
             } else {
-              others.push(lbl);
+              others.push(`<div class="aud"><span>📎 ${escHtml(lbl)}</span></div>`);
             }
             doneTasks++; await tick();
           }
@@ -1249,59 +1331,51 @@ function mount(a) {
             let host = l.url; try { host = new URL(l.url).host; } catch (_) {}
             return `<a class="lnk" href="${escHtml(l.url)}" target="_blank" rel="noopener noreferrer"><b>${escHtml(l.title || host)}</b><span>${escHtml(host)}</span></a>`;
           }).join('');
+          const media = vis.length > 1
+            ? `<div class="car"><div class="ctr">${vis.map(x => `<div class="cs">${x}</div>`).join('')}</div>`
+              + (vis.length <= 10 ? `<div class="cdots">${vis.map((_, i) => `<i${i ? '' : ' class="on"'}></i>`).join('')}</div>` : `<span class="cnum">1/${vis.length}</span>`)
+              + `<button class="cb pv" type="button" aria-label="Попереднє">‹</button><button class="cb nx" type="button" aria-label="Наступне">›</button></div>`
+            : vis.length ? `<div class="pone">${vis[0]}</div>` : '';
           parts.push(
             `<article class="post">`
-            + (e.text && e.text.trim() ? `<div class="ptx">${chLinkifyHtml(escHtml(e.text.trim()))}</div>` : '')
-            + (imgs.length ? `<div class="pgal c${Math.min(imgs.length, 4)}">${imgs.map(u => `<img class="z" loading="lazy" alt="" src="${u}">`).join('')}</div>` : '')
-            + auds.map(([u, t]) => `<div class="aud"><span>${escHtml(t)}</span><audio controls preload="none" src="${u}"></audio></div>`).join('')
-            + vids.map(([u, t]) => `<div class="aud"><video controls playsinline webkit-playsinline preload="metadata" src="${u}"></video>${t ? `<span>${escHtml(t)}</span>` : ''}</div>`).join('')
-            + others.map(t => `<div class="aud"><span>📎 ${escHtml(t)}</span></div>`).join('')
+            + media
+            + (thumbNote ? `<p class="pnote">${escHtml(pcVideoNote())}</p>` : '')
+            + (txt ? `<div class="ptx">${chLinkifyHtml(escHtml(txt))}</div>` : '')
+            + auds.join('') + others.join('')
             + (links ? `<div class="plinks">${links}</div>` : '')
             + `</article>`
           );
           continue;
         }
-        for (const m of ms) {
-          const lbl = m.name || m.title || m.kind || 'файл';
-          const cap = e.caption || m.title || '';
-          const isCircle = m.kind === 'video' && (/circle|video_note/i.test(m.name || '') || e.kind === 'video_note');
-          if (m.kind === 'image') {
-            const r = await loadAndEmbed(m, lbl, false, e);
-            if (r) {
-              const ar = (m.w && m.h) ? Math.max(0.35, Math.min(3.2, m.w / m.h)) : 1.5;
-              gal.push({ src: r.dataUrl, ar, cap });
-            }
-          } else {
+        // замітка: один файл і підпис під ним
+        const m = ms[0], lbl = m.name || m.title || m.kind || 'файл';
+        const isCircle = isCircleMedia(m, e);
+        if (m.kind === 'image') {
+          const r = await loadAndEmbed(m, lbl, false, e);
+          if (r && !txt) {
+            const ar = (m.w && m.h) ? Math.max(0.35, Math.min(3.2, m.w / m.h)) : 1.5;
+            gal.push({ src: r.dataUrl, ar, cap: '' });
+          } else if (r) {
             flushGal();
-            if (m.kind === 'video') {
-              let posterAttr = '';
-              if (m.thumb) {
-                try {
-                  const pb = await cloud.getMedia(m.thumb);
-                  if (pb && pb.size <= 3 * 1024 * 1024 && totalBytes + pb.size <= MAX_EMBED_TOTAL) {
-                    const pUrl = await blobToDataUrl(pb); totalBytes += pb.size; posterAttr = ` poster="${pUrl}"`;
-                  }
-                } catch (_) {}
-              }
-              const r = await loadAndEmbed(m, lbl, true, e);
-              // обкладинка від телефона (перевірена isPoster: без лапок, тож в атрибут кладемо як є)
-              if (!posterAttr && r && !r.usedThumbOnly && isPoster(m.poster)) {
-                posterAttr = ` poster="${m.poster}"`; totalBytes += Math.round(m.poster.length * 0.75);
-              }
-              if (r && !r.usedThumbOnly) {
-                parts.push(`<figure class="${isCircle ? 'vid-c' : 'vid'}"><video controls playsinline webkit-playsinline preload="metadata"${posterAttr} src="${r.dataUrl}"></video>${cap ? `<figcaption>${escHtml(cap)}</figcaption>` : ''}</figure>`);
-              } else if (r && r.usedThumbOnly) {
-                parts.push(`<figure class="vid"><img class="z" src="${r.dataUrl}" alt=""><figcaption>${escHtml((cap ? cap + ' · ' : '') + (hasPc() ? 'Відео (оригінал на ПК)' : 'Відео (завелике для цього файлу)'))}</figcaption></figure>`);
-              }
-            } else if (m.kind === 'audio') {
-              const r = await loadAndEmbed(m, lbl, false, e);
-              if (r) parts.push(`<div class="audio"><span>${escHtml(cap || 'Аудіо')}</span><audio controls preload="none" src="${r.dataUrl}"></audio></div>`);
-            } else {
-              parts.push(`<div class="fileitem">📎 ${escHtml(cap || lbl)}</div>`);
-            }
+            parts.push(`<figure class="zam"><img class="z" loading="lazy" alt="" src="${r.dataUrl}"><figcaption>${escHtml(txt)}</figcaption></figure>`);
           }
-          doneTasks++; await tick();
+        } else {
+          flushGal();
+          const cap = txt || m.title || '';
+          if (m.kind === 'video') {
+            const v = await embedVideo(m, lbl, e);
+            if (v && !v.thumbOnly) parts.push(`<figure class="${isCircle ? 'vid-c' : 'vid'}">${v.html}${cap ? `<figcaption>${escHtml(cap)}</figcaption>` : ''}</figure>`);
+            else if (v) parts.push(`<figure class="vid">${v.html}<figcaption>${escHtml((cap ? cap + ' · ' : '') + pcVideoNote())}</figcaption></figure>`);
+          } else if (m.kind === 'audio') {
+            const r = await loadAndEmbed(m, lbl, false, e);
+            // голосове з текстом: плеєр, під ним підпис — як підпис під фото
+            if (r) parts.push(`<div class="audio">${m.title && m.title !== txt ? `<span>${escHtml(m.title)}</span>` : ''}<audio controls preload="none" src="${r.dataUrl}"></audio>${txt ? `<p class="acap">${escHtml(txt)}</p>` : ''}</div>`);
+          } else {
+            parts.push(`<div class="fileitem">📎 ${escHtml(cap || lbl)}</div>`);
+          }
         }
+        doneTasks++; await tick();
+        // у записі з кількома файлами сюди не потрапляємо: це завжди публікація (lookOf)
       }
       flushGal();
       parts.push('</section>');
@@ -1372,6 +1446,16 @@ figcaption{font-size:14px;color:var(--t2);padding:7px 3px 4px;white-space:pre-wr
 .pgal{display:grid;gap:6px;grid-template-columns:1fr 1fr;margin:0 -8px 14px}.pgal img{width:100%;height:240px;object-fit:cover;border-radius:12px;cursor:zoom-in;display:block}
 .pgal.c1{grid-template-columns:1fr}.pgal.c1 img{height:auto;max-height:620px;object-fit:contain}.pgal.c3 img:first-child{grid-column:1/-1;height:340px}
 .post video{width:100%;border-radius:12px;display:block;margin-bottom:6px;background:#000}.aud{margin:0 0 12px}
+.pone{margin:0 0 16px}.pone img,.pone video{width:100%;height:auto;max-height:85vh;object-fit:contain;display:block;margin:0;border-radius:14px;background:#000;cursor:zoom-in}
+.car{position:relative;margin:0 0 16px}.ctr{display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none;border-radius:14px;background:#000;aspect-ratio:var(--car,1)}.ctr::-webkit-scrollbar{display:none}
+.cs{flex:0 0 100%;min-width:0;height:100%;scroll-snap-align:center;scroll-snap-stop:always;display:flex;align-items:center;justify-content:center}
+.cs img,.cs video{width:100%;height:100%;object-fit:contain;display:block;margin:0;border-radius:0;background:transparent;cursor:zoom-in}
+.cdots{display:flex;justify-content:center;gap:6px;margin-top:10px}.cdots i{width:6px;height:6px;border-radius:50%;background:var(--t2);opacity:.45}.cdots i.on{opacity:1;background:var(--t)}
+.cnum{position:absolute;top:10px;right:10px;background:rgba(0,0,0,.55);color:#fff;font:600 12px var(--sans);padding:3px 9px;border-radius:999px}
+.cb{position:absolute;top:calc(50% - 26px);width:40px;height:40px;border:0;border-radius:50%;background:rgba(0,0,0,.45);color:#fff;font-size:22px;line-height:1;cursor:pointer;display:none}.cb.pv{left:10px}.cb.nx{right:10px}
+@media(hover:hover) and (pointer:fine){.cb{display:block}}
+figure.zam{max-width:900px;margin:36px 0}figure.zam img{width:100%;height:auto;max-height:90vh;object-fit:contain;display:block;border-radius:14px;cursor:zoom-in;background:var(--card)}
+.acap{font-size:14px;color:var(--t2);margin:8px 2px 0;white-space:pre-wrap;line-height:1.4}.pnote{font-size:13px;color:var(--t2);margin:-8px 0 14px}
 .plinks{display:grid;gap:4px}.post a.lnk{display:block;padding:8px 0;text-decoration:none}.lnk b{display:block;font-weight:600}.lnk b::after{content:" ↗";opacity:.5;font-weight:400}.lnk span{font-size:13px;color:var(--t2)}
 footer{text-align:center;color:var(--t2);font-size:13px;padding:50px 20px 60px}
 #bar{position:fixed;top:0;left:0;right:0;z-index:20;display:flex;align-items:center;gap:14px;padding:12px 5vw;background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line);transform:translateY(-110%);transition:transform .25s}
@@ -1401,6 +1485,11 @@ $('#x').onclick=()=>lb.style.display='none';lb.onclick=e=>{if(e.target===lb)lb.s
 addEventListener('keydown',e=>{if(lb.style.display!='flex')return;if(e.key=='Escape')lb.style.display='none';if(e.key=='ArrowLeft')show(k-1);if(e.key=='ArrowRight')show(k+1)});
 let sx=0;lb.addEventListener('touchstart',e=>{sx=e.touches[0].clientX},{passive:true});
 lb.addEventListener('touchend',e=>{const d=e.changedTouches[0].clientX-sx;if(Math.abs(d)>60)show(k+(d<0?1:-1))});
+document.querySelectorAll('.car').forEach(c=>{const t=c.querySelector('.ctr'),s=[...t.children],d=c.querySelectorAll('.cdots i'),nm=c.querySelector('.cnum');let j=0;
+ const f=s[0]&&s[0].querySelector('img,video'),fit=(w,h)=>{if(w&&h)t.style.setProperty('--car',Math.max(.75,Math.min(1.91,w/h)))};
+ if(f){if(f.tagName=='IMG'){if(f.complete&&f.naturalWidth)fit(f.naturalWidth,f.naturalHeight);else f.addEventListener('load',()=>fit(f.naturalWidth,f.naturalHeight))}else f.addEventListener('loadedmetadata',()=>fit(f.videoWidth,f.videoHeight))}
+ t.addEventListener('scroll',()=>{const i=Math.round(t.scrollLeft/(t.clientWidth||1));if(i==j)return;j=i;d.forEach((x,n)=>x.classList.toggle('on',n==i));if(nm)nm.textContent=(i+1)+'/'+s.length;s.forEach((x,n)=>{if(n!=i)x.querySelectorAll('video').forEach(v=>v.pause())})},{passive:true});
+ c.querySelector('.pv').onclick=()=>t.scrollTo({left:Math.max(0,j-1)*t.clientWidth,behavior:'smooth'});c.querySelector('.nx').onclick=()=>t.scrollTo({left:Math.min(s.length-1,j+1)*t.clientWidth,behavior:'smooth'})});
 function onScroll(){const y=scrollY,h=hero?hero.offsetHeight:300;bar.classList.toggle('on',y>h*.7);
  const max=document.documentElement.scrollHeight-innerHeight;prog.style.width=(max>0?y/max*100:0)+'%'}
 addEventListener('scroll',onScroll,{passive:true});onScroll();
@@ -1547,31 +1636,32 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
         gal = [];
       };
 
+      // типи записів (2.6.0): просто фото — у галерею глави (як обрано в оформленні); замітка — файл на всю ширину,
+      // під ним короткий підпис; публікація — одним цілим: фото й відео (кілька гортаються вбік), текст, голосове
       d.entries.forEach(e => {
-        const ms = e.media || [];
-        const txt = (e.kind === 'note' || e.kind === 'post') ? e.text : e.caption;
-        if (e.kind === 'note' || (!ms.length && txt)) {
+        const ms = e.media || [], look = lookOf(e), txt = textOf(e).trim();
+        if (look === 'text' || (!ms.length && look !== 'pub')) {
           flushGal();
           if (txt) sec.append(h('div', { class: 'ch-pub-text', text: txt }));
           return;
         }
-        if (e.kind === 'post') {
+        if (look === 'pub') {
           flushGal();
           const card = h('article', { class: 'ch-pub-post' });
+          const vis = ms.filter(m => isVisual(m, e)), rest = ms.filter(m => !isVisual(m, e));
+          if (vis.length > 1) card.append(carouselEl(vis, e));
+          else vis.forEach(m => card.append(mediaEl(m, e, false)));
           if (txt) card.append(h('div', { class: 'ch-pub-text', text: txt }));
-          ms.forEach(m => card.append(mediaEl(m, e, false)));
+          rest.forEach(m => card.append(mediaEl(m, e, false)));
           sec.append(card);
           return;
         }
-        ms.forEach(m => {
-          if (m.kind === 'image') gal.push({ m, e });
-          else {
-            flushGal();
-            const card = h('div', { class: 'ch-pub-entry' }, mediaEl(m, e, false));
-            if (txt) card.append(h('div', { class: 'ch-pub-text', text: txt }));
-            sec.append(card);
-          }
-        });
+        const m = ms[0];
+        if (m.kind === 'image' && !txt) { gal.push({ m, e }); return; }
+        flushGal();
+        const card = h('div', { class: 'ch-pub-entry ch-pub-zam' }, mediaEl(m, e, false));
+        if (txt) card.append(h('div', { class: 'ch-pub-cap', text: txt }));
+        sec.append(card);
       });
       flushGal();
       main.append(sec);
@@ -2195,6 +2285,8 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
 
   return {
     show: () => { setMode(mode); drawChapters(); },
+    // що зараз відкрито: «Хронологія» чи «День» і який день (кнопка «+» додає запис саме в нього, 2.6.0)
+    current: () => ({ mode, day: sel }),
     invalidate: () => { tlDirty = true; },
     syncQuiet: () => syncTimelineQuiet(false),
     refresh: async () => {

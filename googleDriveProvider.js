@@ -463,13 +463,13 @@ function create(opts) {
 
   /* --- нормалізація записів --- */
   function normRemote(e) {
-    return { id: e.id, date: e.date, time: e.time || '00:00:00', kind: e.kind, text: e.text || '', caption: e.caption || '', links: e.links || [], private: !!e.private,
+    return { id: e.id, date: e.date, time: e.time || '00:00:00', kind: e.kind, text: e.text || '', caption: e.caption || '', style: e.style === 'note' ? 'note' : '', links: e.links || [], private: !!e.private,
       updated_at: e.updated_at, hasOriginalOnDesktop: !!e.hasOriginalOnDesktop, cloudPreviewOnly: !!e.cloudPreviewOnly, pending: null,
       media: (e.media || []).map(m => Object.assign({}, m)) };
   }
   function fromAdd(x) {
     const p = x.op, sent = id => (p.media || []).find(m => m.id === id) || {};
-    return { id: p.id, date: p.date, time: p.time, kind: p.kind, text: p.kind === 'note' || p.kind === 'post' ? p.text || '' : '', caption: p.caption || '', links: [], private: !!p.private,
+    return { id: p.id, date: p.date, time: p.time, kind: p.kind, text: p.kind === 'note' || p.kind === 'post' ? p.text || '' : '', caption: p.caption || '', style: p.style === 'note' ? 'note' : '', links: [], private: !!p.private,
       updated_at: p.updated_at, hasOriginalOnDesktop: false, cloudPreviewOnly: false, pending: x.state,
       media: (x.files || []).map(f => ({ id: f.mid, name: f.name, kind: f.kind, size: f.size, title: f.title || '', blob: f.blob || null, thumb: null, view: null, full: null,
         // копії в телефоні вже немає (або в телефоні лише зменшена копія фото), а сам файл лежить у Google Drive (transit/):
@@ -951,32 +951,33 @@ function create(opts) {
     const x = Object.assign({ opid: op.opid, op, state: 'queued', created: o.now(), tries: 0, files: files || [], error: '' }, extra || {});
     await putOp(x); await countOps(); flush().catch(() => {}); return x;
   }
-  /* saveEntry({date, text, files:[File], useFileDate, private, posters}): нотатка, фото/відео/аудіо/файл із підписом або допис із кількома файлами.
-     posters — Map(File → data:image/…): обкладинки відео, які зробив телефон. Вони йдуть разом із записом в inbox/ (ПК це поле пропускає) */
+  /* saveEntry({date, text, files:[File], type, private, posters}) — тип запису обирає людина (2.6.0):
+     - без файлів: нотатка (просто текст);
+     - один файл: «Замітка» — файл із підписом і позначкою style: 'note'. Так само голосове чи кружечок із текстом;
+     - «Публікація» (допис, kind 'post'): type 'post' з одним фото чи відео (не кружечком) або будь-які два файли й більше.
+       Показується одним цілим: фото й відео, під ними текст, під ним голосове.
+     Позначка style потрібна, щоб відрізнити нову замітку з довгим підписом від старих записів: у них тип вгадуємо за довжиною підпису.
+     posters — Map(File → data:image/…): обкладинки відео, які зробив телефон. Вони йдуть разом із записом в inbox/ (ПК це поле пропускає).
+     Дата з файлу (useFileDate) прибрана в 2.6.0: запис іде в день, обраний у вікні */
   async function saveEntry(a) {
     const posterOf = f => { const u = a.posters && typeof a.posters.get === 'function' ? a.posters.get(f) : null; return typeof u === 'string' && u.length <= 300000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(u) ? u : null; };
-    const now = new Date(o.now()), device = await dev(), text = String(a.text || '').trim().slice(0, 20000);
-    if (!text && !(a.files && a.files.length)) throw new CloudError('error', 'Додай текст або файл.');
+    const now = new Date(o.now()), device = await dev(), text = String(a.text || '').trim().slice(0, 20000), list = a.files || [];
+    if (!text && !list.length) throw new CloudError('error', 'Додай текст або файл.');
     const mk = (date, extra) => Object.assign({ opid: uuid(o.crypto), op: 'add', id: uuid(o.crypto), date, time: hmsOf(now), updated_at: isoZ(o.now()), device, private: !!a.private }, extra);
-    const groups = [];
-    if (a.useFileDate && a.files && a.files.length) {
-      if (text) groups.push({ date: a.date, text, files: [] });
-      a.files.forEach(f => groups.push({ date: f.lastModified ? isoDay(new Date(f.lastModified)) : a.date, text: '', files: [f] }));
-    } else groups.push({ date: a.date, text, files: a.files || [] });
-    const made = [];
-    for (const g of groups) {
-      const prepared = []; let i = 0;
-      for (const f of g.files) { const pr = await prep(f, ++i, hmsOf(now)); if (pr.kind === 'video') pr.poster = posterOf(f); prepared.push(pr); }
-      const single = prepared.length === 1;
-      const op = !prepared.length ? mk(g.date, { kind: 'note', text: g.text }) : single ? mk(g.date, { kind: prepared[0].kind, caption: g.text }) : mk(g.date, { kind: 'post', text: g.text });
-      const files = prepared.map((p, n) => {
-        const mid = single ? op.id : `${op.id}-${n + 1}`, tn = `${mid}${extOf(p.name)}`;
-        return { mid, name: p.name, kind: p.kind, mime: p.mime, size: p.size, sha: p.sha, blob: p.blob, transitName: tn, done: false };
-      });
-      op.media = files.map((f, n) => Object.assign({ id: f.mid, name: f.name, size: f.size, sha: f.sha, transit: 'transit/' + f.transitName }, prepared[n].poster ? { poster: prepared[n].poster } : {}));
-      made.push(await enqueue(op, files));
-    }
-    return made.map(x => x.op.id);
+    const prepared = []; let i = 0;
+    for (const f of list) { const pr = await prep(f, ++i, hmsOf(now)); if (pr.kind === 'video') pr.poster = posterOf(f); prepared.push(pr); }
+    const visual = prepared.length === 1 && (prepared[0].kind === 'image' || prepared[0].kind === 'video') && !/^circle_/i.test(prepared[0].name);
+    const asPost = prepared.length > 1 || (visual && a.type === 'post');
+    const op = !prepared.length ? mk(a.date, { kind: 'note', text })
+      : asPost ? mk(a.date, { kind: 'post', text })
+      : mk(a.date, { kind: prepared[0].kind, caption: text, style: 'note' });
+    const files = prepared.map((p, n) => {
+      const mid = asPost ? `${op.id}-${n + 1}` : op.id, tn = `${mid}${extOf(p.name)}`;
+      return { mid, name: p.name, kind: p.kind, mime: p.mime, size: p.size, sha: p.sha, blob: p.blob, transitName: tn, done: false };
+    });
+    op.media = files.map((f, n) => Object.assign({ id: f.mid, name: f.name, size: f.size, sha: f.sha, transit: 'transit/' + f.transitName }, prepared[n].poster ? { poster: prepared[n].poster } : {}));
+    const x = await enqueue(op, files);
+    return [x.op.id];
   }
   const base = (entry, p) => Object.assign({ opid: uuid(o.crypto), id: entry.id, date: entry.date, kind: entry.kind, updated_at: isoZ(o.now()), device: '' }, p);
   async function editEntry(entry, patch) {
