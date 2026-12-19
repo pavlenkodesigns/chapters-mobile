@@ -136,8 +136,10 @@ function mount(a) {
     if (capEl) capEl.textContent = cap || '';
     document.body.classList.add('lb-open');
     lb.hidden = false;
-    // спершу одразу показуємо превʼю, а оригінал фото з хмари тихо підміняє його, коли завантажиться
-    if (fullPath) cloud.getMedia(fullPath, { noCache: true }).then(b => { if (im.isConnected && !lb.hidden) im.src = keep(URL.createObjectURL(b)); }).catch(() => {});
+    // спершу одразу показуємо превʼю, а оригінал фото з хмари тихо підміняє його, коли завантажиться.
+    // fullPath — шлях у Google Drive або функція, яка сама дістає оригінал (фото з телефона, яке ще не обробив ПК)
+    if (fullPath) (typeof fullPath === 'function' ? fullPath() : cloud.getMedia(fullPath, { noCache: true }))
+      .then(b => { if (b && im.isConnected && !lb.hidden) im.src = keep(URL.createObjectURL(b)); }).catch(() => {});
   }
 
   const fmtSec = sec => {
@@ -413,7 +415,10 @@ function mount(a) {
     }
     if (m.blob && m.kind === 'image') {
       const u = keep(URL.createObjectURL(m.blob));
-      wrap.append(h('img', { alt: '', src: u, onclick: () => openLightbox(u, capText) }));
+      // після відправки в телефоні лишається лише копія для показу (2.4.2): оригінал на весь екран — із Google Drive.
+      // Не кешуємо його в телефоні, інакше фото знову зайняло б там місце
+      const orig = m.small && m.transit ? () => transitMedia(m, e, pm => pm.full || pm.view, { noCache: true }) : null;
+      wrap.append(h('img', { alt: '', src: u, onclick: () => openLightbox(u, capText, orig) }));
       return wrap;
     }
     if (m.kind === 'video') {

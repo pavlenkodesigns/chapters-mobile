@@ -469,8 +469,10 @@ function create(opts) {
     return { id: p.id, date: p.date, time: p.time, kind: p.kind, text: p.kind === 'note' || p.kind === 'post' ? p.text || '' : '', caption: p.caption || '', links: [], private: !!p.private,
       updated_at: p.updated_at, hasOriginalOnDesktop: false, cloudPreviewOnly: false, pending: x.state,
       media: (x.files || []).map(f => ({ id: f.mid, name: f.name, kind: f.kind, size: f.size, title: f.title || '', blob: f.blob || null, thumb: null, view: null, full: null,
-        // копії в телефоні вже немає, а сам файл лежить у Google Drive (transit/): звідти його й відкриваємо, поки ПК не обробив запис
-        transit: !f.blob && f.done && f.transitName ? 'transit/' + f.transitName : null,
+        // копії в телефоні вже немає (або в телефоні лише зменшена копія фото), а сам файл лежить у Google Drive (transit/):
+        // звідти його й відкриваємо, поки ПК не обробив запис
+        transit: (!f.blob || f.small) && f.done && f.transitName ? 'transit/' + f.transitName : null,
+        small: !!(f.small && f.blob),  // фото: у телефоні копія для показу, оригінал — у transit/
         // обкладинка відео, яку зробив сам телефон (data:image/jpeg), поки ПК не зробив свою
         poster: sent(f.mid).poster || null })) };
   }
@@ -757,7 +759,7 @@ function create(opts) {
     refreshing = (async () => {
       if (sessionStatus() === 'signed_out') return;
       set({ busy: true });
-      try { const r = await readJson('calendar.json', { force: true }); await refreshAcks(); pcSince().catch(() => {}); refreshQuota().catch(() => {}); syncChaptersToDrive().catch(() => {}); set({ syncedAt: o.now(), error: null, folder: 'ok' }); return r.data; }
+      try { const r = await readJson('calendar.json', { force: true }); await refreshAcks(); pcSince().catch(() => {}); refreshQuota().catch(() => {}); syncChaptersToDrive().catch(() => {}); slimSent(); set({ syncedAt: o.now(), error: null, folder: 'ok' }); return r.data; }
       catch (e) { setErr(e); throw e; } finally { set({ busy: false }); refreshing = null; }
     })();
     return refreshing;
@@ -852,8 +854,66 @@ function create(opts) {
         if (stop) break;
       }
       await countOps();
-    })().finally(() => { flushing = null; });
+    })().finally(() => { flushing = null; slimSent(); });
     return flushing;
+  }
+
+  /* --- фото, які вже лежать у Google Drive, телефон не тримає в повному розмірі (2.4.2) ---
+     Поки ПК не забрав запис, фото потрібне телефону лише для показу. Тож після відправки замість оригіналу лишаємо копію
+     до 1280 точок (такого ж розміру превʼю робить ПК), а оригінал на весь екран відкриваємо з transit/ у Google Drive.
+     Так фото не займає місце в телефоні двічі (у «Фото» і в застосунку), навіть коли ПК ще немає.
+     Те саме робимо й із фото, надісланими раніше (запускається після відправки та при оновленні). */
+  const SLIM_SIDE = 1280, SLIM_MIN = 300 * 1024;
+  const shrinkImage = 'shrinkImage' in o ? o.shrinkImage : (o.doc && o.doc.createElement && root.Image && root.URL) ? blob => new Promise((res, rej) => {
+    const url = root.URL.createObjectURL(blob), img = new root.Image();
+    const end = (fn, v) => { root.URL.revokeObjectURL(url); fn(v); };
+    img.onload = () => {
+      try {
+        const k = Math.min(1, SLIM_SIDE / Math.max(img.naturalWidth, img.naturalHeight)), c = o.doc.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+        const g = c.getContext('2d');
+        if (!/jpe?g/i.test(blob.type || '')) { g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); }  // прозоре тло PNG у JPEG стало б чорним
+        g.drawImage(img, 0, 0, c.width, c.height);  // поворот фото (EXIF) браузер уже врахував
+        c.toBlob(b => b ? end(res, b) : end(rej, new Error('toBlob')), 'image/jpeg', 0.8);
+      } catch (e) { end(rej, e); }
+    };
+    img.onerror = () => end(rej, new Error('decode'));
+    img.src = url;
+  }) : null;
+  // що зменшувати: фото, вже надіслане в transit/, більше 300 КБ, ще не зменшене і не спробуване; GIF не чіпаємо (там анімація)
+  const slimOk = f => f.kind === 'image' && f.done && f.blob && !f.small && !f.slimTried && f.blob.size > SLIM_MIN && !/gif/i.test(f.mime || f.blob.type || '');
+  // підміна — однією дією з базою: якщо запис тим часом підтвердив ПК і його прибрали, назад він не повернеться
+  const swapBlob = (opid, mid, patch) => tx('ops', 'readwrite', s => {
+    const rq = s.get(opid);
+    rq.onsuccess = () => {
+      const cur = rq.result, f = cur && cur.state === 'sent' && (cur.files || []).find(z => z.mid === mid);
+      if (f && slimOk(f)) { Object.assign(f, patch); s.put(cur); }
+    };
+    return rq;
+  });
+  let slimming = null;
+  function slimSent() {
+    if (!shrinkImage) return Promise.resolve();
+    if (slimming) return slimming;
+    slimming = (async () => {
+      const seen = new Set();
+      for (;;) {  // по одному фото: так менше пам’яті
+        let job = null;
+        for (const x of await allOps()) {
+          if (x.state !== 'sent') continue;
+          const f = (x.files || []).find(z => slimOk(z) && !seen.has(x.opid + '/' + z.mid));
+          if (f) { job = { x, f }; break; }
+        }
+        if (!job) break;
+        const { x, f } = job; seen.add(x.opid + '/' + f.mid);
+        let small = null;
+        try { small = await shrinkImage(f.blob); } catch (e) {}
+        // копія має бути помітно меншою, інакше лишаємо оригінал і більше не пробуємо
+        await swapBlob(x.opid, f.mid, small && small.size && small.size < f.blob.size * 0.8 ? { blob: small, small: true } : { slimTried: true });
+        await new Promise(r => setTimeout(r, 40));  // коротка пауза: якщо фото накопичилось багато, застосунок не підгальмовує
+      }
+    })().catch(() => {}).finally(() => { slimming = null; });
+    return slimming;
   }
   async function retryFailed() { for (const x of (await allOps()).filter(x => x.state === 'failed')) { x.state = 'queued'; x.tries = 0; x.error = ''; await putOp(x); } await countOps(); return flush(); }
   async function retryOp(opid) {
@@ -880,7 +940,7 @@ function create(opts) {
 
   return {
     init, signIn, resume, signOut, refresh, flush, retryFailed, retryOp, dropOp, getQuota: () => st.quota, refreshQuota, MAX_FILE,
-    getDay, listMonth, listDates, search, searchArchive, listChapters, listLocalChapters, getChapterBuilds, saveLocalChapter, deleteLocalChapter, syncChapters: syncChaptersToDrive, getMedia, processedMedia, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps,
+    getDay, listMonth, listDates, search, searchArchive, listChapters, listLocalChapters, getChapterBuilds, saveLocalChapter, deleteLocalChapter, syncChapters: syncChaptersToDrive, getMedia, processedMedia, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps, slimSent,
     onChange: f => { subs.add(f); return () => subs.delete(f); }, state: snapshot,
     isSignedIn: () => sessionStatus() === 'ok', hasSession: () => !!sess.token, setOnline: v => set({ online: !!v }),
     getManifest: () => readJson('manifest.json', { ttl: 3600000 }).then(r => r.data),
