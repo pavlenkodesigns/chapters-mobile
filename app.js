@@ -1,6 +1,6 @@
 'use strict';
 /* Chapters (мобільний): повноцінний клієнт архіву + надійна черга відправки (Google Drive та Telegram). */
-const VERSION = '2.3.0';
+const VERSION = '2.4.0';
 const CFG = window.CHAPTERS_CONFIG || {};
 const GW = String(CFG.gateway || '').replace(/\/+$/, '');
 const TG_MAX_FILE = 50 * 1024 * 1024;
@@ -74,7 +74,7 @@ function refreshBanner() {
     const cs = CLOUD.state();
     if (cs.status === 'signed_out') return banner('');
     if (cs.status === 'expired') return banner('Сесія Google Drive завершилась. Повторно авторизуйтесь, щоб синхронізувати записи.', () => CLOUD.resume().catch(() => showNav('arch')), 'Продовжити');
-    if (cs.folder === 'missing') return banner('Немає доступу до папки «Chapters» у Google Drive. Перевірте синхронізацію на ПК.', () => showNav('settings'), 'Налаштування');
+    if (cs.folder === 'missing') return banner('Немає доступу до папки «Chapters» у Google Drive. ' + (cs.pc ? 'Перевірте синхронізацію на ПК.' : 'Вийдіть із Google і увійдіть знову.'), () => showNav('settings'), 'Налаштування');
     if (!cs.online || !navigator.onLine) return banner('Немає інтернету. Показую збережену копію; нові записи підуть після відновлення зв’язку.');
     return banner('');
   }
@@ -126,6 +126,61 @@ function compress(file, max = 2560, q = 0.85) {
     img.src = url;
   });
 }
+/* Обкладинка відео: кадр приблизно з першої секунди, до 640 точок по довшому боці (data:image/jpeg).
+   Телефон робить її сам, щойно людина обрала відео: у записі одразу видно кадр, а не сіре поле.
+   Якщо браузер не відкрив відео (буває з HEVC на Android) або не встиг за 8 секунд — запис просто без обкладинки */
+function videoPoster(file, max = 640) {
+  return new Promise(resolve => {
+    const v = document.createElement('video'), url = URL.createObjectURL(file), timers = [];
+    let done = false, retried = false;
+    const later = (fn, ms) => timers.push(setTimeout(fn, ms));
+    const finish = r => {
+      if (done) return; done = true; timers.forEach(clearTimeout);
+      v.onloadedmetadata = v.onseeked = v.onerror = null;
+      try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) {}
+      v.remove(); URL.revokeObjectURL(url); resolve(r);
+    };
+    const grab = () => {
+      if (done) return;
+      const w = v.videoWidth, h = v.videoHeight;
+      if (!w || !h) return finish(null);
+      const k = Math.min(1, max / Math.max(w, h)), c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+      try {
+        const g = c.getContext('2d'); g.drawImage(v, 0, 0, c.width, c.height);
+        const px = g.getImageData(0, 0, c.width, c.height).data;
+        let seen = false, lit = false;  // чи є кадр узагалі і чи він не суцільно чорний
+        for (let i = 0; i < px.length; i += 4 * 97) if (px[i + 3]) { seen = true; if (px[i] > 8 || px[i + 1] > 8 || px[i + 2] > 8) { lit = true; break; } }
+        if (!lit && !retried) {
+          // кадр ще не готовий (iPhone тоді малює порожнечу або чорне): на мить запускаємо відео без звуку і пробуємо ще раз
+          retried = true;
+          const p = v.play(); if (p && p.catch) p.catch(() => {});
+          return later(() => { try { v.pause(); } catch (e) {} grab(); }, 400);
+        }
+        if (!seen) return finish(null);
+        finish({ url: c.toDataURL('image/jpeg', 0.7), w, h });
+      } catch (e) { finish(null); }
+    };
+    v.muted = true; v.defaultMuted = true; v.playsInline = true;
+    v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.setAttribute('webkit-playsinline', '');
+    v.preload = 'auto';
+    v.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none;z-index:-1';
+    v.onerror = () => finish(null);
+    v.onloadedmetadata = () => {
+      // не найперший кадр: на початку відео часто чорний
+      const d = v.duration, t = isFinite(d) && d > 0.3 ? Math.min(1, d / 3) : 0.001;
+      v.onseeked = () => { v.onseeked = null; grab(); };
+      try { v.currentTime = t; } catch (e) { grab(); }
+    };
+    later(() => finish(null), 8000);
+    // iPhone інколи не вантажить відео, поки його не запустити
+    later(() => { if (!done && v.readyState < 1) { const p = v.play(); if (p && p.catch) p.catch(() => {}); } }, 2500);
+    document.body.append(v);
+    v.src = url;
+  });
+}
+let posterQ = Promise.resolve(null);
+const queuePoster = f => (posterQ = posterQ.catch(() => null).then(() => videoPoster(f)).catch(() => null));  // по одному відео за раз: так менше пам’яті
 function fileLimitError(it) {
   const f = it.file, name = f.name || 'без назви';
   if (dest() === 'drive') {
@@ -155,7 +210,8 @@ function drawTray() {
       row.append(x); t.append(row);
     } else {
       row.className = 'ti' + (warn ? ' warn' : '');
-      const ic = document.createElement('div'); ic.className = 'ic'; ic.textContent = it.kind === 'video' ? (/^circle_/i.test(it.file.name || '') ? 'Кружок' : 'Відео') : it.kind === 'audio' ? 'Аудіо' : 'Файл'; row.append(ic);
+      if (it.kind === 'video' && it.poster) { const im = document.createElement('img'); im.src = it.poster.url; im.alt = ''; row.append(im); }
+      else { const ic = document.createElement('div'); ic.className = 'ic'; ic.textContent = it.kind === 'video' ? (/^circle_/i.test(it.file.name || '') ? 'Кружок' : 'Відео') : it.kind === 'audio' ? 'Аудіо' : 'Файл'; row.append(ic); }
       const sp = document.createElement('span'); sp.textContent = it.file.name || 'файл';
       const sm = document.createElement('small'); sm.textContent = ' · ' + sz(it.file.size); sp.append(sm);
       if (warn) { const tw = document.createElement('small'); tw.className = 'tw'; tw.textContent = warn; sp.append(tw); }
@@ -172,6 +228,7 @@ function addFiles(files, openAfter) {
   for (const f of files) {
     const kind = classify(f);
     const it = { file: f, kind, url: kind === 'image' || kind === 'audio' ? URL.createObjectURL(f) : '' };
+    if (kind === 'video') it.posterP = queuePoster(f).then(p => { it.poster = p; if (p && tray.includes(it)) drawTray(); return p; }).catch(() => null);
     tray.push(it);
     if (!firstErr) firstErr = fileLimitError(it);
   }
@@ -834,6 +891,10 @@ async function saveDrive(text, files) {
   }
   $('#send').disabled = true;
   try {
+    // обкладинки відео: ті, що ще робляться, чекаємо, але не довше 4 секунд
+    const making = files.filter(it => it.posterP && !it.poster);
+    if (making.length) await Promise.race([Promise.all(making.map(it => it.posterP.catch(() => null))), new Promise(r => setTimeout(r, 4000))]);
+    const posters = new Map(files.filter(it => it.poster).map(it => [it.file, it.poster.url]));
     if (window.CSCircleCache) {
       for (const it of files) {
         if (it.file && /^circle_/i.test(it.file.name || '')) {
@@ -841,7 +902,7 @@ async function saveDrive(text, files) {
         }
       }
     }
-    await CLOUD.saveEntry({ date: $('#day').value || isoDay(new Date()), text, files: files.map(x => x.file), useFileDate: $('#fdate').checked });
+    await CLOUD.saveEntry({ date: $('#day').value || isoDay(new Date()), text, files: files.map(x => x.file), useFileDate: $('#fdate').checked, posters });
     resetComposerState(files);
     const cs = CLOUD.state();
     if (cs.status === 'signed_out') toast('Збережено на пристрої. Увійдіть у Google Drive, щоб надіслати.');

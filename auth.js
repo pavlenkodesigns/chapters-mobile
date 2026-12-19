@@ -30,7 +30,7 @@ function mount(a) {
     const btn = h('button', { class: 'gbtn', type: 'button', disabled: busy || !cfgOk, onclick: () => cloud.signIn().catch(() => {}) }, gLogo(), h('span', { text: busy ? 'Входимо…' : 'Увійти через Google' }));
     g.append(h('div', { class: 'gcard' },
       h('h2', { text: 'Архів у Google Drive' }),
-      h('p', { class: 'glead', text: 'Увійди в Google, щоб бачити календар, пошук і записи, навіть коли комп’ютер вимкнено. Фото тут у повній якості, відео — у легкій версії. Оригінали відео лишаються на комп’ютері.' }),
+      h('p', { class: 'glead', text: 'Увійди через Google — і можна починати. Записи, фото й відео зберігатимуться у твоєму Google Drive, у папці «Chapters».' }),
       h('p', { class: 'gnote', text: 'Застосунок бачить лише ті файли в папці «Chapters», які створив сам, а решту твого Drive не відкриває.' }),
       btn,
       !cfgOk ? h('p', { class: 'gerr', role: 'alert', text: 'Не вказано Google Client ID. Відкрий config.js і встав його.' }) : null,

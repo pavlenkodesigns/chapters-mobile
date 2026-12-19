@@ -89,6 +89,10 @@ const escHtml = s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '
 
 function mount(a) {
   const cloud = a.cloud, T = new Date(), today = isoDay(T);
+  // чи підключалась уже програма на ПК до цього Drive. Хто поки працює тільки з телефона, тому написи про комп’ютер не показуємо
+  const hasPc = () => !!(cloud.state && cloud.state().pc);
+  // обкладинка відео, яку зробив телефон: лише справжня картинка data:image/…;base64 (без лапок — безпечно і в атрибуті файлу глави)
+  const isPoster = s => typeof s === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s);
   let mode = 'timeline'; // за замовчуванням: «Хронологія»
   let V = { y: T.getFullYear(), m: T.getMonth() + 1 }, sel = today, urls = [], focusId = null;
 
@@ -283,7 +287,7 @@ function mount(a) {
         poster.src = keep(URL.createObjectURL(b));
         circle.classList.add('ready');
       }).catch(() => {});
-    }
+    } else if (isPoster(m.poster)) { poster.src = m.poster; circle.classList.add('ready'); }  // обкладинка, яку зробив сам телефон
     circle.append(poster, ringSvg);
     wrap.append(circle);
 
@@ -355,7 +359,7 @@ function mount(a) {
       return loadingPromise;
     };
 
-    if (!m.thumb) {
+    if (!m.thumb && !isPoster(m.poster)) {
       if ('IntersectionObserver' in window) {
         const io = new IntersectionObserver(entries => {
           if (entries.some(en => en.isIntersecting)) {
@@ -431,9 +435,11 @@ function mount(a) {
         return wrap;
       }
       const thumbPath = (!compactMulti && isImg(m.view) ? m.view : '') || m.thumb || (isImg(m.view) ? m.view : '');
+      // обкладинка, яку зробив сам телефон, коли людина додала відео (data:…): поки ПК не зробив свою
+      const posterUrl = !thumbPath && isPoster(m.poster) ? m.poster : '';
       if (thumbPath || vidSrcPath) {
-        // обкладинки ще немає (ПК її не зробив): просте сіре поле. Порожня картинка без адреси на iPhone може не показатися зовсім
-        const ph = thumbPath ? h('img', { alt: m.title || '', class: 'ph', loading: 'lazy' }) : h('div', { class: 'vph' });
+        // обкладинки немає зовсім: просте сіре поле. Порожня картинка без адреси на iPhone може не показатися зовсім
+        const ph = thumbPath ? h('img', { alt: m.title || '', class: 'ph', loading: 'lazy' }) : posterUrl ? h('img', { alt: m.title || '', src: posterUrl }) : h('div', { class: 'vph' });
         wrap.append(ph);
         const loadPoster = thumbPath
           ? cloud.getMedia(thumbPath).then(b => {
@@ -441,7 +447,7 @@ function mount(a) {
               ph.src = u; ph.classList.remove('ph');
               return u;
             }).catch(() => '')
-          : Promise.resolve('');
+          : Promise.resolve(posterUrl);
         if (vidSrcPath) {
           // Відео з хмари вантажимо лише після дотику: легка версія важить десятки МБ, а день може мати кілька відео.
           // Обкладинка — звичайна картинка поверх плеєра; прибираємо її самі, щойно відео справді заграло.
@@ -597,7 +603,7 @@ function mount(a) {
     const act = h('div', { class: 'cact', hidden: true });
     const menu = h('div', { class: 'more-menu', hidden: true },
       h('button', { type: 'button', text: 'Змінити', onclick: () => { menu.hidden = true; editEntryInline(e, body, act, onMutate); } }),
-      h('button', { class: 'danger', type: 'button', text: 'Видалити', onclick: async () => { menu.hidden = true; if (!confirm('Видалити запис? На ПК він піде в кошик.')) return; markDeletedLocal(e.id); await cloud.deleteEntry(e); onMutate(); } })
+      h('button', { class: 'danger', type: 'button', text: 'Видалити', onclick: async () => { menu.hidden = true; if (!confirm(hasPc() ? 'Видалити запис? На ПК він піде в кошик.' : 'Видалити запис?')) return; markDeletedLocal(e.id); await cloud.deleteEntry(e); onMutate(); } })
     );
     const dotsSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     dotsSvg.setAttribute('viewBox', '0 0 24 24'); dotsSvg.setAttribute('width', '16'); dotsSvg.setAttribute('height', '16');
@@ -671,10 +677,15 @@ function mount(a) {
 
   function saveTlSnap(dates, dayDocs) {
     try {
+      let room = 600000;  // обкладинки від телефона (data:…) — лише в межах цього запасу: місця в localStorage мало
       const lite = dayDocs.map(d => ({
         date: d.date,
         entries: (d.entries || []).map(e => Object.assign({}, e, {
-          media: (e.media || []).map(m => Object.assign({}, m, { blob: null }))
+          media: (e.media || []).map(m => {
+            const c = Object.assign({}, m, { blob: null });
+            if (c.poster) { if (c.poster.length <= room) room -= c.poster.length; else c.poster = null; }
+            return c;
+          })
         }))
       }));
       localStorage.setItem(TL_SNAP_KEY, JSON.stringify({ dates, days: lite }));
@@ -1055,7 +1066,8 @@ function mount(a) {
       await new Promise(r => setTimeout(r, 0));
     };
 
-    const loadAndEmbed = async (m, label, allowThumbFallback) => {
+    // e — запис, з якого файл: потрібен для файлів із transit/ (їх уже міг обробити ПК, тоді беремо його копію)
+    const loadAndEmbed = async (m, label, allowThumbFallback, e) => {
       let blob = null, usedThumbOnly = false;
       try {
         if (m && m.blob) blob = m.blob;
@@ -1069,14 +1081,22 @@ function mount(a) {
             if (vp) {
               blob = await cloud.getMedia(vp).catch(() => null);
               if (blob && !/^video\//i.test(blob.type || '') && !/\.(mp4|mov|webm|m4v|ogv)$/i.test(vp)) blob = null;
+            } else if (m.transit && e && !(m.size > MAX_EMBED_SINGLE) && !(totalBytes + (m.size || 0) > MAX_EMBED_TOTAL)) {
+              // відео з телефона, яке ПК ще не обробив: оригінал лежить у Google Drive. Завеликі не качаємо — однаково не вмістяться
+              blob = await transitMedia(m, e, vidPick, { noCache: true }).catch(() => null);
             }
             if (!blob && allowThumbFallback && m.thumb) {
               blob = await cloud.getMedia(m.thumb).catch(() => null);
               if (blob) usedThumbOnly = true;
             }
+            if (!blob && allowThumbFallback && isPoster(m.poster)) {
+              totalBytes += Math.round(m.poster.length * 0.75);  // обкладинка, яку зробив телефон, уже готова до вкладення
+              return { dataUrl: m.poster, usedThumbOnly: true, size: 0 };
+            }
           } else if (m.kind === 'audio') {
             const ap = m.full || m.view;
             if (ap) blob = await cloud.getMedia(ap);
+            else if (m.transit && e) blob = await transitMedia(m, e, pm => pm.full, { noCache: true });  // голосове з телефона з Google Drive
           }
         }
       } catch (err) {
@@ -1167,10 +1187,10 @@ function mount(a) {
               const r = await loadAndEmbed(m, lbl, false);
               if (r) imgs.push(r.dataUrl);
             } else if (m.kind === 'audio') {
-              const r = await loadAndEmbed(m, lbl, false);
+              const r = await loadAndEmbed(m, lbl, false, e);
               if (r) auds.push([r.dataUrl, m.title || m.name || 'Аудіо']);
             } else if (m.kind === 'video') {
-              const r = await loadAndEmbed(m, lbl, true);
+              const r = await loadAndEmbed(m, lbl, true, e);
               if (r && !r.usedThumbOnly) vids.push([r.dataUrl, m.title || '']);
               else if (r && r.usedThumbOnly) imgs.push(r.dataUrl);
             } else {
@@ -1216,14 +1236,18 @@ function mount(a) {
                   }
                 } catch (_) {}
               }
-              const r = await loadAndEmbed(m, lbl, true);
+              const r = await loadAndEmbed(m, lbl, true, e);
+              // обкладинка від телефона (перевірена isPoster: без лапок, тож в атрибут кладемо як є)
+              if (!posterAttr && r && !r.usedThumbOnly && isPoster(m.poster)) {
+                posterAttr = ` poster="${m.poster}"`; totalBytes += Math.round(m.poster.length * 0.75);
+              }
               if (r && !r.usedThumbOnly) {
                 parts.push(`<figure class="${isCircle ? 'vid-c' : 'vid'}"><video controls playsinline webkit-playsinline preload="metadata"${posterAttr} src="${r.dataUrl}"></video>${cap ? `<figcaption>${escHtml(cap)}</figcaption>` : ''}</figure>`);
               } else if (r && r.usedThumbOnly) {
-                parts.push(`<figure class="vid"><img class="z" src="${r.dataUrl}" alt=""><figcaption>${escHtml((cap ? cap + ' · ' : '') + 'Відео (оригінал на ПК)')}</figcaption></figure>`);
+                parts.push(`<figure class="vid"><img class="z" src="${r.dataUrl}" alt=""><figcaption>${escHtml((cap ? cap + ' · ' : '') + (hasPc() ? 'Відео (оригінал на ПК)' : 'Відео (завелике для цього файлу)'))}</figcaption></figure>`);
               }
             } else if (m.kind === 'audio') {
-              const r = await loadAndEmbed(m, lbl, false);
+              const r = await loadAndEmbed(m, lbl, false, e);
               if (r) parts.push(`<div class="audio"><span>${escHtml(cap || 'Аудіо')}</span><audio controls preload="none" src="${r.dataUrl}"></audio></div>`);
             } else {
               parts.push(`<div class="fileitem">📎 ${escHtml(cap || lbl)}</div>`);
@@ -1705,7 +1729,7 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
           if (state.saving) return;
           state.saving = true; updateChrome();
           try {
-            const nv = chPcOnlyVideos(filtered.days);
+            const nv = hasPc() ? chPcOnlyVideos(filtered.days) : 0;  // без програми на ПК повну версію нікому збирати
             const ch = {
               id: existing ? existing.id : ('ch-' + Date.now()),
               title: state.title.trim(),
@@ -1959,7 +1983,7 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
         count: filtered.count,
         days: filtered.days
       };
-      const nv = chPcOnlyVideos(filtered.days);
+      const nv = hasPc() ? chPcOnlyVideos(filtered.days) : 0;
       if (nv) body.append(h('div', { class: 'ch-full ch-full-wiz wait' },
         h('b', { class: 'ch-full-t', text: 'Повна версія збереться на комп’ютері' }),
         h('small', { class: 'ch-full-n', text: `${chOrigText(nv)} Коли на комп’ютері буде відкрита програма Chapters, вона сама збере повну версію з оригіналами. Тут, у списку розділів, буде видно, коли вона готова.` })));
@@ -2006,7 +2030,7 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
     const fulls = [];
     all.forEach(ch => {
       let fullEl = null;
-      if (ch.source !== 'cloud' && ch.full) {
+      if (ch.source !== 'cloud' && ch.full && hasPc()) {
         fullEl = h('div', { class: 'ch-full' });
         const retry = async () => {
           fullEl.querySelectorAll('button').forEach(b => { b.disabled = true; });

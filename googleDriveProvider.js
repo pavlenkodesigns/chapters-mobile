@@ -16,7 +16,7 @@ const DAY = 86400000;
 const MSG = {
   auth: 'Сесія Google завершилась. Натисни «Продовжити», щоб увійти знову.',
   offline: 'Немає зв’язку. Показую збережене, нові записи підуть, коли з’явиться інтернет.',
-  noroot: 'Не бачу папку «Chapters» у цьому Google Drive. Переконайся, що на ПК виконано першу синхронізацію тим самим Google-акаунтом (і тим самим OAuth-проєктом для drive.file).',
+  noroot: 'Не вдалося створити папку «Chapters» у Google Drive. Вийди з Google і увійди знову: під час входу дозволь доступ до Google Drive.',
   full: 'У Google Drive закінчилося місце.',
   rate: 'Google тимчасово обмежив запити. Спробуй за хвилину.',
   forbidden: 'Google не дав доступу. Увійди знову й підтверди доступ до файлів.',
@@ -465,12 +465,14 @@ function create(opts) {
       media: (e.media || []).map(m => Object.assign({}, m)) };
   }
   function fromAdd(x) {
-    const p = x.op;
+    const p = x.op, sent = id => (p.media || []).find(m => m.id === id) || {};
     return { id: p.id, date: p.date, time: p.time, kind: p.kind, text: p.kind === 'note' || p.kind === 'post' ? p.text || '' : '', caption: p.caption || '', links: [], private: !!p.private,
       updated_at: p.updated_at, hasOriginalOnDesktop: false, cloudPreviewOnly: false, pending: x.state,
       media: (x.files || []).map(f => ({ id: f.mid, name: f.name, kind: f.kind, size: f.size, title: f.title || '', blob: f.blob || null, thumb: null, view: null, full: null,
         // копії в телефоні вже немає, а сам файл лежить у Google Drive (transit/): звідти його й відкриваємо, поки ПК не обробив запис
-        transit: !f.blob && f.done && f.transitName ? 'transit/' + f.transitName : null })) };
+        transit: !f.blob && f.done && f.transitName ? 'transit/' + f.transitName : null,
+        // обкладинка відео, яку зробив сам телефон (data:image/jpeg), поки ПК не зробив свою
+        poster: sent(f.mid).poster || null })) };
   }
   function overlay(remote, ops, date) {
     const by = new Map(remote.map(e => [e.id, e]));
@@ -613,6 +615,7 @@ function create(opts) {
         media: (e.media || []).map(m => {
           const c = Object.assign({}, m);
           delete c.blob;
+          delete c.poster;  // обкладинки від телефона (data:…) у Drive не шлемо: список глав відправляється при кожному оновленні
           return c;
         })
       }))
@@ -778,8 +781,10 @@ function create(opts) {
     const x = Object.assign({ opid: op.opid, op, state: 'queued', created: o.now(), tries: 0, files: files || [], error: '' }, extra || {});
     await putOp(x); await countOps(); flush().catch(() => {}); return x;
   }
-  /* saveEntry({date, text, files:[File], useFileDate, private}): нотатка, фото/відео/аудіо/файл із підписом або допис із кількома файлами */
+  /* saveEntry({date, text, files:[File], useFileDate, private, posters}): нотатка, фото/відео/аудіо/файл із підписом або допис із кількома файлами.
+     posters — Map(File → data:image/…): обкладинки відео, які зробив телефон. Вони йдуть разом із записом в inbox/ (ПК це поле пропускає) */
   async function saveEntry(a) {
+    const posterOf = f => { const u = a.posters && typeof a.posters.get === 'function' ? a.posters.get(f) : null; return typeof u === 'string' && u.length <= 300000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(u) ? u : null; };
     const now = new Date(o.now()), device = await dev(), text = String(a.text || '').trim().slice(0, 20000);
     if (!text && !(a.files && a.files.length)) throw new CloudError('error', 'Додай текст або файл.');
     const mk = (date, extra) => Object.assign({ opid: uuid(o.crypto), op: 'add', id: uuid(o.crypto), date, time: hmsOf(now), updated_at: isoZ(o.now()), device, private: !!a.private }, extra);
@@ -790,14 +795,15 @@ function create(opts) {
     } else groups.push({ date: a.date, text, files: a.files || [] });
     const made = [];
     for (const g of groups) {
-      const prepared = []; let i = 0; for (const f of g.files) prepared.push(await prep(f, ++i, hmsOf(now)));
+      const prepared = []; let i = 0;
+      for (const f of g.files) { const pr = await prep(f, ++i, hmsOf(now)); if (pr.kind === 'video') pr.poster = posterOf(f); prepared.push(pr); }
       const single = prepared.length === 1;
       const op = !prepared.length ? mk(g.date, { kind: 'note', text: g.text }) : single ? mk(g.date, { kind: prepared[0].kind, caption: g.text }) : mk(g.date, { kind: 'post', text: g.text });
       const files = prepared.map((p, n) => {
         const mid = single ? op.id : `${op.id}-${n + 1}`, tn = `${mid}${extOf(p.name)}`;
         return { mid, name: p.name, kind: p.kind, mime: p.mime, size: p.size, sha: p.sha, blob: p.blob, transitName: tn, done: false };
       });
-      op.media = files.map(f => ({ id: f.mid, name: f.name, size: f.size, sha: f.sha, transit: 'transit/' + f.transitName }));
+      op.media = files.map((f, n) => Object.assign({ id: f.mid, name: f.name, size: f.size, sha: f.sha, transit: 'transit/' + f.transitName }, prepared[n].poster ? { poster: prepared[n].poster } : {}));
       made.push(await enqueue(op, files));
     }
     return made.map(x => x.op.id);
