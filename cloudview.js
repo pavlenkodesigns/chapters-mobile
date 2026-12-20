@@ -172,6 +172,21 @@ function mount(a) {
   const PLAY_D = 'M8 5.14v14l11-7-11-7z', PAUSE_D = 'M6 5h4v14H6zm8 0h4v14h-4z';
   const isVidPath = p => /\.(mp4|mov|webm|m4v|ogv)(\?|$)/i.test(p || '');
   const vidPick = pm => pm.full || pm.lite || (isVidPath(pm.view) ? pm.view : '');
+  /* Голосове (2.9.0): спершу копія, яку ПК зробив для будь-якого пристрою (m.voice — AAC .m4a), потім сам файл.
+     Старі голосові Google Drive віддає як «невідомий файл»: тип ставимо за назвою, інакше iPhone їх не грає (у файлі глави — «error») */
+  const AUD_T = { m4a: 'audio/mp4', mp4: 'audio/mp4', m4b: 'audio/mp4', aac: 'audio/aac', mp3: 'audio/mpeg', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', webm: 'audio/webm', weba: 'audio/webm', wav: 'audio/wav', flac: 'audio/flac', amr: 'audio/amr' };
+  const extOf = p => ((String(p || '').split('?')[0].match(/\.([a-z0-9]+)$/i) || [])[1] || '').toLowerCase();
+  const audioTyped = (b, name) => { const t = AUD_T[extOf(name)]; return b && t && !/^audio\//i.test(b.type || '') ? new Blob([b], { type: t }) : b; };
+  const videoTyped = (b, name) => b && !/^video\//i.test(b.type || '') ? new Blob([b], { type: extOf(name) === 'mov' ? 'video/quicktime' : extOf(name) === 'webm' ? 'video/webm' : 'video/mp4' }) : b;
+  const audPick = pm => pm.voice || pm.full;
+  async function audioBlob(m, e, topt) {
+    if (m.blob) return m.blob;
+    if (m.voice) { try { return audioTyped(await cloud.getMedia(m.voice), m.voice); } catch (_) {} }
+    const p = m.full || m.view;
+    if (p) return audioTyped(await cloud.getMedia(p), p);
+    if (m.transit && e) return audioTyped(await transitMedia(m, e, audPick, topt), m.name || m.transit);
+    return null;
+  }
   /* Файл запису, який ще не обробив ПК, беремо з transit/ у Google Drive. Коли ПК його обробить, звідти файл зникає:
      тоді беремо копію, яку зібрав ПК (pick обирає її шлях). Так працюють і розділи, зібрані з таких записів */
   async function transitMedia(m, e, pick, opt) {
@@ -221,12 +236,9 @@ function mount(a) {
       if (loading) return null;
       loading = true; playBtn.disabled = true;
       try {
-        let src = '';
-        if (m.blob) src = keep(URL.createObjectURL(m.blob));
-        else if (m.full) src = keep(URL.createObjectURL(await cloud.getMedia(m.full)));
-        else if (m.transit) src = keep(URL.createObjectURL(await transitMedia(m, e, pm => pm.full)));
-        else throw new Error('no-src');
-        audio = new Audio(src);
+        const b = await audioBlob(m, e);
+        if (!b) throw new Error('no-src');
+        audio = new Audio(keep(URL.createObjectURL(b)));
         audio.playbackRate = speeds[spIdx];
         audio.addEventListener('loadedmetadata', paint);
         audio.addEventListener('timeupdate', paint);
@@ -588,7 +600,7 @@ function mount(a) {
         wrap.append(h('div', { class: 'cnote', text: 'Фото: ' + (m.name || '') }));
       }
     } else if (m.kind === 'audio') {
-      if (m.blob || m.full || m.transit) {
+      if (m.blob || m.voice || m.full || m.transit) {
         wrap.append(voicePlayerEl(m, e));
       } else {
         wrap.append(h('div', { class: 'cnote', text: 'Аудіо: ' + (m.title || m.name) + (e.pending ? '' : ' (на ПК)') }));
@@ -1083,17 +1095,22 @@ function mount(a) {
   const chFullState = (ch, builds) => {
     if (!ch || !ch.full || !ch.full.rev) return null;
     const b = builds && builds[ch.id];
+    // (2.9.0) скільки файлів цей телефон ще не надіслав у Google Drive: поки вони в дорозі, комп’ютеру нема з чого збирати
+    const pend = cloud.state ? Number(cloud.state().pending) || 0 : 0;
+    const sending = { cls: 'wait', text: `Повна версія: телефон ще надсилає файли (${pend})`, note: 'Не закривайте Chapters на цьому телефоні, доки файли не надішлються. Далі комп’ютер збере повну версію сам.' };
     if (b && b.rev === ch.full.rev) {
       if (b.state === 'done') return { cls: 'ok', final: true, text: `Повна версія готова · ${chFmtSize(b.size || 0)}`,
         note: 'Лежить на комп’ютері, у папці Chapters поруч із програмою.' + (b.missing ? ` Не знайдено на комп’ютері файлів: ${b.missing}.` : '') };
       if (b.state === 'building') return { cls: 'busy', text: 'Повна версія: комп’ютер збирає…', note: 'Не вимикайте комп’ютер, поки збирання не закінчиться.' };
-      if (b.state === 'waiting') return { cls: 'wait', text: 'Повна версія: чекає файли з телефона', note: 'Комп’ютер збере її, щойно отримає нові файли з цього телефона.' };
+      if (b.state === 'waiting') return pend ? sending : { cls: 'wait', text: 'Повна версія: комп’ютер отримує файли з телефона',
+        note: 'За кілька хвилин він збере повну версію сам — нічого робити не треба. Якщо файли додавали з іншого телефона, відкрийте Chapters на ньому.' };
       if (b.state === 'error') {
         const msg = String(b.msg || '').trim();
         return { cls: 'err', final: true, retry: true, text: 'Повну версію не вдалося зібрати', note: msg ? msg.charAt(0).toUpperCase() + msg.slice(1) : '' };
       }
     }
     if (ch.syncState && ch.syncState !== 'synced') return { cls: 'wait', text: 'Повна версія: чекає синхронізації з Google Drive', note: 'Розділ ще не потрапив у Google Drive. Перевірте інтернет.' };
+    if (pend) return sending;
     return { cls: 'wait', text: 'Повна версія: чекає, поки увімкнеться комп’ютер',
       note: `${chOrigText(ch.full.videos || 0)} Коли на комп’ютері буде відкрита програма Chapters, вона сама збере повну версію.` };
   };
@@ -1147,7 +1164,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '49';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '50';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
@@ -1158,7 +1175,9 @@ function mount(a) {
   const chSeed = m => String(m.id || m.name || 'voice');
   const chPlayer = (a, seed, dur) => `<div class="ap" data-s="${escHtml(seed)}"${dur > 0 ? ` data-d="${dur}"` : ''}><button class="ap-p" type="button" aria-label="Слухати"><svg viewBox="0 0 24 24"><path d="M8 5.14v14l11-7-11-7z"/></svg></button>`
     + `<span class="ap-m"><span class="ap-w"></span><span class="ap-t">0:00</span></span><button class="ap-s" type="button" aria-label="Швидкість">1×</button><audio controls preload="metadata"${a}></audio></div>`;
-  const chVideo = a => `<video controls playsinline webkit-playsinline preload="metadata"${a}></video>`;
+  // --r — ширина кадру, поділена на висоту (із запису): рамка відео одразу потрібного розміру й без чорних смуг, навіть де скрипти вимкнено
+  const chVR = m => m && m.w > 0 && m.h > 0 ? ` style="--r:${(m.w / m.h).toFixed(4)}"` : '';
+  const chVideo = (a, m) => `<video controls playsinline webkit-playsinline preload="metadata"${chVR(m)}${a}></video>`;
   // фото: прихована позначка поруч відкриває його на весь екран навіть без скриптів (натиснули — фото на весь екран, ще раз — назад)
   const chImg = a => `<label class="zx"><input type="checkbox" hidden><img class="z" loading="lazy" alt=""${a}></label>`;
   // довжина голосового з самого файлу: на iPhone плеєр не дізнається її, поки голосове не ввімкнули
@@ -1247,7 +1266,7 @@ function mount(a) {
                 if (r) vis.push({ html: chImg(r.a + (r.fix || '')), m });
               } else {
                 const r = await R.video(m, e, lbl);
-                if (r) { vis.push({ html: r.thumb ? chImg(r.a + (r.fix || '')) : chVideo(r.a), m }); if (r.thumb) thumbNote = r.note || pcVideoNote(); }
+                if (r) { vis.push({ html: r.thumb ? chImg(r.a + (r.fix || '')) : chVideo(r.a, m), m }); if (r.thumb) thumbNote = r.note || pcVideoNote(); }
               }
             } else if (m.kind === 'audio') {
               const r = await R.audio(m, e, lbl);
@@ -1299,7 +1318,7 @@ function mount(a) {
           const cap = txt || m.title || '';
           if (m.kind === 'video') {
             const r = await R.video(m, e, lbl);
-            if (r && !r.thumb) parts.push(`<figure class="${isCircleMedia(m, e) ? 'vid-c' : 'vid'}">${chVideo(r.a)}${cap ? `<figcaption>${escHtml(cap)}</figcaption>` : ''}</figure>`);
+            if (r && !r.thumb) parts.push(`<figure class="${isCircleMedia(m, e) ? 'vid-c' : 'vid'}">${chVideo(r.a, isCircleMedia(m, e) ? null : m)}${cap ? `<figcaption>${escHtml(cap)}</figcaption>` : ''}</figure>`);
             else if (r) parts.push(`<figure class="vid">${chImg(r.a + (r.fix || ''))}<figcaption>${escHtml((cap ? cap + ' · ' : '') + (r.note || pcVideoNote()))}</figcaption></figure>`);
           } else if (m.kind === 'audio') {
             const r = await R.audio(m, e, lbl);
@@ -1379,9 +1398,10 @@ function mount(a) {
             if (vp) {
               blob = await cloud.getMedia(vp).catch(() => null);
               if (blob && !/^video\//i.test(blob.type || '') && !/\.(mp4|mov|webm|m4v|ogv)$/i.test(vp)) blob = null;
+              blob = videoTyped(blob, vp);  // без типу відео у файлі глави на iPhone не грає
             } else if (m.transit && e && !(m.size > MAX_EMBED_SINGLE) && !(totalBytes + (m.size || 0) > MAX_EMBED_TOTAL)) {
               // відео з телефона, яке ПК ще не обробив: оригінал лежить у Google Drive. Завеликі не качаємо — однаково не вмістяться
-              blob = await transitMedia(m, e, vidPick, { noCache: true }).catch(() => null);
+              blob = videoTyped(await transitMedia(m, e, vidPick, { noCache: true }).catch(() => null), m.name);
             }
             if (!blob && allowThumbFallback && m.thumb) {
               blob = await cloud.getMedia(m.thumb).catch(() => null);
@@ -1392,9 +1412,7 @@ function mount(a) {
               return { dataUrl: m.poster, usedThumbOnly: true, size: 0 };
             }
           } else if (m.kind === 'audio') {
-            const ap = m.full || m.view;
-            if (ap) blob = await cloud.getMedia(ap);
-            else if (m.transit && e) blob = await transitMedia(m, e, pm => pm.full, { noCache: true });  // голосове з телефона з Google Drive
+            blob = await audioBlob(m, e, { noCache: true });  // копія, що грає скрізь (і на iPhone), або сам файл; голосове з телефона — з Google Drive
           }
         }
       } catch (err) {
@@ -1533,14 +1551,14 @@ function mount(a) {
       },
       video(m, e) {
         const pv = m.thumb || (isImgPath(m.view) ? m.view : '');
-        // поки відео не ввімкнули, у плеєра немає розміру кадру: беремо його із запису, щоб місце під відео було як у файлі глави
-        if (m.blob || m.full || m.lite || isVidPath(m.view) || m.transit) return { a: reg('vid', m, e) + fix(m) + (!pv && isPoster(m.poster) ? ` poster="${m.poster}"` : '') };
+        // розмір кадру (--r) додає сама розмітка відео (chVideo) — із запису, тож місце під відео одразу як у файлі глави
+        if (m.blob || m.full || m.lite || isVidPath(m.view) || m.transit) return { a: reg('vid', m, e) + (!pv && isPoster(m.poster) ? ` poster="${m.poster}"` : '') };
         // самого відео в Google Drive немає (оригінал довгого відео — лише на ПК): показуємо обкладинку
         if (pv) return { a: reg('vthumb', m, e), fix: fix(m), thumb: true, note: 'Відео (оригінал на ПК)' };
         if (isPoster(m.poster)) return { a: ` src="${m.poster}"`, fix: fix(m), thumb: true, note: 'Відео (оригінал на ПК)' };
         return null;
       },
-      audio: (m, e) => (m.blob || m.full || m.view || m.transit) ? { a: reg('aud', m, e) } : null
+      audio: (m, e) => (m.blob || m.voice || m.full || m.view || m.transit) ? { a: reg('aud', m, e) } : null
     };
   }
 
@@ -1580,9 +1598,8 @@ function mount(a) {
         if (b && !/^video\//i.test(b.type || '')) b = new Blob([b], { type: /\.mov(\?|$)/i.test(p || m.name || '') ? 'video/quicktime' : 'video/mp4' });
         if (b) return b;
       } else if (k === 'aud') {
-        const p = m.full || m.view;
-        if (p) return cloud.getMedia(p);
-        if (m.transit) return transitMedia(m, e, pm => pm.full, { noCache: true });
+        const b = await audioBlob(m, e, { noCache: true });
+        if (b) return b;
       }
       throw new Error('none');
     }
@@ -2103,7 +2120,8 @@ function mount(a) {
       const nv = hasPc() ? chPcOnlyVideos(filtered.days) : 0;
       if (nv) body.append(h('div', { class: 'ch-full ch-full-wiz wait' },
         h('b', { class: 'ch-full-t', text: 'Повна версія збереться на комп’ютері' }),
-        h('small', { class: 'ch-full-n', text: `${chOrigText(nv)} Коли на комп’ютері буде відкрита програма Chapters, вона сама збере повну версію з оригіналами. Тут, у списку розділів, буде видно, коли вона готова.` })));
+        h('small', { class: 'ch-full-n', text: `${chOrigText(nv)} Коли на комп’ютері буде відкрита програма Chapters, вона сама збере повну версію з оригіналами. Тут, у списку розділів, буде видно, коли вона готова.`
+          + (cloud.state && Number(cloud.state().pending) > 0 ? ` Спершу цей телефон надішле свої нові файли (${Number(cloud.state().pending)}): не закривайте Chapters, доки вони не надішлються.` : '') })));
       body.classList.add('ch-wiz-body-frame');  // попередній перегляд — сторінка глави на всю висоту, гортається сама
       body.append(h('div', { class: 'ch-wiz-preview-wrap' }, buildChapterReader(draft)));
     };

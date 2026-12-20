@@ -41,8 +41,31 @@ aps.forEach(p=>{const a=p.querySelector('audio'),b=p.querySelector('.ap-p'),t=p.
  a.addEventListener('loadedmetadata',()=>{if(a.duration!==Infinity||!a.paused)return;const f=()=>{if(!isFinite(a.duration))return;a.removeEventListener('durationchange',f);a.currentTime=0};a.addEventListener('durationchange',f);a.currentTime=1e7});
  a.addEventListener('play',icon);a.addEventListener('pause',icon);a.addEventListener('ended',()=>{a.currentTime=0;paint();icon()});
  icon();paint()});
-vids.forEach(v=>v.addEventListener('play',()=>{hush(v);if(need&&!has(v)){v.classList.add('wait');need(v).then(()=>{v.classList.remove('wait');start(v)},()=>v.classList.remove('wait'))}}));
-if(need)document.addEventListener('click',e=>{const v=e.target&&e.target.closest?e.target.closest('video'):null;if(v&&v.paused&&!has(v))start(v)},true);
+// відео (2.9.0) — без плеєра браузера: натиснули на кадр — грає, ще раз — пауза. Риска внизу (у кружечка — обідок) показує, скільки минуло,
+// риску можна потягнути. Рамка рівно за розміром кадру (--r — ширина, поділена на висоту), тож чорних смуг немає. Без скриптів — звичайний плеєр
+vids.forEach(v=>{const w=document.createElement('div'),c=!!v.closest('.vid-c'),r0=v.style.getPropertyValue('--r').trim();let pb=null,ring=null,raf=0,drag=false;
+ w.className='vw'+(c?' c':'');w.tabIndex=0;w.setAttribute('role','button');w.setAttribute('aria-label','Відео');
+ v.parentNode.insertBefore(w,v);w.appendChild(v);v.controls=false;v.removeAttribute('controls');
+ if(r0){if(!c)w.style.setProperty('--r',r0);v.style.removeProperty('--r')}
+ w.insertAdjacentHTML('beforeend','<span class="vb">'+PLAY+'</span>'+(c?'<svg class="vr" viewBox="0 0 224 224"><circle cx="112" cy="112" r="109"/><circle cx="112" cy="112" r="109"/></svg>':'<span class="vp"><i></i></span>'));
+ if(c)ring=w.querySelector('.vr circle+circle');else pb=w.querySelector('.vp');
+ const paint=()=>{const du=v.duration,p=du>0&&isFinite(du)?Math.min(1,(v.currentTime||0)/du):0;w.style.setProperty('--p',p.toFixed(4));if(ring)ring.style.strokeDashoffset=(684.9*(1-p)).toFixed(1)};
+ const loop=()=>{paint();raf=v.paused?0:requestAnimationFrame(loop)};
+ const fit=()=>{if(!c&&v.videoWidth&&v.videoHeight)w.style.setProperty('--r',(v.videoWidth/v.videoHeight).toFixed(4))};
+ v.addEventListener('loadedmetadata',fit);if(v.readyState>0)fit();
+ v.addEventListener('play',()=>{hush(v);w.classList.add('on','st');if(!raf)raf=requestAnimationFrame(loop)});
+ v.addEventListener('pause',()=>{w.classList.remove('on');paint()});
+ v.addEventListener('ended',()=>{w.classList.remove('on','st');try{v.currentTime=0}catch(_){}paint()});
+ ['timeupdate','seeked','durationchange'].forEach(n=>v.addEventListener(n,paint));
+ const toggle=()=>{if(!v.paused){v.pause();return}hush(v);if(has(v)||!need){start(v);return}
+  w.classList.add('wait');start(v);need(v).then(()=>{w.classList.remove('wait');start(v)},()=>{w.classList.remove('wait');v.pause()})};
+ w.addEventListener('click',e=>{if(!pb||!pb.contains(e.target))toggle()});
+ w.addEventListener('keydown',e=>{if(e.key=='Enter'||e.key==' '){e.preventDefault();toggle()}});
+ if(pb){const seek=x=>{const du=v.duration;if(!(du>0)||!isFinite(du))return;const g=pb.getBoundingClientRect();v.currentTime=Math.min(1,Math.max(0,(x-g.left-14)/((g.width-28)||1)))*du;paint()};
+  pb.addEventListener('pointerdown',e=>{drag=true;try{pb.setPointerCapture(e.pointerId)}catch(_){}seek(e.clientX)});
+  pb.addEventListener('pointermove',e=>{if(drag)seek(e.clientX)});
+  pb.addEventListener('pointerup',()=>{drag=false});pb.addEventListener('pointercancel',()=>{drag=false})}
+ paint()});
 function onScroll(){const y=scrollY,h=hero?hero.offsetHeight:300;bar.classList.toggle('on',y>h*.7);
  const max=document.documentElement.scrollHeight-innerHeight;prog.style.width=(max>0?y/max*100:0)+'%'}
 addEventListener('scroll',onScroll,{passive:true});onScroll();
