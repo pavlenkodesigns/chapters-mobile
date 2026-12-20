@@ -106,7 +106,7 @@ function mount(a) {
     if (e.kind === 'note') return 'text';
     if (e.kind === 'post' || (e.media || []).length > 1) return 'pub';
     if (e.style === 'note') return 'zam';
-    return textOf(e).trim().length > LONG_CAP ? 'pub' : 'zam';
+    return [...textOf(e).trim()].length > LONG_CAP ? 'pub' : 'zam';  // довжина в знаках, як у програмі на ПК
   }
   let mode = 'timeline'; // за замовчуванням: «Хронологія»
   let V = { y: T.getFullYear(), m: T.getMonth() + 1 }, sel = today, urls = [], focusId = null;
@@ -1142,19 +1142,200 @@ function mount(a) {
     };
   }
 
-  /* Matches desktop chapters.py PAGE template 1:1 (themes, hero, intro, month/day editorial headers,
-     rhythm/grid/masonry photo layouts, sticky bar + progress + TOC drawer, swipe lightbox) */
-  async function buildStandaloneHtml(ch, onProgress) {
+  /* Глава (2.7.0) — одна й та сама сторінка всюди: у застосунку, у файлі «Поділитися» і в програмі на комп’ютері.
+     Оформлення (chapter-page.css) і скрипт (chapter-page.js) ті самі, що й у chapters.py на ПК (текст до символу),
+     розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
+     а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
+     chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
+  const CH_V = '48';  // те саме число, що й ?v= в index.html і chapter-view.html
+  let chAssets = null;
+  const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
+    fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
+    .catch(err => { chAssets = null; throw err; }));
+  // голосове: свій плеєр Chapters (кнопка, час, смужка, швидкість) — однаковий на телефоні й на ПК
+  const chPlayer = a => '<div class="ap"><button class="ap-p" type="button" aria-label="Слухати"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg></button>'
+    + `<span class="ap-t">0:00 / 0:00</span><span class="ap-bar"><i></i></span><button class="ap-s" type="button" aria-label="Швидкість">1×</button><audio preload="metadata"${a}></audio></div>`;
+  const chVideo = a => `<video controls playsinline webkit-playsinline preload="metadata"${a}></video>`;
+  const chImg = a => `<img class="z" loading="lazy" alt=""${a}>`;
+
+  async function chapterBodyHtml(ch, R) {
     const st = chNormStyle(ch);
     const [fx, fy] = chFocusPair(ch.coverFocus);
     const dayTitles = ch.dayTitles || {};
     const dayTexts = ch.dayTexts || {};
-    let totalBytes = 0;
-    const skipped = [];
+    const title = ch.title || 'Розділ';
+    const cover = ch.coverPath && st.cover !== 'minimal' ? await R.cover(ch.coverPath) : null;
 
+    const days = (ch.days || []).filter(d => d.entries && d.entries.length);
+    const multiMonth = new Set(days.map(d => d.date.slice(0, 7))).size > 1;
+    let lastMonth = '';
+    const parts = [];
+    const toc = [];
+
+    for (const d of days) {
+      const ds = d.date;
+      const dt = new Date(ds + 'T12:00');
+      const ym = ds.slice(0, 7);
+      if (multiMonth && ym !== lastMonth) {
+        parts.push(`<div class="month"><small>${dt.getFullYear()}</small>${CH_MONTHS_N[dt.getMonth()]}</div>`);
+        lastMonth = ym;
+      }
+      const dtitle = String(dayTitles[ds] || '').trim();
+      const dtext = String(dayTexts[ds] || '').trim();
+      parts.push(
+        `<section class="day" id="d-${escHtml(ds)}"><header class="dh">`
+        + `<div class="dnum">${dt.getDate()}</div>`
+        + `<div class="dmeta"><b>${CH_MONTHS[dt.getMonth()]}</b>${CH_WEEKDAYS[dt.getDay()]}</div>`
+        + (dtitle ? `<h2 class="dtt">${escHtml(dtitle)}</h2>` : '')
+        + `</header>`
+        + (dtext ? `<div class="dtx">${chLinkifyHtml(escHtml(dtext))}</div>` : '')
+      );
+
+      let gal = [];
+      const flushGal = () => {
+        if (!gal.length) return;
+        const fig = (g, extra = '') => `<figure${extra}>${chImg(g.a)}${g.cap ? `<figcaption>${escHtml(g.cap)}</figcaption>` : ''}</figure>`;
+        if (st.layout === 'grid') parts.push(`<div class="g-grid">${gal.map(g => fig(g)).join('')}</div>`);
+        else if (st.layout === 'masonry') parts.push(`<div class="g-mas">${gal.map(g => fig(g)).join('')}</div>`);
+        else {
+          let i = 0;
+          for (const n of chPlanRows(gal.map(g => g.ar))) {
+            const row = gal.slice(i, i + n); i += n;
+            if (n === 1) {
+              const g = row[0], ar = Number(g.ar.toFixed(3));
+              if (ar < 1.0) parts.push(`<div class="gr solo">${fig(g, ` style="--ar:${ar}"`)}</div>`);
+              else parts.push(`<div class="gr hero1">${fig(g, ` style="--ar:${ar};--har:${Math.max(ar, 1.78)}"`)}</div>`);
+            } else {
+              parts.push(`<div class="gr">${row.map(g => fig(g, ` style="--ar:${Number(g.ar.toFixed(3))}"`)).join('')}</div>`);
+            }
+          }
+        }
+        gal = [];
+      };
+
+      const pcVideoNote = () => (hasPc() ? 'Відео (оригінал на ПК)' : 'Відео (завелике для цього файлу)');
+      // типи записів (2.6.0): просто фото — у галерею глави (як обрано в оформленні); замітка — файл на всю ширину,
+      // під ним короткий підпис; публікація — одним цілим: фото й відео (кілька гортаються вбік), під ними текст, під ним голосове.
+      // Окремий текст — абзац (два тексти поспіль розділяє коротка риска), окреме голосове — у власній картці
+      for (const e of d.entries) {
+        const ms = e.media || [], look = lookOf(e), txt = textOf(e).trim();
+        if (look === 'text' || (!ms.length && look !== 'pub')) {
+          flushGal();
+          if (txt) parts.push(`<div class="note">${chLinkifyHtml(escHtml(txt))}</div>`);
+          continue;
+        }
+        if (look === 'pub') {
+          flushGal();
+          const vis = [], auds = [], others = [];
+          let thumbNote = '';
+          for (const m of ms) {
+            const lbl = m.name || m.title || m.kind || 'файл';
+            if (isVisual(m, e)) {
+              if (m.kind === 'image') {
+                const r = await R.image(m, e, lbl);
+                if (r) vis.push({ html: chImg(r.a + (r.fix || '')), m });
+              } else {
+                const r = await R.video(m, e, lbl);
+                if (r) { vis.push({ html: r.thumb ? chImg(r.a + (r.fix || '')) : chVideo(r.a), m }); if (r.thumb) thumbNote = r.note || pcVideoNote(); }
+              }
+            } else if (m.kind === 'audio') {
+              const r = await R.audio(m, e, lbl);
+              if (r) auds.push(`<div class="aud">${m.title ? `<span>${escHtml(m.title)}</span>` : ''}${chPlayer(r.a)}</div>`);
+            } else if (m.kind === 'video') {
+              const r = await R.video(m, e, lbl);  // кружечок у публікації
+              if (r) auds.push(r.thumb ? `<div class="aud">${chImg(r.a + (r.fix || ''))}</div>` : `<figure class="vid-c">${chVideo(r.a)}</figure>`);
+            } else {
+              others.push(`<div class="fileitem">📎 ${escHtml(lbl)}</div>`);
+            }
+            await R.tick();
+          }
+          const links = (e.links || []).filter(l => /^https?:\/\//i.test(l.url || '')).map(l => {
+            let host = l.url; try { host = new URL(l.url).host; } catch (_) {}
+            return `<a class="lnk" href="${escHtml(l.url)}" target="_blank" rel="noopener noreferrer"><b>${escHtml(l.title || host)}</b><span>${escHtml(host)}</span></a>`;
+          }).join('');
+          const f0 = vis.length > 1 ? vis[0].m : null;
+          const car = f0 && f0.w > 0 && f0.h > 0 ? ` style="--car:${Number(Math.max(0.75, Math.min(1.91, f0.w / f0.h)).toFixed(3))}"` : '';
+          const media = vis.length > 1
+            ? `<div class="car"><div class="ctr"${car}>${vis.map(x => `<div class="cs">${x.html}</div>`).join('')}</div>`
+              + (vis.length <= 10 ? `<div class="cdots">${vis.map((_, i) => `<i${i ? '' : ' class="on"'}></i>`).join('')}</div>` : `<span class="cnum">1/${vis.length}</span>`)
+              + `<button class="cb pv" type="button" aria-label="Попереднє">‹</button><button class="cb nx" type="button" aria-label="Наступне">›</button></div>`
+            : vis.length ? `<div class="pone">${vis[0].html}</div>` : '';
+          parts.push(
+            `<article class="post">`
+            + media
+            + (thumbNote ? `<p class="pnote">${escHtml(thumbNote)}</p>` : '')
+            + (txt ? `<div class="ptx">${chLinkifyHtml(escHtml(txt))}</div>` : '')
+            + auds.join('') + others.join('')
+            + (links ? `<div class="plinks">${links}</div>` : '')
+            + `</article>`
+          );
+          continue;
+        }
+        // замітка: один файл і підпис під ним
+        const m = ms[0], lbl = m.name || m.title || m.kind || 'файл';
+        if (m.kind === 'image') {
+          const r = await R.image(m, e, lbl);
+          if (r && !txt) {
+            const ar = (m.w && m.h) ? Math.max(0.35, Math.min(3.2, m.w / m.h)) : 1.5;
+            gal.push({ a: r.a, ar, cap: '' });
+          } else if (r) {
+            flushGal();
+            parts.push(`<figure class="zam">${chImg(r.a + (r.fix || ''))}<figcaption>${escHtml(txt)}</figcaption></figure>`);
+          }
+        } else {
+          flushGal();
+          const cap = txt || m.title || '';
+          if (m.kind === 'video') {
+            const r = await R.video(m, e, lbl);
+            if (r && !r.thumb) parts.push(`<figure class="${isCircleMedia(m, e) ? 'vid-c' : 'vid'}">${chVideo(r.a)}${cap ? `<figcaption>${escHtml(cap)}</figcaption>` : ''}</figure>`);
+            else if (r) parts.push(`<figure class="vid">${chImg(r.a + (r.fix || ''))}<figcaption>${escHtml((cap ? cap + ' · ' : '') + (r.note || pcVideoNote()))}</figcaption></figure>`);
+          } else if (m.kind === 'audio') {
+            const r = await R.audio(m, e, lbl);
+            // окреме голосове — у своїй картці: плеєр, під ним підпис (як підпис під фото)
+            if (r) parts.push(`<div class="audio">${m.title && m.title !== txt ? `<span>${escHtml(m.title)}</span>` : ''}${chPlayer(r.a)}${txt ? `<p class="acap">${escHtml(txt)}</p>` : ''}</div>`);
+          } else {
+            parts.push(`<div class="fileitem">📎 ${escHtml(cap || lbl)}</div>`);
+          }
+        }
+        await R.tick();
+        // у записі з кількома файлами сюди не потрапляємо: це завжди публікація (lookOf)
+      }
+      flushGal();
+      parts.push('</section>');
+      toc.push({ id: `d-${ds}`, dt, title: dtitle, count: d.entries.length });
+    }
+
+    const rng = days.length ? (days[0].date === days[days.length - 1].date ? chFDate(days[0].date) : `${chFDate(days[0].date)} — ${chFDate(days[days.length - 1].date)}`) : (ch.period || '');
+    const stats = days.length ? chStatsText(days) : '';
+    const kindCls = cover || st.cover === 'minimal' ? st.cover : 'minimal';
+    const bg = cover ? ` style="${cover.bg}background-position:${fx}% ${fy}%"${cover.a}` : '';
+    const hero = `<header class="hero ${kindCls}${cover ? ' img' : ''}"${bg}><div class="in"><h1>${escHtml(title)}</h1>${ch.subtitle ? `<p class="sub">${escHtml(ch.subtitle)}</p>` : ''}<p class="meta">${escHtml(rng)}${stats ? ' · ' + escHtml(stats) : ''}</p></div></header>`;
+    const intro = st.intro.trim() ? `<section class="intro">${chLinkifyHtml(escHtml(st.intro.trim()))}</section>` : '';
+    let tocHtml = '', tocBtn = '';
+    if (toc.length >= 4) {
+      let cur = ''; const rows = [];
+      for (const t of toc) {
+        const ym = `${t.dt.getFullYear()}-${t.dt.getMonth()}`;
+        if (multiMonth && ym !== cur) { cur = ym; rows.push(`<h4>${CH_MONTHS_N[t.dt.getMonth()]} ${t.dt.getFullYear()}</h4>`); }
+        const lab = t.title ? escHtml(t.title) : CH_WEEKDAYS[t.dt.getDay()];
+        rows.push(`<a href="#${t.id}"><em>${t.dt.getDate()}</em><span>${lab}</span><i>${t.count}</i></a>`);
+      }
+      tocHtml = `<div id="scrim"></div><aside id="toc"><button class="x" aria-label="Закрити">✕</button><h4 style="margin-top:6px">Зміст</h4>${rows.join('')}</aside>`;
+      tocBtn = '<button id="tocb">Зміст</button>';
+    }
+    const body = `${hero}<nav id="bar"><b>${escHtml(title)}</b><span class="sp"></span>${tocBtn}<div id="prog"></div></nav>${intro}`
+      + `<main>${parts.join('')}</main><footer>Створено в Chapters</footer>${tocHtml}`
+      + '<div id="lb"><img alt=""><p></p><button id="pv">‹</button><button id="nx">›</button><button id="x">✕</button></div>';
+    return { body, title, theme: st.theme };
+  }
+
+  /* Файли для файлу глави: усе вкладаємо в сам файл (data:…), у межах лімітів MAX_EMBED_* */
+  function chFileMedia(ch, onProgress) {
+    const st = chNormStyle(ch);
+    let totalBytes = 0, doneTasks = 0;
+    const skipped = [];
     let totalTasks = ch.coverPath && st.cover !== 'minimal' ? 1 : 0;
     (ch.days || []).forEach(d => (d.entries || []).forEach(e => { totalTasks += (e.media || []).length; }));
-    let doneTasks = 0;
     const tick = async (note) => {
       if (onProgress) onProgress(doneTasks, totalTasks, totalBytes, note);
       await new Promise(r => setTimeout(r, 0));
@@ -1219,63 +1400,21 @@ function mount(a) {
       }
     };
 
-    let coverUrl = '';
-    if (ch.coverPath && st.cover !== 'minimal') {
-      const cRes = await loadAndEmbed(ch.coverPath, 'Обкладинка', false);
-      doneTasks++;
-      await tick();
-      if (cRes && cRes.dataUrl) coverUrl = cRes.dataUrl;
-    }
-
-    const days = (ch.days || []).filter(d => d.entries && d.entries.length);
-    const multiMonth = new Set(days.map(d => d.date.slice(0, 7))).size > 1;
-    let lastMonth = '';
-    const parts = [];
-    const toc = [];
-
-    for (const d of days) {
-      const ds = d.date;
-      const dt = new Date(ds + 'T12:00');
-      const ym = ds.slice(0, 7);
-      if (multiMonth && ym !== lastMonth) {
-        parts.push(`<div class="month"><small>${dt.getFullYear()}</small>${CH_MONTHS_N[dt.getMonth()]}</div>`);
-        lastMonth = ym;
-      }
-      const dtitle = String(dayTitles[ds] || '').trim();
-      const dtext = String(dayTexts[ds] || '').trim();
-      parts.push(
-        `<section class="day" id="d-${escHtml(ds)}"><header class="dh">`
-        + `<div class="dnum">${dt.getDate()}</div>`
-        + `<div class="dmeta"><b>${CH_MONTHS[dt.getMonth()]}</b>${CH_WEEKDAYS[dt.getDay()]}</div>`
-        + (dtitle ? `<h2 class="dtt">${escHtml(dtitle)}</h2>` : '')
-        + `</header>`
-        + (dtext ? `<div class="dtx">${chLinkifyHtml(escHtml(dtext))}</div>` : '')
-      );
-
-      let gal = [];
-      const flushGal = () => {
-        if (!gal.length) return;
-        const fig = (g, extra = '') => `<figure${extra}><img class="z" loading="lazy" alt="" src="${g.src}">${g.cap ? `<figcaption>${escHtml(g.cap)}</figcaption>` : ''}</figure>`;
-        if (st.layout === 'grid') parts.push(`<div class="g-grid">${gal.map(g => fig(g)).join('')}</div>`);
-        else if (st.layout === 'masonry') parts.push(`<div class="g-mas">${gal.map(g => fig(g)).join('')}</div>`);
-        else {
-          let i = 0;
-          for (const n of chPlanRows(gal.map(g => g.ar))) {
-            const row = gal.slice(i, i + n); i += n;
-            if (n === 1) {
-              const g = row[0], ar = Number(g.ar.toFixed(3));
-              if (ar < 1.0) parts.push(`<div class="gr solo">${fig(g, ` style="--ar:${ar}"`)}</div>`);
-              else parts.push(`<div class="gr hero1">${fig(g, ` style="--ar:${ar};--har:${Math.max(ar, 1.78)}"`)}</div>`);
-            } else {
-              parts.push(`<div class="gr">${row.map(g => fig(g, ` style="--ar:${Number(g.ar.toFixed(3))}"`)).join('')}</div>`);
-            }
-          }
-        }
-        gal = [];
-      };
-
-      // відео у файл глави: { html, thumbOnly } або null. Обкладинка — від ПК (thumb) або та, що зробив телефон
-      const embedVideo = async (m, lbl, e, cls) => {
+    return {
+      skipped,
+      bytes: () => totalBytes,
+      tick: async () => { doneTasks++; await tick(); },
+      async cover(path) {
+        const r = await loadAndEmbed(path, 'Обкладинка', false);
+        doneTasks++; await tick();
+        return r && r.dataUrl ? { bg: `background-image:url('${r.dataUrl}');`, a: '' } : null;
+      },
+      async image(m, e, lbl) {
+        const r = await loadAndEmbed(m, lbl, false, e);
+        return r ? { a: ` src="${r.dataUrl}"` } : null;
+      },
+      // відео: обкладинка — від ПК (thumb) або та, що зробив телефон. Якщо саме відео не вмістилося — лише обкладинка (thumb: true)
+      async video(m, e, lbl) {
         let posterAttr = '';
         if (m.thumb) {
           try {
@@ -1287,222 +1426,27 @@ function mount(a) {
         }
         const r = await loadAndEmbed(m, lbl, true, e);
         if (!r) return null;
-        if (r.usedThumbOnly) return { html: `<img class="z" loading="lazy" alt="" src="${r.dataUrl}">`, thumbOnly: true };
+        if (r.usedThumbOnly) return { a: ` src="${r.dataUrl}"`, thumb: true };
         // обкладинка від телефона (перевірена isPoster: без лапок, тож в атрибут кладемо як є)
         if (!posterAttr && isPoster(m.poster)) { posterAttr = ` poster="${m.poster}"`; totalBytes += Math.round(m.poster.length * 0.75); }
-        return { html: `<video controls playsinline webkit-playsinline preload="metadata"${posterAttr} src="${r.dataUrl}"></video>`, thumbOnly: false };
-      };
-      const pcVideoNote = () => (hasPc() ? 'Відео (оригінал на ПК)' : 'Відео (завелике для цього файлу)');
-      // типи записів (2.6.0): просто фото — у галерею глави (як обрано в оформленні); замітка — файл на всю ширину,
-      // під ним короткий підпис; публікація — одним цілим: фото й відео (кілька гортаються вбік), під ними текст, під ним голосове
-      for (const e of d.entries) {
-        const ms = e.media || [], look = lookOf(e), txt = textOf(e).trim();
-        if (look === 'text' || (!ms.length && look !== 'pub')) {
-          flushGal();
-          if (txt) parts.push(`<div class="note">${chLinkifyHtml(escHtml(txt))}</div>`);
-          continue;
-        }
-        if (look === 'pub') {
-          flushGal();
-          const vis = [], auds = [], others = [];
-          let thumbNote = false;
-          for (const m of ms) {
-            const lbl = m.name || m.title || m.kind || 'файл';
-            if (isVisual(m, e)) {
-              if (m.kind === 'image') {
-                const r = await loadAndEmbed(m, lbl, false, e);
-                if (r) vis.push(`<img class="z" loading="lazy" alt="" src="${r.dataUrl}">`);
-              } else {
-                const v = await embedVideo(m, lbl, e);
-                if (v) { vis.push(v.html); if (v.thumbOnly) thumbNote = true; }
-              }
-            } else if (m.kind === 'audio') {
-              const r = await loadAndEmbed(m, lbl, false, e);
-              if (r) auds.push(`<div class="aud">${m.title ? `<span>${escHtml(m.title)}</span>` : ''}<audio controls preload="none" src="${r.dataUrl}"></audio></div>`);
-            } else if (m.kind === 'video') {
-              const v = await embedVideo(m, lbl, e);  // кружечок у публікації
-              if (v) auds.push(v.thumbOnly ? `<div class="aud">${v.html}</div>` : `<figure class="vid-c">${v.html}</figure>`);
-            } else {
-              others.push(`<div class="aud"><span>📎 ${escHtml(lbl)}</span></div>`);
-            }
-            doneTasks++; await tick();
-          }
-          const links = (e.links || []).filter(l => /^https?:\/\//i.test(l.url || '')).map(l => {
-            let host = l.url; try { host = new URL(l.url).host; } catch (_) {}
-            return `<a class="lnk" href="${escHtml(l.url)}" target="_blank" rel="noopener noreferrer"><b>${escHtml(l.title || host)}</b><span>${escHtml(host)}</span></a>`;
-          }).join('');
-          const media = vis.length > 1
-            ? `<div class="car"><div class="ctr">${vis.map(x => `<div class="cs">${x}</div>`).join('')}</div>`
-              + (vis.length <= 10 ? `<div class="cdots">${vis.map((_, i) => `<i${i ? '' : ' class="on"'}></i>`).join('')}</div>` : `<span class="cnum">1/${vis.length}</span>`)
-              + `<button class="cb pv" type="button" aria-label="Попереднє">‹</button><button class="cb nx" type="button" aria-label="Наступне">›</button></div>`
-            : vis.length ? `<div class="pone">${vis[0]}</div>` : '';
-          parts.push(
-            `<article class="post">`
-            + media
-            + (thumbNote ? `<p class="pnote">${escHtml(pcVideoNote())}</p>` : '')
-            + (txt ? `<div class="ptx">${chLinkifyHtml(escHtml(txt))}</div>` : '')
-            + auds.join('') + others.join('')
-            + (links ? `<div class="plinks">${links}</div>` : '')
-            + `</article>`
-          );
-          continue;
-        }
-        // замітка: один файл і підпис під ним
-        const m = ms[0], lbl = m.name || m.title || m.kind || 'файл';
-        const isCircle = isCircleMedia(m, e);
-        if (m.kind === 'image') {
-          const r = await loadAndEmbed(m, lbl, false, e);
-          if (r && !txt) {
-            const ar = (m.w && m.h) ? Math.max(0.35, Math.min(3.2, m.w / m.h)) : 1.5;
-            gal.push({ src: r.dataUrl, ar, cap: '' });
-          } else if (r) {
-            flushGal();
-            parts.push(`<figure class="zam"><img class="z" loading="lazy" alt="" src="${r.dataUrl}"><figcaption>${escHtml(txt)}</figcaption></figure>`);
-          }
-        } else {
-          flushGal();
-          const cap = txt || m.title || '';
-          if (m.kind === 'video') {
-            const v = await embedVideo(m, lbl, e);
-            if (v && !v.thumbOnly) parts.push(`<figure class="${isCircle ? 'vid-c' : 'vid'}">${v.html}${cap ? `<figcaption>${escHtml(cap)}</figcaption>` : ''}</figure>`);
-            else if (v) parts.push(`<figure class="vid">${v.html}<figcaption>${escHtml((cap ? cap + ' · ' : '') + pcVideoNote())}</figcaption></figure>`);
-          } else if (m.kind === 'audio') {
-            const r = await loadAndEmbed(m, lbl, false, e);
-            // голосове з текстом: плеєр, під ним підпис — як підпис під фото
-            if (r) parts.push(`<div class="audio">${m.title && m.title !== txt ? `<span>${escHtml(m.title)}</span>` : ''}<audio controls preload="none" src="${r.dataUrl}"></audio>${txt ? `<p class="acap">${escHtml(txt)}</p>` : ''}</div>`);
-          } else {
-            parts.push(`<div class="fileitem">📎 ${escHtml(cap || lbl)}</div>`);
-          }
-        }
-        doneTasks++; await tick();
-        // у записі з кількома файлами сюди не потрапляємо: це завжди публікація (lookOf)
+        return { a: `${posterAttr} src="${r.dataUrl}"`, thumb: false };
+      },
+      async audio(m, e, lbl) {
+        const r = await loadAndEmbed(m, lbl, false, e);
+        return r ? { a: ` src="${r.dataUrl}"` } : null;
       }
-      flushGal();
-      parts.push('</section>');
-      toc.push({ id: `d-${ds}`, dt, title: dtitle, count: d.entries.length });
-    }
+    };
+  }
 
-    const rng = days.length ? (days[0].date === days[days.length - 1].date ? chFDate(days[0].date) : `${chFDate(days[0].date)} — ${chFDate(days[days.length - 1].date)}`) : (ch.period || '');
-    const stats = days.length ? chStatsText(days) : '';
-    const kindCls = coverUrl || st.cover === 'minimal' ? st.cover : 'minimal';
-    const bg = coverUrl ? ` style="background-image:url('${coverUrl}');background-position:${fx}% ${fy}%"` : '';
-    const hero = `<header class="hero ${kindCls}${coverUrl ? ' img' : ''}"${bg}><div class="in"><h1>${escHtml(ch.title || 'Розділ')}</h1>${ch.subtitle ? `<p class="sub">${escHtml(ch.subtitle)}</p>` : ''}<p class="meta">${escHtml(rng)}${stats ? ' · ' + escHtml(stats) : ''}</p></div></header>`;
-    const intro = st.intro.trim() ? `<section class="intro">${chLinkifyHtml(escHtml(st.intro.trim()))}</section>` : '';
-    let tocHtml = '', tocBtn = '';
-    if (toc.length >= 4) {
-      let cur = ''; const rows = [];
-      for (const t of toc) {
-        const ym = `${t.dt.getFullYear()}-${t.dt.getMonth()}`;
-        if (multiMonth && ym !== cur) { cur = ym; rows.push(`<h4>${CH_MONTHS_N[t.dt.getMonth()]} ${t.dt.getFullYear()}</h4>`); }
-        const lab = t.title ? escHtml(t.title) : CH_WEEKDAYS[t.dt.getDay()];
-        rows.push(`<a href="#${t.id}"><em>${t.dt.getDate()}</em><span>${lab}</span><i>${t.count}</i></a>`);
-      }
-      tocHtml = `<div id="scrim"></div><aside id="toc"><button class="x" aria-label="Закрити">✕</button><h4 style="margin-top:6px">Зміст</h4>${rows.join('')}</aside>`;
-      tocBtn = '<button id="tocb">Зміст</button>';
-    }
+  // уся сторінка глави: той самий каркас, що й у chapters.py на ПК
+  const chPageHtml = (css, js, theme, title, body) => `<!doctype html><html lang="uk" data-theme="${escHtml(theme)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">\n`
+    + `<title>${escHtml(title)}</title><style>\n${css}</style></head><body>${body}<script>\n${js}chapterInit()<\/script></body></html>`;
 
-    const html = `<!doctype html><html lang="uk" data-theme="${escHtml(st.theme)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${escHtml(ch.title || 'Розділ')}</title><style>
-:root{--bg:#1c1c1e;--card:#262628;--t:#f5f5f7;--t2:#98989f;--line:#38383b;--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;--serif:Georgia,"Iowan Old Style","Times New Roman",serif;--head:var(--sans);--body:var(--sans);color-scheme:dark}
-@media(prefers-color-scheme:light){html[data-theme=auto]{--bg:#f6f6f4;--card:#fff;--t:#1d1d1f;--t2:#6e6e73;--line:#dcdcd8;color-scheme:light}}
-html[data-theme=light]{--bg:#f6f6f4;--card:#fff;--t:#1d1d1f;--t2:#6e6e73;--line:#dcdcd8;color-scheme:light}
-html[data-theme=paper]{--bg:#f3eee4;--card:#faf6ee;--t:#2a2622;--t2:#8a7e70;--line:#ddd2c0;--head:var(--serif);--body:var(--serif);color-scheme:light}
-*{box-sizing:border-box}html{scroll-behavior:smooth}
-body{margin:0;background:var(--bg);color:var(--t);font:18px/1.6 var(--sans);-webkit-font-smoothing:antialiased}
-.hero{position:relative;display:flex;align-items:flex-end;background:var(--card) center/cover no-repeat}
-.hero.big{min-height:min(76vh,780px)}.hero.compact{min-height:min(36vh,340px)}
-.hero.img::before{content:"";position:absolute;inset:0;background:linear-gradient(rgba(0,0,0,0) 35%,rgba(0,0,0,.72))}
-.hero .in{position:relative;width:100%;max-width:1180px;margin:0 auto;padding:0 5vw 52px;color:var(--t)}.hero.img .in{color:#fff}
-.hero.minimal{min-height:0;background:none;text-align:center}.hero.minimal .in{padding:16vh 5vw 8vh}
-h1{font:700 clamp(40px,7.4vw,92px)/1.02 var(--head);letter-spacing:-.03em;margin:0 0 14px}
-.sub{font-size:clamp(18px,2.4vw,26px);opacity:.88;margin:0 0 18px;font-family:var(--head)}
-.meta{font-size:14px;opacity:.72;margin:0;letter-spacing:.02em}
-.intro{max-width:720px;margin:clamp(56px,10vh,110px) auto 0;padding:0 5vw;font:400 clamp(20px,2.4vw,25px)/1.6 var(--body);text-align:center;white-space:pre-wrap}
-.intro::after{content:"";display:block;width:44px;height:1px;background:var(--t2);margin:clamp(40px,7vh,70px) auto 0}
-main{max-width:1180px;margin:0 auto;padding:0 5vw 100px}
-.month{text-align:center;font:300 clamp(30px,5vw,54px)/1.1 var(--head);letter-spacing:-.02em;margin:clamp(70px,12vh,130px) 0 0}
-.month small{display:block;font:500 12px var(--sans);letter-spacing:.2em;text-transform:uppercase;color:var(--t2);margin-bottom:12px}
-.day{padding-top:clamp(56px,9vh,96px);margin-top:clamp(56px,9vh,96px);border-top:1px solid var(--line)}
-.month+.day,main>.day:first-child{border-top:0;margin-top:0}
-.dh{display:flex;align-items:baseline;gap:18px;flex-wrap:wrap;margin:0 0 clamp(26px,4vh,40px)}
-.dnum{font:200 clamp(60px,9vw,104px)/.9 var(--head);letter-spacing:-.04em}
-.dmeta{font-size:15px;line-height:1.35;color:var(--t2)}.dmeta b{display:block;font-weight:600;color:var(--t);font-size:17px}
-.dtt{flex-basis:100%;font:600 clamp(24px,3.4vw,38px)/1.2 var(--head);letter-spacing:-.015em;margin:14px 0 0}
-.dtx{max-width:720px;margin:0 0 34px;font:400 19px/1.65 var(--body);color:var(--t);opacity:.92;white-space:pre-wrap}
-.note{max-width:700px;margin:34px 0;font:400 clamp(18px,2.1vw,21px)/1.7 var(--body);white-space:pre-wrap;word-break:break-word}
-.gr{display:flex;gap:8px;align-items:flex-start;margin:0 0 8px}.gr figure{flex:var(--ar) 1 0;min-width:0;margin:0}
-.gr img,.g-grid img,.g-mas img{width:100%;display:block;object-fit:cover;border-radius:10px;cursor:zoom-in;background:var(--card)}
-.gr img{aspect-ratio:var(--ar)}.gr.hero1 img{aspect-ratio:var(--har)}.gr.solo{justify-content:center}.gr.solo figure{flex:0 1 min(100%,460px)}
-.g-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px;margin:0 0 8px}.g-grid img{aspect-ratio:1}.g-grid figure,.g-mas figure{margin:0}
-.g-mas{column-width:260px;column-gap:8px;margin:0 0 8px}.g-mas figure{break-inside:avoid;margin-bottom:8px}.g-mas img{height:auto}
-figcaption{font-size:14px;color:var(--t2);padding:7px 3px 4px;white-space:pre-wrap;line-height:1.4}
-.vid{max-width:900px;margin:36px 0}.vid video,.vid img{width:100%;display:block;border-radius:14px;background:#000}
-.vid-c{margin:32px auto;text-align:center}.vid-c video{width:240px;height:240px;object-fit:cover;border-radius:50%;background:#000;display:block;margin:0 auto}
-.audio{max-width:720px;margin:22px 0;background:var(--card);border-radius:16px;padding:14px 18px}
-.audio span,.aud span{display:block;font-size:14px;color:var(--t2);margin-bottom:6px}.audio audio,.aud audio{width:100%;display:block}
-.fileitem{max-width:720px;margin:18px 0;color:var(--t2)}
-.post{max-width:780px;margin:36px 0;background:var(--card);border-radius:22px;padding:24px 26px}
-.ptx{white-space:pre-wrap;margin:0 0 14px;word-break:break-word;font:400 19px/1.65 var(--body)}.post a{color:inherit;text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--t2)}
-.pgal{display:grid;gap:6px;grid-template-columns:1fr 1fr;margin:0 -8px 14px}.pgal img{width:100%;height:240px;object-fit:cover;border-radius:12px;cursor:zoom-in;display:block}
-.pgal.c1{grid-template-columns:1fr}.pgal.c1 img{height:auto;max-height:620px;object-fit:contain}.pgal.c3 img:first-child{grid-column:1/-1;height:340px}
-.post video{width:100%;border-radius:12px;display:block;margin-bottom:6px;background:#000}.aud{margin:0 0 12px}
-.pone{margin:0 0 16px}.pone img,.pone video{width:100%;height:auto;max-height:85vh;object-fit:contain;display:block;margin:0;border-radius:14px;background:#000;cursor:zoom-in}
-.car{position:relative;margin:0 0 16px}.ctr{display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none;border-radius:14px;background:#000;aspect-ratio:var(--car,1)}.ctr::-webkit-scrollbar{display:none}
-.cs{flex:0 0 100%;min-width:0;height:100%;scroll-snap-align:center;scroll-snap-stop:always;display:flex;align-items:center;justify-content:center}
-.cs img,.cs video{width:100%;height:100%;object-fit:contain;display:block;margin:0;border-radius:0;background:transparent;cursor:zoom-in}
-.cdots{display:flex;justify-content:center;gap:6px;margin-top:10px}.cdots i{width:6px;height:6px;border-radius:50%;background:var(--t2);opacity:.45}.cdots i.on{opacity:1;background:var(--t)}
-.cnum{position:absolute;top:10px;right:10px;background:rgba(0,0,0,.55);color:#fff;font:600 12px var(--sans);padding:3px 9px;border-radius:999px}
-.cb{position:absolute;top:calc(50% - 26px);width:40px;height:40px;border:0;border-radius:50%;background:rgba(0,0,0,.45);color:#fff;font-size:22px;line-height:1;cursor:pointer;display:none}.cb.pv{left:10px}.cb.nx{right:10px}
-@media(hover:hover) and (pointer:fine){.cb{display:block}}
-figure.zam{max-width:900px;margin:36px 0}figure.zam img{width:100%;height:auto;max-height:90vh;object-fit:contain;display:block;border-radius:14px;cursor:zoom-in;background:var(--card)}
-.acap{font-size:14px;color:var(--t2);margin:8px 2px 0;white-space:pre-wrap;line-height:1.4}.pnote{font-size:13px;color:var(--t2);margin:-8px 0 14px}
-.plinks{display:grid;gap:4px}.post a.lnk{display:block;padding:8px 0;text-decoration:none}.lnk b{display:block;font-weight:600}.lnk b::after{content:" ↗";opacity:.5;font-weight:400}.lnk span{font-size:13px;color:var(--t2)}
-footer{text-align:center;color:var(--t2);font-size:13px;padding:50px 20px 60px}
-#bar{position:fixed;top:0;left:0;right:0;z-index:20;display:flex;align-items:center;gap:14px;padding:12px 5vw;background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line);transform:translateY(-110%);transition:transform .25s}
-#bar.on{transform:none}#bar b{font:600 16px var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#bar .sp{flex:1}
-#bar button{background:none;border:1px solid var(--line);color:var(--t);border-radius:999px;padding:6px 14px;font:500 13px var(--sans);cursor:pointer}
-#prog{position:absolute;left:0;bottom:-1px;height:2px;background:var(--t);width:0}
-#toc{position:fixed;top:0;right:0;bottom:0;width:min(360px,88vw);z-index:30;background:var(--bg);border-left:1px solid var(--line);padding:22px 22px 40px;overflow:auto;transform:translateX(105%);transition:transform .28s}
-#toc.on{transform:none;box-shadow:-20px 0 60px rgba(0,0,0,.25)}
-#toc h4{font:600 12px var(--sans);letter-spacing:.18em;text-transform:uppercase;color:var(--t2);margin:24px 0 8px}
-#toc a{display:flex;gap:12px;align-items:baseline;padding:7px 8px;border-radius:8px;color:var(--t);text-decoration:none;font-size:15px}
-#toc a:hover,#toc a.cur{background:var(--card)}#toc a i{font-style:normal;color:var(--t2);font-size:13px;margin-left:auto;white-space:nowrap}#toc a em{font-style:normal;color:var(--t2);min-width:2.4em}
-#toc .x{position:absolute;top:14px;right:16px;background:none;border:0;color:var(--t);font-size:22px;cursor:pointer}
-#scrim{position:fixed;inset:0;z-index:25;background:rgba(0,0,0,.4);display:none}#scrim.on{display:block}
-#lb{position:fixed;inset:0;background:rgba(0,0,0,.94);display:none;flex-direction:column;align-items:center;justify-content:center;z-index:50;color:#fff}
-#lb img{max-width:94vw;max-height:80vh}#lb p{margin:14px 70px 0;text-align:center;font-size:15px;white-space:pre-wrap;min-height:1.5em}
-#lb button{position:absolute;background:rgba(255,255,255,.12);border:0;color:#fff;border-radius:50%;width:46px;height:46px;font-size:22px;cursor:pointer}
-#pv{left:16px;top:50%}#nx{right:16px;top:50%}#x{top:14px;right:16px}
-@media(max-width:640px){.pgal{margin:0 0 14px}.pgal img{height:170px}.gr{flex-wrap:wrap}.gr:not(.solo) figure{flex:1 1 40%}}
-</style></head><body>${hero}<nav id="bar"><b>${escHtml(ch.title || 'Розділ')}</b><span class="sp"></span>${tocBtn}<div id="prog"></div></nav>${intro}<main>${parts.join('')}</main><footer>Створено в Chapters</footer>${tocHtml}<div id="lb"><img alt=""><p></p><button id="pv">‹</button><button id="nx">›</button><button id="x">✕</button></div><script>
-const $=s=>document.querySelector(s),hero=$('.hero'),bar=$('#bar'),prog=$('#prog');
-const im=[...document.querySelectorAll('img.z')],lb=$('#lb');let k=0;
-function show(n){if(!im.length)return;k=(n+im.length)%im.length;lb.querySelector('img').src=im[k].src;
- const fg=im[k].closest('figure'),c=fg&&fg.querySelector('figcaption');lb.querySelector('p').textContent=c?c.textContent:'';lb.style.display='flex'}
-im.forEach((m,n)=>m.onclick=()=>show(n));
-$('#pv').onclick=e=>{e.stopPropagation();show(k-1)};$('#nx').onclick=e=>{e.stopPropagation();show(k+1)};
-$('#x').onclick=()=>lb.style.display='none';lb.onclick=e=>{if(e.target===lb)lb.style.display='none'};
-addEventListener('keydown',e=>{if(lb.style.display!='flex')return;if(e.key=='Escape')lb.style.display='none';if(e.key=='ArrowLeft')show(k-1);if(e.key=='ArrowRight')show(k+1)});
-let sx=0;lb.addEventListener('touchstart',e=>{sx=e.touches[0].clientX},{passive:true});
-lb.addEventListener('touchend',e=>{const d=e.changedTouches[0].clientX-sx;if(Math.abs(d)>60)show(k+(d<0?1:-1))});
-document.querySelectorAll('.car').forEach(c=>{const t=c.querySelector('.ctr'),s=[...t.children],d=c.querySelectorAll('.cdots i'),nm=c.querySelector('.cnum');let j=0;
- const f=s[0]&&s[0].querySelector('img,video'),fit=(w,h)=>{if(w&&h)t.style.setProperty('--car',Math.max(.75,Math.min(1.91,w/h)))};
- if(f){if(f.tagName=='IMG'){if(f.complete&&f.naturalWidth)fit(f.naturalWidth,f.naturalHeight);else f.addEventListener('load',()=>fit(f.naturalWidth,f.naturalHeight))}else f.addEventListener('loadedmetadata',()=>fit(f.videoWidth,f.videoHeight))}
- t.addEventListener('scroll',()=>{const i=Math.round(t.scrollLeft/(t.clientWidth||1));if(i==j)return;j=i;d.forEach((x,n)=>x.classList.toggle('on',n==i));if(nm)nm.textContent=(i+1)+'/'+s.length;s.forEach((x,n)=>{if(n!=i)x.querySelectorAll('video').forEach(v=>v.pause())})},{passive:true});
- c.querySelector('.pv').onclick=()=>t.scrollTo({left:Math.max(0,j-1)*t.clientWidth,behavior:'smooth'});c.querySelector('.nx').onclick=()=>t.scrollTo({left:Math.min(s.length-1,j+1)*t.clientWidth,behavior:'smooth'})});
-function onScroll(){const y=scrollY,h=hero?hero.offsetHeight:300;bar.classList.toggle('on',y>h*.7);
- const max=document.documentElement.scrollHeight-innerHeight;prog.style.width=(max>0?y/max*100:0)+'%'}
-addEventListener('scroll',onScroll,{passive:true});onScroll();
-const toc=$('#toc'),scrim=$('#scrim');
-if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',o)};
- $('#tocb').onclick=()=>open(true);scrim.onclick=()=>open(false);toc.querySelector('.x').onclick=()=>open(false);
- toc.querySelectorAll('a').forEach(a=>a.onclick=()=>open(false));
- const links={};toc.querySelectorAll('a').forEach(a=>links[a.getAttribute('href').slice(1)]=a);
- const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){toc.querySelectorAll('a.cur').forEach(a=>a.classList.remove('cur'));if(links[e.target.id])links[e.target.id].classList.add('cur')}}),{rootMargin:'-40% 0px -55% 0px'});
- document.querySelectorAll('section.day').forEach(s=>io.observe(s))}
-<\/script></body></html>`;
-
-    return { html, skipped, totalBytes };
+  async function buildStandaloneHtml(ch, onProgress) {
+    const [css, js] = await chPageAssets();
+    const R = chFileMedia(ch, onProgress);
+    const { body, title, theme } = await chapterBodyHtml(ch, R);
+    return { html: chPageHtml(css, js, theme, title, body), skipped: R.skipped, totalBytes: R.bytes() };
   }
 
   async function shareChapter(ch) {
@@ -1553,121 +1497,140 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
   const entryKey = (dayDate, e, idx) => e.id ? `${dayDate}:${e.id}` : `${dayDate}:#${idx}`;
   const mediaKey = (ek, m, mi) => `${ek}:m${mi}:${m.view || m.thumb || m.path || mi}`;
 
-  /* In-app Chapter reader matching desktop chapters.py 1:1 */
-  function buildChapterReader(ch) {
-    const st = chNormStyle(ch);
-    const days = (ch.days || []).filter(d => d.entries && d.entries.length);
-    const multiMonth = new Set(days.map(d => d.date.slice(0, 7))).size > 1;
-    const dayTitles = ch.dayTitles || {};
-    const dayTexts = ch.dayTexts || {};
-    const rd = h('div', { class: `ch-reader ch-reader-pub ch-cov-${st.cover} ch-lay-${st.layout} ` + chThemeClass(st.theme) });
+  /* Перегляд глави в застосунку (2.7.0): та сама сторінка, що й файл глави, у вікні chapter-view.html.
+     Фото, відео й голосові лише позначаємо (data-mk), а вантажимо з Google Drive, коли до них догортали.
+     Відео — коли його вмикають: легка версія важить десятки МБ, а в главі їх може бути багато */
+  const isImgPath = p => /\.(jpe?g|png|webp|gif)(\?|$)/i.test(p || '');
+  function chViewMedia() {
+    const items = [];
+    const reg = (k, m, e) => ` data-mk="${items.push({ k, m, e }) - 1}"`;
+    // поки фото вантажиться, місце під ним — за розміром із запису (fix). У галереї розмір задає сама галерея
+    const fix = m => m && m.w > 0 && m.h > 0 ? ` style="aspect-ratio:${Math.round(m.w)}/${Math.round(m.h)}"` : '';
+    return {
+      items,
+      tick() {},
+      cover: p => ({ bg: '', a: reg('cover', p, null) }),
+      image(m, e) {
+        if (m.blob || m.view || m.thumb) return { a: reg('img', m, e), fix: fix(m) };
+        if (isPoster(m.poster)) return { a: ` src="${m.poster}"`, fix: fix(m) };  // фото, якого ПК ще не обробив: маленька копія від телефона
+        if (m.transit) return { a: reg('img', m, e), fix: fix(m) };
+        return null;
+      },
+      video(m, e) {
+        const pv = m.thumb || (isImgPath(m.view) ? m.view : '');
+        // поки відео не ввімкнули, у плеєра немає розміру кадру: беремо його із запису, щоб місце під відео було як у файлі глави
+        if (m.blob || m.full || m.lite || isVidPath(m.view) || m.transit) return { a: reg('vid', m, e) + fix(m) + (!pv && isPoster(m.poster) ? ` poster="${m.poster}"` : '') };
+        // самого відео в Google Drive немає (оригінал довгого відео — лише на ПК): показуємо обкладинку
+        if (pv) return { a: reg('vthumb', m, e), fix: fix(m), thumb: true, note: 'Відео (оригінал на ПК)' };
+        if (isPoster(m.poster)) return { a: ` src="${m.poster}"`, fix: fix(m), thumb: true, note: 'Відео (оригінал на ПК)' };
+        return null;
+      },
+      audio: (m, e) => (m.blob || m.full || m.view || m.transit) ? { a: reg('aud', m, e) } : null
+    };
+  }
 
-    if (ch.coverPath && st.cover !== 'minimal') {
-      const heroWrap = h('div', { class: `ch-hero-wrap ${st.cover}` });
-      const im = h('img', { class: 'ch-hero-img', alt: '' });
-      im.style.objectPosition = formatFocus(ch.coverFocus);
-      cloud.getMedia(ch.coverPath).then(b => { im.src = keep(URL.createObjectURL(b)); }).catch(() => heroWrap.remove());
-      heroWrap.append(im,
-        h('div', { class: 'ch-hero-in' },
-          h('h1', { class: 'ch-pub-title', text: ch.title || 'Без назви' }),
-          ch.subtitle ? h('p', { class: 'ch-pub-sub', text: ch.subtitle }) : null,
-          h('p', { class: 'ch-pub-period', text: [ch.period || fmtChPeriod(ch.start, ch.end), days.length ? chStatsText(days) : ''].filter(Boolean).join(' · ') })
-        )
-      );
-      rd.append(heroWrap);
-    } else {
-      rd.append(h('div', { class: 'ch-pub-head ch-minimal' },
-        h('h1', { class: 'ch-pub-title', text: ch.title || 'Без назви' }),
-        ch.subtitle ? h('p', { class: 'ch-pub-sub', text: ch.subtitle }) : null,
-        h('p', { class: 'ch-pub-period', text: [ch.period || fmtChPeriod(ch.start, ch.end), days.length ? chStatsText(days) : ''].filter(Boolean).join(' · ') })
-      ));
-    }
-
-    if (st.intro.trim()) {
-      rd.append(h('section', { class: 'ch-pub-intro', text: st.intro.trim() }));
-    }
-
-    const main = h('div', { class: 'ch-pub-main' });
-    let lastMonth = '';
-    days.forEach(d => {
-      const dt = new Date(d.date + 'T12:00');
-      const ym = d.date.slice(0, 7);
-      if (multiMonth && ym !== lastMonth) {
-        main.append(h('div', { class: 'ch-pub-month' }, h('small', { text: String(dt.getFullYear()) }), h('span', { text: CH_MONTHS_N[dt.getMonth()] })));
-        lastMonth = ym;
+  // вантажить файли для сторінки глави: що видно (і трохи нижче) — одразу, відео — коли його вмикають
+  function chViewLoader(win, doc, items) {
+    const jobs = new Map(), queue = [];
+    let active = 0;
+    const pump = () => {
+      while (active < 4 && queue.length) {
+        const [fn, res, rej] = queue.shift(); active++;
+        fn().then(res, rej).finally(() => { active--; pump(); });
       }
-      const dtitle = String(dayTitles[d.date] || '').trim();
-      const dtext = String(dayTexts[d.date] || '').trim();
-      const sec = h('section', { class: 'ch-pub-daysec' },
-        h('header', { class: 'ch-pub-dh' },
-          h('div', { class: 'ch-pub-dnum', text: String(dt.getDate()) }),
-          h('div', { class: 'ch-pub-dmeta' }, h('b', { text: CH_MONTHS[dt.getMonth()] }), h('span', { text: CH_WEEKDAYS[dt.getDay()] })),
-          dtitle ? h('h2', { class: 'ch-pub-dtt', text: dtitle }) : null
-        ),
-        dtext ? h('div', { class: 'ch-pub-dtx', text: dtext }) : null
-      );
+    };
+    const later = (fn, urgent) => new Promise((res, rej) => { queue[urgent ? 'unshift' : 'push']([fn, res, rej]); pump(); });
+    // poster — обкладинка відео, src — сам файл, bg — обкладинка глави
+    const roleOf = (it, want) => it.k === 'cover' ? 'bg' : it.k === 'vid' && want !== 'full' && !it.m.blob ? 'poster' : 'src';
+    async function blobOf(it, role) {
+      const { k, m, e } = it;
+      if (role === 'bg') return cloud.getMedia(m);
+      if (role === 'poster' || k === 'vthumb') {
+        const p = m.thumb || (isImgPath(m.view) ? m.view : '');
+        if (p) return cloud.getMedia(p);
+        throw new Error('none');
+      }
+      if (m.blob) return m.blob;
+      if (k === 'img') {
+        const p = m.view || m.thumb;
+        if (p) return cloud.getMedia(p);
+        if (m.transit) return transitMedia(m, e, pm => pm.view || pm.full, { noCache: true });
+      } else if (k === 'vid') {
+        if (isCircleMedia(m, e) && m.name && window.CSCircleCache) {
+          const c = await window.CSCircleCache.get(m.name).catch(() => null);
+          if (c) return c;
+        }
+        const p = m.full || m.lite || (isVidPath(m.view) ? m.view : '');
+        let b = p ? await cloud.getMedia(p, { noCache: true }) : m.transit ? await transitMedia(m, e, vidPick, { noCache: true }) : null;
+        if (b && !/^video\//i.test(b.type || '')) b = new Blob([b], { type: /\.mov(\?|$)/i.test(p || m.name || '') ? 'video/quicktime' : 'video/mp4' });
+        if (b) return b;
+      } else if (k === 'aud') {
+        const p = m.full || m.view;
+        if (p) return cloud.getMedia(p);
+        if (m.transit) return transitMedia(m, e, pm => pm.full, { noCache: true });
+      }
+      throw new Error('none');
+    }
+    function load(el, want) {
+      const i = Number(el.dataset.mk), it = items[i];
+      if (!it) return Promise.reject(new Error('none'));
+      const role = roleOf(it, want);
+      if (role === 'src' && el.getAttribute('src')) return Promise.resolve();
+      const key = i + ':' + role;
+      if (!jobs.has(key)) {
+        const p = later(() => blobOf(it, role), want === 'full').then(b => {
+          if (!el.isConnected) return;
+          const u = win.URL.createObjectURL(b);  // адреса живе, поки відкрита сторінка глави
+          if (role === 'bg') el.style.backgroundImage = `url('${u}')`;
+          else if (role === 'poster') el.setAttribute('poster', u);
+          else el.setAttribute('src', u);
+        });
+        p.catch(() => {
+          jobs.delete(key);
+          if (role === 'bg') { el.className = 'hero minimal'; el.removeAttribute('style'); }  // обкладинка не завантажилась: як глава без обкладинки
+        });
+        jobs.set(key, p);
+      }
+      return jobs.get(key);
+    }
+    win.chapterNeed = el => load(el, el.tagName === 'VIDEO' ? 'full' : 'show');
+    // стрічка з кількох фото вантажиться вся разом; у голосового <audio> прихований, тож стежимо за самим плеєром
+    const show = el => {
+      if (el.matches('.car, .ap')) el.querySelectorAll('[data-mk]').forEach(x => load(x, 'show').catch(() => {}));
+      else load(el, 'show').catch(() => {});
+    };
+    const targets = [...new Set([...doc.querySelectorAll('[data-mk]')].map(el => el.closest('.car, .ap') || el))];
+    const cov = doc.querySelector('header.hero[data-mk]');
+    if (cov) load(cov, 'show').catch(() => {});
+    let io = null;
+    const cb = es => es.forEach(en => { if (en.isIntersecting) { io.unobserve(en.target); show(en.target); } });
+    try { io = new win.IntersectionObserver(cb, { root: doc, rootMargin: '1200px 0px' }); }
+    catch (_) { try { io = new win.IntersectionObserver(cb, { rootMargin: '1200px 0px' }); } catch (x) { io = null; } }
+    targets.forEach(el => { if (el === cov) return; if (io) io.observe(el); else show(el); });
+  }
 
-      let gal = [];
-      const flushGal = () => {
-        if (!gal.length) return;
-        if (st.layout === 'grid') {
-          const g = h('div', { class: 'ch-pub-ggrid' });
-          gal.forEach(({ m, e }) => g.append(mediaEl(m, e, true)));
-          sec.append(g);
-        } else if (st.layout === 'masonry') {
-          const g = h('div', { class: 'ch-pub-gmas' });
-          gal.forEach(({ m, e }) => g.append(mediaEl(m, e, true)));
-          sec.append(g);
-        } else {
-          let i = 0;
-          const ars = gal.map(x => (x.m.w && x.m.h) ? Math.max(0.35, Math.min(3.2, x.m.w / x.m.h)) : 1.5);
-          chPlanRows(ars).forEach(n => {
-            const row = gal.slice(i, i + n); i += n;
-            const rEl = h('div', { class: 'ch-pub-gr' + (n === 1 ? ' solo' : '') });
-            row.forEach(({ m, e }) => {
-              const ar = (m.w && m.h) ? Math.max(0.35, Math.min(3.2, m.w / m.h)) : 1.5;
-              const fig = mediaEl(m, e, n > 1);
-              fig.style.flex = `${ar} 1 0`;
-              rEl.append(fig);
-            });
-            sec.append(rEl);
-          });
-        }
-        gal = [];
-      };
-
-      // типи записів (2.6.0): просто фото — у галерею глави (як обрано в оформленні); замітка — файл на всю ширину,
-      // під ним короткий підпис; публікація — одним цілим: фото й відео (кілька гортаються вбік), текст, голосове
-      d.entries.forEach(e => {
-        const ms = e.media || [], look = lookOf(e), txt = textOf(e).trim();
-        if (look === 'text' || (!ms.length && look !== 'pub')) {
-          flushGal();
-          if (txt) sec.append(h('div', { class: 'ch-pub-text', text: txt }));
-          return;
-        }
-        if (look === 'pub') {
-          flushGal();
-          const card = h('article', { class: 'ch-pub-post' });
-          const vis = ms.filter(m => isVisual(m, e)), rest = ms.filter(m => !isVisual(m, e));
-          if (vis.length > 1) card.append(carouselEl(vis, e));
-          else vis.forEach(m => card.append(mediaEl(m, e, false)));
-          if (txt) card.append(h('div', { class: 'ch-pub-text', text: txt }));
-          rest.forEach(m => card.append(mediaEl(m, e, false)));
-          sec.append(card);
-          return;
-        }
-        const m = ms[0];
-        if (m.kind === 'image' && !txt) { gal.push({ m, e }); return; }
-        flushGal();
-        const card = h('div', { class: 'ch-pub-entry ch-pub-zam' }, mediaEl(m, e, false));
-        if (txt) card.append(h('div', { class: 'ch-pub-cap', text: txt }));
-        sec.append(card);
-      });
-      flushGal();
-      main.append(sec);
+  function buildChapterReader(ch) {
+    const box = h('div', { class: 'ch-frame' });
+    const fr = h('iframe', { title: ch.title || 'Розділ', src: `chapter-view.html?v=${CH_V}` });
+    fr.style.visibility = 'hidden';
+    box.append(fr);
+    const R = chViewMedia();
+    const built = chapterBodyHtml(ch, R);
+    const loaded = new Promise(res => fr.addEventListener('load', res, { once: true }));
+    Promise.all([built, loaded]).then(([pg]) => {
+      const win = fr.contentWindow, doc = fr.contentDocument;
+      if (!win || !doc || !doc.body || typeof win.chapterInit !== 'function') throw new Error('view');
+      doc.title = pg.title;
+      doc.documentElement.dataset.theme = pg.theme;
+      doc.body.innerHTML = pg.body;
+      chViewLoader(win, doc, R.items);
+      win.chapterInit();
+      fr.style.visibility = '';
+    }).catch(() => {
+      fr.remove();
+      box.append(h('p', { class: 'ch-frame-err', text: 'Не вдалося відкрити розділ. Перевірте інтернет і спробуйте ще раз.' }));
     });
-    rd.append(main);
-    return rd;
+    return box;
   }
 
   function viewChapter(ch) {
@@ -1695,7 +1658,7 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
           h('button', { class: 'ch-wiz-btn ch-wiz-btn-r', type: 'button', text: 'Поділитися', onclick: () => shareChapter(ch) }),
           ch.source !== 'cloud' ? moreMenu('Ще', [['Видалити', () => askDeleteChapter(ch, close), 'danger']]) : null)
       ),
-      h('div', { class: 'ch-wiz-body ch-view-body' }, buildChapterReader(ch))
+      h('div', { class: 'ch-wiz-body ch-view-body ch-wiz-body-frame' }, h('div', { class: 'ch-wiz-preview-wrap' }, buildChapterReader(ch)))
     );
     document.body.append(wrap);
     requestAnimationFrame(() => requestAnimationFrame(() => wrap.classList.add('is-open')));
@@ -2128,11 +2091,12 @@ if(toc){const open=o=>{toc.classList.toggle('on',o);scrim.classList.toggle('on',
       if (nv) body.append(h('div', { class: 'ch-full ch-full-wiz wait' },
         h('b', { class: 'ch-full-t', text: 'Повна версія збереться на комп’ютері' }),
         h('small', { class: 'ch-full-n', text: `${chOrigText(nv)} Коли на комп’ютері буде відкрита програма Chapters, вона сама збере повну версію з оригіналами. Тут, у списку розділів, буде видно, коли вона готова.` })));
+      body.classList.add('ch-wiz-body-frame');  // передпрогляд — сторінка глави на всю висоту, гортається сама
       body.append(h('div', { class: 'ch-wiz-preview-wrap' }, buildChapterReader(draft)));
     };
 
     const renderStep = () => {
-      body.textContent = ''; body.scrollTop = 0;
+      body.textContent = ''; body.scrollTop = 0; body.classList.remove('ch-wiz-body-frame');
       if (state.step === 1) renderStep1();
       else if (state.step === 2) renderStep2();
       else if (state.step === 3) renderStep3();

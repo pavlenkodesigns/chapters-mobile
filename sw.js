@@ -1,4 +1,4 @@
-const V = 'chapters-m-47';
+const V = 'chapters-m-48';
 
 const CORE_SHELL = [
   './',
@@ -9,6 +9,9 @@ const CORE_SHELL = [
   './auth.js',
   './cloudview.js',
   './app.js',
+  './chapter-view.html',
+  './chapter-page.css',
+  './chapter-page.js',
   './manifest.webmanifest'
 ];
 

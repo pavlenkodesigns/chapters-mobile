@@ -1191,25 +1191,6 @@ button.cnote.cphoto {
 .ch-panel {
   max-height: 92vh;
 }
-.ch-hero-img {
-  width: 100%;
-  max-height: 250px;
-  object-fit: cover;
-  border-radius: var(--r-md);
-  margin-bottom: 16px;
-}
-.ch-reader h1 {
-  margin: 0 0 6px;
-  font-size: 26px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.2;
-}
-.ch-reader .sub {
-  margin: 0 0 22px;
-  color: var(--t2);
-  font-size: 14px;
-}
 
 /* ---------- Search ---------- */
 .csearch input {
@@ -2651,94 +2632,34 @@ body.sheet-open {
   pointer-events: none;
 }
 
-/* ---------- Published Chapter Reader & Step-4 Live Preview ---------- */
-.ch-wiz-preview-wrap {
-  min-height: 100%;
-}
-.ch-reader-pub {
-  min-height: 100%;
-  padding-bottom: 48px;
-}
-.ch-reader-pub.ch-theme-dark {
-  background: #0b0b0d;
-  color: #f5f5f7;
-}
-.ch-reader-pub.ch-theme-light {
-  background: #f5f5f7;
-  color: #111114;
-}
-.ch-reader-pub.ch-theme-paper {
-  background: #f4efe6;
-  color: #24201a;
-}
-.ch-hero-wrap {
-  width: 100%;
-  aspect-ratio: 4 / 3;
-  overflow: hidden;
-  background: #161618;
-}
-.ch-hero-wrap .ch-hero-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-  border-radius: 0;
-  margin: 0;
-}
-.ch-pub-head {
-  padding: 22px 20px 10px;
-  text-align: center;
-}
-.ch-pub-period {
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  opacity: 0.56;
-  margin-bottom: 8px;
-}
-.ch-pub-title {
-  margin: 0;
-  font-size: 30px;
-  font-weight: 700;
-  letter-spacing: -0.025em;
-  line-height: 1.15;
-}
-.ch-pub-sub {
-  margin: 8px 0 0;
-  font-size: 15.5px;
-  line-height: 1.45;
-  opacity: 0.72;
-}
-.ch-pub-day {
-  margin: 26px 20px 12px;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  opacity: 0.5;
-  text-align: center;
-}
-.ch-pub-entry {
-  padding: 0 18px;
-  margin-bottom: 18px;
-}
-.ch-pub-media {
+/* ---------- Глава в застосунку й передпрогляд (2.7.0) ----------
+   Та сама сторінка, що й файл глави (chapter-view.html з chapter-page.css): на всю висоту, гортається сама */
+.ch-wiz-body-frame {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  overflow: hidden;
 }
-.ch-pub-media img,
-.ch-pub-media video {
-  width: 100%;
-  border-radius: 16px;
+.ch-wiz-body-frame .ch-wiz-preview-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.ch-frame {
+  position: absolute;
+  inset: 0;
+}
+.ch-frame iframe {
   display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
 }
-.ch-pub-text {
-  margin-top: 10px;
-  font-size: 15.5px;
-  line-height: 1.55;
-  white-space: pre-wrap;
+.ch-frame-err {
+  margin: 40px 24px;
+  text-align: center;
+  font-size: 15px;
+  opacity: 0.7;
 }
 
 /* ---------- Inline Video Player, Export Progress & Selection Captions ---------- */
@@ -2971,318 +2892,6 @@ body.sheet-open {
   line-height: 1.45;
 }
 
-/* Reader themes matching desktop chapters.py */
-.ch-reader-pub {
-  --bg: #1c1c1e;
-  --card: #262628;
-  --t: #f5f5f7;
-  --t2: #98989f;
-  --line: #38383b;
-  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --serif: Georgia, "Iowan Old Style", "Times New Roman", serif;
-  --head: var(--sans);
-  --body: var(--sans);
-  background: var(--bg);
-  color: var(--t);
-  font-family: var(--body);
-  padding-bottom: 56px;
-}
-.ch-reader-pub.ch-theme-dark {
-  --bg: #1c1c1e;
-  --card: #262628;
-  --t: #f5f5f7;
-  --t2: #98989f;
-  --line: #38383b;
-  background: var(--bg);
-  color: var(--t);
-}
-.ch-reader-pub.ch-theme-light {
-  --bg: #f6f6f4;
-  --card: #ffffff;
-  --t: #1d1d1f;
-  --t2: #6e6e73;
-  --line: #dcdcd8;
-  background: var(--bg);
-  color: var(--t);
-}
-.ch-reader-pub.ch-theme-paper {
-  --bg: #f3eee4;
-  --card: #faf6ee;
-  --t: #2a2622;
-  --t2: #8a7e70;
-  --line: #ddd2c0;
-  --head: var(--serif);
-  --body: var(--serif);
-  background: var(--bg);
-  color: var(--t);
-}
-
-/* Cover modes: big / compact / minimal */
-.ch-reader-pub .ch-hero-wrap {
-  position: relative;
-  width: 100%;
-  aspect-ratio: auto;
-  overflow: hidden;
-  background: #161618;
-  display: flex;
-  align-items: flex-end;
-}
-.ch-reader-pub.ch-cov-big .ch-hero-wrap {
-  min-height: min(68vh, 560px);
-}
-.ch-reader-pub.ch-cov-compact .ch-hero-wrap {
-  min-height: min(34vh, 260px);
-}
-.ch-reader-pub .ch-hero-wrap .ch-hero-img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-.ch-hero-in {
-  position: relative;
-  z-index: 2;
-  width: 100%;
-  padding: 64px 20px 26px;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0.34) 52%, transparent 100%);
-  color: #f5f5f7;
-  text-align: left;
-}
-.ch-hero-in .ch-pub-period {
-  color: rgba(245, 245, 247, 0.78);
-  opacity: 1;
-  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.35);
-}
-.ch-hero-in .ch-pub-title {
-  font-family: var(--head);
-  color: #fff;
-  font-size: clamp(28px, 7.5vw, 44px);
-  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.38);
-}
-.ch-hero-in .ch-pub-sub {
-  color: rgba(245, 245, 247, 0.88);
-  opacity: 1;
-  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.35);
-}
-
-.ch-pub-head.ch-minimal {
-  padding: 48px 20px 24px;
-  text-align: center;
-  border-bottom: 1px solid var(--line);
-}
-.ch-pub-head.ch-minimal .ch-pub-title {
-  font-family: var(--head);
-  font-size: clamp(28px, 7.5vw, 42px);
-}
-.ch-pub-head.ch-minimal .ch-pub-period,
-.ch-pub-head.ch-minimal .ch-pub-sub {
-  color: var(--t2);
-  opacity: 1;
-}
-
-/* Intro */
-.ch-pub-intro {
-  max-width: 640px;
-  margin: 28px auto 6px;
-  padding: 0 22px;
-  text-align: center;
-  font-size: 16px;
-  line-height: 1.6;
-  color: var(--t);
-  opacity: 0.9;
-  white-space: pre-wrap;
-}
-.ch-pub-intro::after {
-  content: '';
-  display: block;
-  width: 44px;
-  height: 1px;
-  margin: 24px auto 0;
-  background: var(--line);
-}
-
-/* Editorial timeline body */
-.ch-pub-main {
-  max-width: 960px;
-  margin: 0 auto;
-  padding: 12px 14px 36px;
-}
-.ch-pub-month {
-  margin: 34px 0 8px;
-  padding: 0 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.ch-pub-month small {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--t2);
-}
-.ch-pub-month span {
-  font-family: var(--head);
-  font-size: clamp(26px, 6.5vw, 34px);
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.1;
-  color: var(--t);
-}
-
-.ch-pub-daysec {
-  margin: 22px 0 32px;
-}
-.ch-pub-dh {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 10px 12px;
-  padding: 12px 4px 10px;
-  border-top: 1px solid var(--line);
-}
-.ch-pub-dnum {
-  font-family: var(--head);
-  font-size: clamp(50px, 14vw, 84px);
-  font-weight: 200;
-  line-height: 0.9;
-  letter-spacing: -0.04em;
-  color: var(--t);
-}
-.ch-pub-dmeta {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  font-size: 13px;
-  line-height: 1.25;
-  color: var(--t2);
-}
-.ch-pub-dmeta b {
-  font-weight: 600;
-  color: var(--t);
-  text-transform: capitalize;
-}
-.ch-pub-dtt {
-  flex: 1 0 100%;
-  margin: 6px 0 0;
-  font-family: var(--head);
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 1.25;
-  color: var(--t);
-}
-.ch-pub-dtx {
-  margin: 2px 4px 14px;
-  font-size: 15px;
-  line-height: 1.55;
-  color: var(--t);
-  opacity: 0.88;
-  white-space: pre-wrap;
-}
-
-/* Photo layouts: rhythm / grid / masonry */
-.ch-pub-gr {
-  display: flex;
-  gap: 6px;
-  margin-bottom: 6px;
-  align-items: stretch;
-}
-.ch-pub-gr.solo {
-  justify-content: center;
-}
-.ch-pub-gr.solo > img,
-.ch-pub-gr.solo > video,
-.ch-pub-gr.solo > figure,
-.ch-pub-gr.solo > .cv-video {
-  flex: 0 1 min(100%, 460px);
-  max-width: 100%;
-}
-.ch-pub-gr > img,
-.ch-pub-gr > video,
-.ch-pub-gr > .cv-video {
-  flex: 1 1 0;
-  min-width: 0;
-  width: 100%;
-  border-radius: 10px;
-  display: block;
-  object-fit: cover;
-}
-.ch-pub-gr > video,
-.ch-pub-gr > .cv-video {
-  object-fit: contain;
-  background: #000;
-}
-
-.ch-pub-ggrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-  margin-bottom: 10px;
-}
-@media (min-width: 640px) {
-  .ch-pub-ggrid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-.ch-pub-ggrid > img,
-.ch-pub-ggrid > video,
-.ch-pub-ggrid > .cv-video {
-  width: 100%;
-  aspect-ratio: 1 / 1;
-  object-fit: cover;
-  border-radius: 10px;
-  display: block;
-}
-.ch-pub-ggrid > video,
-.ch-pub-ggrid > .cv-video {
-  object-fit: contain;
-  background: #000;
-}
-
-.ch-pub-gmas {
-  column-count: 2;
-  column-gap: 6px;
-  margin-bottom: 10px;
-}
-@media (min-width: 640px) {
-  .ch-pub-gmas {
-    column-count: 3;
-  }
-}
-.ch-pub-gmas > img,
-.ch-pub-gmas > video,
-.ch-pub-gmas > .cv-video {
-  width: 100%;
-  break-inside: avoid;
-  margin-bottom: 6px;
-  border-radius: 10px;
-  display: block;
-}
-
-/* Text entry cards */
-.ch-pub-post {
-  margin: 10px 0;
-  padding: 13px 15px;
-  border-radius: 14px;
-  background: var(--card);
-  border: 1px solid var(--line);
-  font-size: 15px;
-  line-height: 1.55;
-  color: var(--t);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.ch-pub-post a {
-  color: #4f9cff;
-  text-decoration: none;
-  word-break: break-all;
-}
-.ch-reader-pub.ch-theme-paper .ch-pub-post a {
-  color: #7c5832;
-}
-
 /* ---------- Повна версія глави (збирає програма на ПК) ---------- */
 .ch-full {
   display: grid;
@@ -3465,18 +3074,4 @@ body.sheet-open {
 .ccar-btn.next { right: 8px; }
 @media (hover: hover) and (pointer: fine) {
   .ccar-btn { display: block; }
-}
-
-/* Глава в застосунку: замітка — файл на всю ширину, під ним підпис; публікація — одним цілим, фото зверху */
-.ch-pub-zam .ch-pub-cap {
-  margin-top: 8px;
-  font-size: 14px;
-  line-height: 1.45;
-  color: var(--t2);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.ch-pub-post > .cm,
-.ch-pub-post > .ccar {
-  margin-bottom: 4px;
 }

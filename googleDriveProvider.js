@@ -512,6 +512,7 @@ function create(opts) {
     if (KINDS.includes(p.kind)) c.kind = p.kind;
     if (typeof p.text === 'string') c.text = p.text.slice(0, 20000);
     if (typeof p.caption === 'string') c.caption = p.caption.slice(0, 5000);
+    if (p.style === 'note') c.style = 'note';  // «Замітка» (2.6.0): на іншому телефоні теж показуємо як замітку
     if ('private' in p) c.private = !!p.private;
     if (p.op === 'move') c.to = p.to;
     if (p.op === 'add') {
