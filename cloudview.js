@@ -1040,7 +1040,7 @@ function mount(a) {
     const st = (ch && ch.style) || {};
     const theme = ['auto', 'dark', 'light', 'paper'].includes(st.theme || (ch && ch.theme)) ? (st.theme || ch.theme) : 'auto';
     const cover = ['big', 'compact', 'minimal'].includes(st.cover) ? st.cover : 'big';
-    const layout = ['rhythm', 'grid', 'masonry'].includes(st.layout) ? st.layout : 'rhythm';
+    const layout = 'rhythm';  // розкладка фото з телефона поки одна — «Ритмічні ряди» (2.8.0), і в старих главах теж
     const intro = String(st.intro || (ch && ch.intro) || '');
     return { theme, cover, layout, intro };
   };
@@ -1147,16 +1147,31 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '48';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '49';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
     .catch(err => { chAssets = null; throw err; }));
-  // голосове: свій плеєр Chapters (кнопка, час, смужка, швидкість) — однаковий на телефоні й на ПК
-  const chPlayer = a => '<div class="ap"><button class="ap-p" type="button" aria-label="Слухати"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg></button>'
-    + `<span class="ap-t">0:00 / 0:00</span><span class="ap-bar"><i></i></span><button class="ap-s" type="button" aria-label="Швидкість">1×</button><audio preload="metadata"${a}></audio></div>`;
+  /* Голосове (2.8.0): хвиля, як у стрічці застосунку, у кольорах теми, і довжина запису. Риски малює скрипт сторінки
+     від data-s — номера файлу, як у стрічці (тож хвиля та сама). data-d — довжина в секундах, якщо вже відома.
+     Де скрипти вимкнено (файл глави в Telegram чи «Файлах» на iPhone), лишається звичайний плеєр <audio controls> — він грає */
+  const chSeed = m => String(m.id || m.name || 'voice');
+  const chPlayer = (a, seed, dur) => `<div class="ap" data-s="${escHtml(seed)}"${dur > 0 ? ` data-d="${dur}"` : ''}><button class="ap-p" type="button" aria-label="Слухати"><svg viewBox="0 0 24 24"><path d="M8 5.14v14l11-7-11-7z"/></svg></button>`
+    + `<span class="ap-m"><span class="ap-w"></span><span class="ap-t">0:00</span></span><button class="ap-s" type="button" aria-label="Швидкість">1×</button><audio controls preload="metadata"${a}></audio></div>`;
   const chVideo = a => `<video controls playsinline webkit-playsinline preload="metadata"${a}></video>`;
-  const chImg = a => `<img class="z" loading="lazy" alt=""${a}>`;
+  // фото: прихована позначка поруч відкриває його на весь екран навіть без скриптів (натиснули — фото на весь екран, ще раз — назад)
+  const chImg = a => `<label class="zx"><input type="checkbox" hidden><img class="z" loading="lazy" alt=""${a}></label>`;
+  // довжина голосового з самого файлу: на iPhone плеєр не дізнається її, поки голосове не ввімкнули
+  const chAudioDur = async blob => {
+    const C = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (!blob || !C || blob.size > 12 * 1024 * 1024) return 0;
+    try {
+      const buf = await blob.arrayBuffer();
+      let ctx; try { ctx = new C(1, 1, 8000); } catch (_) { ctx = new C(1, 1, 44100); }
+      const ab = await new Promise((res, rej) => { const p = ctx.decodeAudioData(buf, res, rej); if (p && p.then) p.then(res, rej); });
+      return ab && isFinite(ab.duration) && ab.duration > 0 ? Math.round(ab.duration * 10) / 10 : 0;
+    } catch (_) { return 0; }
+  };
 
   async function chapterBodyHtml(ch, R) {
     const st = chNormStyle(ch);
@@ -1168,7 +1183,7 @@ function mount(a) {
 
     const days = (ch.days || []).filter(d => d.entries && d.entries.length);
     const multiMonth = new Set(days.map(d => d.date.slice(0, 7))).size > 1;
-    let lastMonth = '';
+    let lastMonth = '', carN = 0;
     const parts = [];
     const toc = [];
 
@@ -1195,19 +1210,15 @@ function mount(a) {
       const flushGal = () => {
         if (!gal.length) return;
         const fig = (g, extra = '') => `<figure${extra}>${chImg(g.a)}${g.cap ? `<figcaption>${escHtml(g.cap)}</figcaption>` : ''}</figure>`;
-        if (st.layout === 'grid') parts.push(`<div class="g-grid">${gal.map(g => fig(g)).join('')}</div>`);
-        else if (st.layout === 'masonry') parts.push(`<div class="g-mas">${gal.map(g => fig(g)).join('')}</div>`);
-        else {
-          let i = 0;
-          for (const n of chPlanRows(gal.map(g => g.ar))) {
-            const row = gal.slice(i, i + n); i += n;
-            if (n === 1) {
-              const g = row[0], ar = Number(g.ar.toFixed(3));
-              if (ar < 1.0) parts.push(`<div class="gr solo">${fig(g, ` style="--ar:${ar}"`)}</div>`);
-              else parts.push(`<div class="gr hero1">${fig(g, ` style="--ar:${ar};--har:${Math.max(ar, 1.78)}"`)}</div>`);
-            } else {
-              parts.push(`<div class="gr">${row.map(g => fig(g, ` style="--ar:${Number(g.ar.toFixed(3))}"`)).join('')}</div>`);
-            }
+        // розкладка фото з телефона — «Ритмічні ряди» (2.8.0); одне фото в ряду — на всю ширину, як фото з підписом і в публікації
+        let i = 0;
+        for (const n of chPlanRows(gal.map(g => g.ar))) {
+          const row = gal.slice(i, i + n); i += n;
+          if (n === 1) {
+            const g = row[0], ar = Number(g.ar.toFixed(3));
+            parts.push(`<div class="gr ${ar < 1.0 ? 'solo' : 'hero1'}">${fig(g, ` style="--ar:${ar}"`)}</div>`);
+          } else {
+            parts.push(`<div class="gr">${row.map(g => fig(g, ` style="--ar:${Number(g.ar.toFixed(3))}"`)).join('')}</div>`);
           }
         }
         gal = [];
@@ -1240,7 +1251,7 @@ function mount(a) {
               }
             } else if (m.kind === 'audio') {
               const r = await R.audio(m, e, lbl);
-              if (r) auds.push(`<div class="aud">${m.title ? `<span>${escHtml(m.title)}</span>` : ''}${chPlayer(r.a)}</div>`);
+              if (r) auds.push(`<div class="aud">${m.title ? `<span>${escHtml(m.title)}</span>` : ''}${chPlayer(r.a, chSeed(m), r.d)}</div>`);
             } else if (m.kind === 'video') {
               const r = await R.video(m, e, lbl);  // кружечок у публікації
               if (r) auds.push(r.thumb ? `<div class="aud">${chImg(r.a + (r.fix || ''))}</div>` : `<figure class="vid-c">${chVideo(r.a)}</figure>`);
@@ -1255,8 +1266,9 @@ function mount(a) {
           }).join('');
           const f0 = vis.length > 1 ? vis[0].m : null;
           const car = f0 && f0.w > 0 && f0.h > 0 ? ` style="--car:${Number(Math.max(0.75, Math.min(1.91, f0.w / f0.h)).toFixed(3))}"` : '';
+          // --n і --tl: скільки фото в стрічці та її назва — за ними крапки під фото перемикаються й без скриптів
           const media = vis.length > 1
-            ? `<div class="car"><div class="ctr"${car}>${vis.map(x => `<div class="cs">${x.html}</div>`).join('')}</div>`
+            ? `<div class="car" style="--n:${vis.length};--tl:--c${++carN}"><div class="ctr"${car}>${vis.map(x => `<div class="cs">${x.html}</div>`).join('')}</div>`
               + (vis.length <= 10 ? `<div class="cdots">${vis.map((_, i) => `<i${i ? '' : ' class="on"'}></i>`).join('')}</div>` : `<span class="cnum">1/${vis.length}</span>`)
               + `<button class="cb pv" type="button" aria-label="Попереднє">‹</button><button class="cb nx" type="button" aria-label="Наступне">›</button></div>`
             : vis.length ? `<div class="pone">${vis[0].html}</div>` : '';
@@ -1292,7 +1304,7 @@ function mount(a) {
           } else if (m.kind === 'audio') {
             const r = await R.audio(m, e, lbl);
             // окреме голосове — у своїй картці: плеєр, під ним підпис (як підпис під фото)
-            if (r) parts.push(`<div class="audio">${m.title && m.title !== txt ? `<span>${escHtml(m.title)}</span>` : ''}${chPlayer(r.a)}${txt ? `<p class="acap">${escHtml(txt)}</p>` : ''}</div>`);
+            if (r) parts.push(`<div class="audio">${m.title && m.title !== txt ? `<span>${escHtml(m.title)}</span>` : ''}${chPlayer(r.a, chSeed(m), r.d)}${txt ? `<p class="acap">${escHtml(txt)}</p>` : ''}</div>`);
           } else {
             parts.push(`<div class="fileitem">📎 ${escHtml(cap || lbl)}</div>`);
           }
@@ -1306,10 +1318,10 @@ function mount(a) {
     }
 
     const rng = days.length ? (days[0].date === days[days.length - 1].date ? chFDate(days[0].date) : `${chFDate(days[0].date)} — ${chFDate(days[days.length - 1].date)}`) : (ch.period || '');
-    const stats = days.length ? chStatsText(days) : '';
     const kindCls = cover || st.cover === 'minimal' ? st.cover : 'minimal';
     const bg = cover ? ` style="${cover.bg}background-position:${fx}% ${fy}%"${cover.a}` : '';
-    const hero = `<header class="hero ${kindCls}${cover ? ' img' : ''}"${bg}><div class="in"><h1>${escHtml(title)}</h1>${ch.subtitle ? `<p class="sub">${escHtml(ch.subtitle)}</p>` : ''}<p class="meta">${escHtml(rng)}${stats ? ' · ' + escHtml(stats) : ''}</p></div></header>`;
+    // на обкладинці — лише дати глави (2.8.0)
+    const hero = `<header class="hero ${kindCls}${cover ? ' img' : ''}"${bg}><div class="in"><h1>${escHtml(title)}</h1>${ch.subtitle ? `<p class="sub">${escHtml(ch.subtitle)}</p>` : ''}<p class="meta">${escHtml(rng)}</p></div></header>`;
     const intro = st.intro.trim() ? `<section class="intro">${chLinkifyHtml(escHtml(st.intro.trim()))}</section>` : '';
     let tocHtml = '', tocBtn = '';
     if (toc.length >= 4) {
@@ -1320,8 +1332,10 @@ function mount(a) {
         const lab = t.title ? escHtml(t.title) : CH_WEEKDAYS[t.dt.getDay()];
         rows.push(`<a href="#${t.id}"><em>${t.dt.getDate()}</em><span>${lab}</span><i>${t.count}</i></a>`);
       }
-      tocHtml = `<div id="scrim"></div><aside id="toc"><button class="x" aria-label="Закрити">✕</button><h4 style="margin-top:6px">Зміст</h4>${rows.join('')}</aside>`;
-      tocBtn = '<button id="tocb">Зміст</button>';
+      // зміст відкриває сам браузер (невидимий popover #tocp; панель і затемнення показує оформлення), тож він працює й у файлі глави,
+      // де скрипти вимкнено; натискання на день або на затемнення — «поза» popover, і браузер сам його закриває
+      tocHtml = `<div id="tocp" popover></div><div id="scrim"></div><aside id="toc"><button class="x" type="button" popovertarget="tocp" popovertargetaction="hide" aria-label="Закрити">✕</button><h4 style="margin-top:6px">Зміст</h4>${rows.join('')}</aside>`;
+      tocBtn = '<button id="tocb" type="button" popovertarget="tocp">Зміст</button>';
     }
     const body = `${hero}<nav id="bar"><b>${escHtml(title)}</b><span class="sp"></span>${tocBtn}<div id="prog"></div></nav>${intro}`
       + `<main>${parts.join('')}</main><footer>Створено в Chapters</footer>${tocHtml}`
@@ -1393,7 +1407,7 @@ function mount(a) {
       try {
         const dataUrl = await blobToDataUrl(blob);
         totalBytes += blob.size;
-        return { dataUrl, usedThumbOnly, size: blob.size };
+        return { dataUrl, usedThumbOnly, size: blob.size, blob };
       } catch (err) {
         skipped.push(`${label} (не вдалося закодувати)`);
         return null;
@@ -1433,14 +1447,15 @@ function mount(a) {
       },
       async audio(m, e, lbl) {
         const r = await loadAndEmbed(m, lbl, false, e);
-        return r ? { a: ` src="${r.dataUrl}"` } : null;
+        return r ? { a: ` src="${r.dataUrl}"`, d: await chAudioDur(r.blob) } : null;
       }
     };
   }
 
   // уся сторінка глави: той самий каркас, що й у chapters.py на ПК
+  // перший скрипт лише позначає, що скрипти працюють (клас js): де вони вимкнено, сторінка показує те, що працює без них
   const chPageHtml = (css, js, theme, title, body) => `<!doctype html><html lang="uk" data-theme="${escHtml(theme)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">\n`
-    + `<title>${escHtml(title)}</title><style>\n${css}</style></head><body>${body}<script>\n${js}chapterInit()<\/script></body></html>`;
+    + `<title>${escHtml(title)}</title><script>document.documentElement.classList.add('js')<\/script><style>\n${css}</style></head><body>${body}<script>\n${js}chapterInit()<\/script></body></html>`;
 
   async function buildStandaloneHtml(ch, onProgress) {
     const [css, js] = await chPageAssets();
@@ -1584,6 +1599,9 @@ function mount(a) {
           if (role === 'bg') el.style.backgroundImage = `url('${u}')`;
           else if (role === 'poster') el.setAttribute('poster', u);
           else el.setAttribute('src', u);
+          // голосове: довжину беремо з самого файлу, щоб її було видно ще до того, як його ввімкнули
+          const ap = it.k === 'aud' && el.closest('.ap');
+          if (ap && !ap.dataset.d) chAudioDur(b).then(d => { if (d && !ap.dataset.d) { ap.dataset.d = String(d); el.dispatchEvent(new win.Event('durationchange')); } });
         });
         p.catch(() => {
           jobs.delete(key);
@@ -1816,8 +1834,8 @@ function mount(a) {
           state.step = 3; renderStep();
         };
       } else if (state.step === 3) {
-        footMeta.textContent = 'Налаштуйте обкладинку, тему та розкладку';
-        nextBtn.textContent = 'Передпрогляд';
+        footMeta.textContent = 'Налаштуйте обкладинку й тему';
+        nextBtn.textContent = 'Попередній перегляд';
         nextBtn.disabled = !state.title.trim();
         nextBtn.onclick = () => { if (!state.title.trim()) return; state.step = 4; renderStep(); };
       } else {
@@ -2060,12 +2078,7 @@ function mount(a) {
         covRow.append(h('button', { type: 'button', class: 'ch-wiz-pill' + (state.style.cover === k ? ' on' : ''), text: lbl, onclick: () => { state.style.cover = k; renderStep(); } }));
       });
       box.append(h('div', { class: 'ch-wiz-fl ch-wiz-gap' }, h('small', { text: 'Верх сторінки' }), covRow));
-
-      const layRow = h('div', { class: 'ch-wiz-presets' });
-      [['rhythm', 'Ритмічні ряди'], ['grid', 'Сітка'], ['masonry', 'Колонки']].forEach(([k, lbl]) => {
-        layRow.append(h('button', { type: 'button', class: 'ch-wiz-pill' + (state.style.layout === k ? ' on' : ''), text: lbl, onclick: () => { state.style.layout = k; renderStep(); } }));
-      });
-      box.append(h('div', { class: 'ch-wiz-fl ch-wiz-gap' }, h('small', { text: 'Розкладка фото' }), layRow));
+      // вибору розкладки фото поки немає: завжди «Ритмічні ряди» (2.8.0)
 
       body.append(box);
     };
@@ -2091,7 +2104,7 @@ function mount(a) {
       if (nv) body.append(h('div', { class: 'ch-full ch-full-wiz wait' },
         h('b', { class: 'ch-full-t', text: 'Повна версія збереться на комп’ютері' }),
         h('small', { class: 'ch-full-n', text: `${chOrigText(nv)} Коли на комп’ютері буде відкрита програма Chapters, вона сама збере повну версію з оригіналами. Тут, у списку розділів, буде видно, коли вона готова.` })));
-      body.classList.add('ch-wiz-body-frame');  // передпрогляд — сторінка глави на всю висоту, гортається сама
+      body.classList.add('ch-wiz-body-frame');  // попередній перегляд — сторінка глави на всю висоту, гортається сама
       body.append(h('div', { class: 'ch-wiz-preview-wrap' }, buildChapterReader(draft)));
     };
 
