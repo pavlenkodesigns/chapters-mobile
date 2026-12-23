@@ -91,6 +91,8 @@ function mount(a) {
   const cloud = a.cloud, T = new Date(), today = isoDay(T);
   // чи підключалась уже програма на ПК до цього Drive. Хто поки працює тільки з телефона, тому написи про комп’ютер не показуємо
   const hasPc = () => !!(cloud.state && cloud.state().pc);
+  // (2.10.2) програма на ПК зберігає оригінали в Google Drive: повних версій глав вона не збирає, відео й так лежать у Drive
+  const pcDrive = () => !!(cloud.state && cloud.state().pcDrive);
   // обкладинка відео, яку зробив телефон: лише справжня картинка data:image/…;base64 (без лапок — безпечно і в атрибуті файлу глави)
   const isPoster = s => typeof s === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s);
   /* Як показати запис (2.6.0): 'text' — просто текст (нотатка); 'zam' — «Замітка»: фото, відео,
@@ -1095,6 +1097,8 @@ function mount(a) {
   const chFullState = (ch, builds) => {
     if (!ch || !ch.full || !ch.full.rev) return null;
     const b = builds && builds[ch.id];
+    // (2.10.2) оригінали в Google Drive: комп’ютер повних версій не збирає, тож «чекає на комп’ютер» не пишемо. Лишається лише готова
+    if (pcDrive() && !(b && b.rev === ch.full.rev && b.state === 'done')) return null;
     // (2.9.0) скільки файлів цей телефон ще не надіслав у Google Drive: поки вони в дорозі, комп’ютеру нема з чого збирати
     const pend = cloud.state ? Number(cloud.state().pending) || 0 : 0;
     const sending = { cls: 'wait', text: `Повна версія: телефон ще надсилає файли (${pend})`, note: 'Не закривайте Chapters на цьому телефоні, доки файли не надішлються. Далі комп’ютер збере повну версію сам.' };
@@ -1243,7 +1247,7 @@ function mount(a) {
         gal = [];
       };
 
-      const pcVideoNote = () => (hasPc() ? 'Відео (оригінал на ПК)' : 'Відео (завелике для цього файлу)');
+      const pcVideoNote = () => (hasPc() && !pcDrive() ? 'Відео (оригінал на ПК)' : 'Відео (завелике для цього файлу)');
       // типи записів (2.6.0): просто фото — у галерею глави (як обрано в оформленні); замітка — файл на всю ширину,
       // під ним короткий підпис; публікація — одним цілим: фото й відео (кілька гортаються вбік), під ними текст, під ним голосове.
       // Окремий текст — абзац (два тексти поспіль розділяє коротка риска), окреме голосове — у власній картці
@@ -2137,7 +2141,7 @@ function mount(a) {
           if (state.saving) return;
           state.saving = true; updateChrome();
           try {
-            const nv = hasPc() ? chPcOnlyVideos(filtered.days) : 0;  // без програми на ПК повну версію нікому збирати
+            const nv = hasPc() && !pcDrive() ? chPcOnlyVideos(filtered.days) : 0;  // без програми на ПК (чи з оригіналами в Drive) повну версію ніхто не збирає
             const ch = {
               id: existing ? existing.id : ('ch-' + Date.now()),
               title: state.title.trim(),
@@ -2391,7 +2395,7 @@ function mount(a) {
         count: filtered.count,
         days: filtered.days
       };
-      const nv = hasPc() ? chPcOnlyVideos(filtered.days) : 0;
+      const nv = hasPc() && !pcDrive() ? chPcOnlyVideos(filtered.days) : 0;
       if (nv) body.append(h('div', { class: 'ch-full ch-full-wiz wait' },
         h('b', { class: 'ch-full-t', text: 'Повна версія збереться на комп’ютері' }),
         h('small', { class: 'ch-full-n', text: `${chOrigText(nv)} Коли на комп’ютері буде відкрита програма Chapters, вона сама збере повну версію з оригіналами. Тут, у списку розділів, буде видно, коли вона готова.`

@@ -128,8 +128,9 @@ function create(opts) {
   let sess = (() => { try { return JSON.parse(lsGet(SKEY)) || {}; } catch (e) { return {}; } })();
   const saveSess = () => lsSet(SKEY, JSON.stringify(sess));
   const PCKEY = 'cs_pc';  // чи підключалась уже програма на ПК до цього Drive: '1' так, '0' ще ні (немає manifest.json)
+  const PDKEY = 'cs_pcd';  // (2.10.2) програма на ПК зберігає оригінали в Google Drive (manifest.json, originals: 'drive'): '1' так
   const st = { status: 'signed_out', email: '', online: true, error: null, folder: 'unknown', syncedAt: 0, pending: 0, failed: 0, busy: false, quota: null,
-    pc: lsGet(PCKEY) === '1' ? true : lsGet(PCKEY) === '0' ? false : null,
+    pc: lsGet(PCKEY) === '1' ? true : lsGet(PCKEY) === '0' ? false : null, pcDrive: lsGet(PDKEY) === '1',
     rrev: 0 };  // rrev росте, коли змінився список записів з inbox/ від інших пристроїв: тоді екран оновлюється
   const subs = new Set();
   const snapshot = () => Object.assign({}, st);
@@ -247,10 +248,10 @@ function create(opts) {
   async function signOut(a) {
     a = a || {};
     if (a.revoke && sess.token) { try { await o.fetch('https://oauth2.googleapis.com/revoke?' + qs({ token: sess.token }), { method: 'POST' }); } catch (e) {} }
-    sess = {}; saveSess(); lsDel('cs_gd_state'); lsDel(PCKEY); dirs = {}; rootP = null; rIdxP = null; rGen++;
+    sess = {}; saveSess(); lsDel('cs_gd_state'); lsDel(PCKEY); lsDel(PDKEY); dirs = {}; rootP = null; rIdxP = null; rGen++;
     await Promise.all([tx('docs', 'readwrite', s => s.clear()), tx('blobs', 'readwrite', s => s.clear()), tx('kv', 'readwrite', s => s.clear())]).catch(() => {});
     rIdxP = null;  // ще раз: поки чистили базу, хтось міг прочитати старий список
-    set({ status: 'signed_out', email: '', error: null, folder: 'unknown', syncedAt: 0, quota: null, pc: null });
+    set({ status: 'signed_out', email: '', error: null, folder: 'unknown', syncedAt: 0, quota: null, pc: null, pcDrive: false });
   }
 
   /* --- HTTP до Drive: токен, повтори, зрозумілі помилки --- */
@@ -957,6 +958,9 @@ function create(opts) {
       if (r.stale) return null;
       const since = r.data ? Date.parse(r.data.created || '') || 1 : 0;
       lsSet(PCKEY, since ? '1' : '0'); if (st.pc !== !!since) set({ pc: !!since });
+      // (2.10.2) де програма на ПК зберігає оригінали: у Google Drive вона не збирає повних версій глав — відео й так там
+      const drv = !!(r.data && r.data.originals === 'drive');
+      lsSet(PDKEY, drv ? '1' : '0'); if (st.pcDrive !== drv) set({ pcDrive: drv });
       return since;
     } catch (e) { return null; }
   }
