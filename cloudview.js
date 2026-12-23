@@ -1164,7 +1164,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '50';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '51';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
@@ -1644,6 +1644,271 @@ function mount(a) {
     targets.forEach(el => { if (el === cov) return; if (io) io.observe(el); else show(el); });
   }
 
+  /* ---------- Посилання на розділ (2.10.0) ----------
+     Головний спосіб поділитися розділом. Посилання відкриває в браузері ту саму сторінку розділу, що й тут (c.html на сайті Chapters),
+     без входу в Google і без застосунку. Сторінку телефон складає так само, як для перегляду тут, лише файли позначає номерами (data-g);
+     знаходить у Google Drive їхні копії й відкриває до них і до самої сторінки доступ «усім, у кого є посилання».
+     Копії ті самі, що для перегляду тут: фото — превʼю, відео — легка версія (якщо є), голосове — копія, що грає скрізь.
+     Коли розділ змінили чи комп’ютер обробив файли з телефона, посилання оновлюється само (адреса та сама).
+     «Закрити доступ» видаляє сторінку розділу й закриває доступ до її файлів (крім тих, що потрібні іншим відкритим розділам) */
+  const linkKey = () => String((window.CHAPTERS_CONFIG || {}).googleApiKey || '').trim();
+  const linkUrl = id => new URL('c.html#' + id, location.href).href;
+  const LINK_NO_VIDEO = 'Відео поки недоступне за посиланням';
+  const toastMsg = t => { if (typeof window.toast === 'function') window.toast(t); };
+  async function chPool(items, n, fn) {
+    let i = 0;
+    await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; await fn(items[k], k); } }));
+  }
+  // як chViewMedia, лише замість завантаження — номер файлу на сторінці (data-g); самі файли сторінка за посиланням бере з Google Drive
+  function chLinkMedia() {
+    const items = [];
+    const reg = (k, m) => ` data-g="${items.push({ k, m }) - 1}"`;
+    const fix = m => m && m.w > 0 && m.h > 0 ? ` style="aspect-ratio:${Math.round(m.w)}/${Math.round(m.h)}"` : '';
+    return {
+      items,
+      tick() {},
+      cover: p => ({ bg: '', a: reg('bg', p) }),
+      image(m) {
+        if (m.view || m.thumb || m.transit) return { a: reg('img', m), fix: fix(m) };
+        if (isPoster(m.poster)) return { a: ` src="${m.poster}"`, fix: fix(m) };
+        return null;
+      },
+      video(m) {
+        const pv = m.thumb || (isImgPath(m.view) ? m.view : '');
+        if (m.full || m.lite || isVidPath(m.view) || m.transit) return { a: reg('vid', m) + (!pv && isPoster(m.poster) ? ` poster="${m.poster}"` : '') };
+        if (pv) return { a: reg('vthumb', m), fix: fix(m), thumb: true, note: LINK_NO_VIDEO };
+        if (isPoster(m.poster)) return { a: ` src="${m.poster}"`, fix: fix(m), thumb: true, note: LINK_NO_VIDEO };
+        return null;
+      },
+      audio: m => (m.voice || m.full || m.view || m.transit) ? { a: reg('aud', m) } : null
+    };
+  }
+  // які файли з Google Drive потрібні сторінці: src — сам файл, poster — обкладинка відео. Відео — спершу легка версія
+  const linkPaths = ({ k, m }) => {
+    if (k === 'bg') return { src: m };
+    if (k === 'img') return { src: m.view || m.thumb || m.transit };
+    if (k === 'vthumb') return { src: m.thumb || (isImgPath(m.view) ? m.view : '') };
+    if (k === 'vid') return { src: m.lite || m.full || (isVidPath(m.view) ? m.view : '') || m.transit, poster: m.thumb || (isImgPath(m.view) ? m.view : '') };
+    return { src: m.voice || m.full || m.view || m.transit };
+  };
+  const vidType = name => extOf(name) === 'mov' ? 'video/quicktime' : extOf(name) === 'webm' ? 'video/webm' : 'video/mp4';
+  // свіжі шляхи копій із записів дня: файли з телефона, які вже обробив комп’ютер, копії голосових, легкі версії відео
+  const CLOUD_KEYS = ['thumb', 'view', 'full', 'lite', 'voice', 'w', 'h'];
+  async function chFresh(ch) {
+    const days = (ch.days || []).map(d => ({ date: d.date, entries: (d.entries || []).map(e => Object.assign({}, e, { media: (e.media || []).map(m => Object.assign({}, m)) })) }));
+    await chPool(days, 4, async d => {
+      if (!d.entries.some(e => e.id && e.media.length)) return;
+      let fresh = null; try { fresh = await cloud.getDay(d.date); } catch (_) { return; }
+      const byId = new Map(((fresh && fresh.entries) || []).map(e => [e.id, e]));
+      for (const e of d.entries) {
+        const fe = e.id && byId.get(e.id);
+        if (!fe) continue;
+        for (const m of e.media) {
+          const fm = (fe.media || []).find(x => x && x.id && x.id === m.id);
+          if (fm) CLOUD_KEYS.forEach(k => { if (fm[k]) m[k] = fm[k]; });
+        }
+      }
+    });
+    return Object.assign({}, ch, { days });
+  }
+  const linkSig = s => { let x = 0x811c9dc5; for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 0x01000193) >>> 0; } return x.toString(36) + '.' + s.length.toString(36); };
+  const linkOthers = (links, chId) => new Set(Object.keys(links).filter(k => k !== chId).flatMap(k => (links[k] && links[k].files) || []));
+  // посилання змінюються по одному: так список відкритих файлів не плутається
+  let linkQ = Promise.resolve();
+  const linkSerial = fn => { const r = linkQ.then(fn); linkQ = r.catch(() => {}); return r; };
+  // створити або оновити посилання. opt.onlyIfOpen — лише якщо посилання вже є (тихе оновлення); opt.onProgress(текст, зроблено, усього)
+  function publishLink(ch, opt) { return linkSerial(() => publishLinkNow(ch, opt || {})); }
+  async function publishLinkNow(ch, opt) {
+    const say = opt.onProgress || (() => {});
+    say('Готую розділ…', 0, 0);
+    const links = await cloud.getLinks(true), cur = links[ch.id] || null;
+    if (opt.onlyIfOpen && !(cur && cur.id)) return null;
+    const R = chLinkMedia();
+    const pg = await chapterBodyHtml(await chFresh(ch), R);
+    const want = R.items.map(linkPaths);
+    say('Шукаю файли розділу…', 0, 0);
+    const found = await cloud.linkFiles(want.flatMap(w => [w.src, w.poster]));
+    const media = R.items.map((it, i) => {
+      const w = want[i], s = w.src && found.get(w.src), q = w.poster && found.get(w.poster), o = { k: it.k };
+      if (s) o.id = s.id;
+      if (q) o.p = q.id;
+      if (s && it.k === 'aud' && AUD_T[extOf(s.name)]) o.t = AUD_T[extOf(s.name)];  // тип звуку за назвою: старі голосові Drive віддає як «невідомий файл»
+      if (s && it.k === 'vid') o.t = vidType(s.name);
+      return o;
+    });
+    const files = [...new Set(media.flatMap(x => [x.id, x.p]).filter(Boolean))];
+    const missing = media.filter(x => !x.id).length;
+    const doc = { chapters_link: 1, title: pg.title, theme: pg.theme, body: pg.body, media };
+    const sig = linkSig(JSON.stringify(doc));
+    if (cur && cur.id && cur.sig === sig && !cur.stale && !opt.force) return { id: cur.id, url: linkUrl(cur.id), missing: cur.missing || 0, failed: 0, same: true };
+    const had = new Set(cur && !opt.force ? cur.files || [] : []), toOpen = files.filter(id => !had.has(id)), now = Date.now();
+    // спершу записуємо, до чого відкриватимемо доступ: якщо зв’язок обірветься посередині, «Закрити доступ» однаково закриє все
+    if (toOpen.length) await cloud.setLink(ch.id, Object.assign({}, cur || {}, { id: (cur && cur.id) || null, title: pg.title, files: [...new Set([...((cur && cur.files) || []), ...toOpen])], stale: true, made: (cur && cur.made) || now }));
+    say(`Відкриваю доступ до файлів: 0 з ${toOpen.length}`, 0, toOpen.length);
+    const failed = await cloud.linkAccess(toOpen, true, (d, n) => say(`Відкриваю доступ до файлів: ${d} з ${n}`, d, n));
+    say('Зберігаю розділ…', 1, 1);
+    doc.made = (cur && cur.made) || now; doc.updated = now;
+    const fid = await cloud.putLink(ch.id, doc);
+    if (!cur || cur.id !== fid) {
+      const f2 = await cloud.linkAccess([fid], true);
+      if (f2.length) throw new Error('Google не відкрив доступ до сторінки розділу. Спробуйте ще раз.');
+    }
+    const bad = new Set(failed), open = files.filter(id => !bad.has(id)), keep = linkOthers(links, ch.id);
+    // файли, які розділу вже не потрібні (і не потрібні іншим відкритим розділам), знову закриваємо
+    const gone = ((cur && cur.files) || []).filter(id => !open.includes(id) && !keep.has(id));
+    const left = gone.length ? await cloud.linkAccess(gone, false).catch(() => gone) : [];
+    await cloud.setLink(ch.id, { id: fid, title: pg.title, files: [...open, ...left], sig, missing, stale: !!(missing || failed.length || left.length), made: doc.made, updated: now });
+    return { id: fid, url: linkUrl(fid), missing, failed: failed.length };
+  }
+  // закрити доступ: спершу видаляємо сторінку розділу (посилання одразу перестає відкриватися), потім закриваємо її файли.
+  // cond(запис) — закривати лише за цієї умови (перевіряємо вже в черзі: посилання могли щойно створити)
+  function closeLink(chId, cond) {
+    return linkSerial(async () => {
+      const links = await cloud.getLinks(true), cur = links[chId];
+      if (!cur || (cond && !cond(cur))) return false;
+      if (cur.id) await cloud.dropLink(cur.id);
+      const keep = linkOthers(links, chId);
+      const failed = await cloud.linkAccess((cur.files || []).filter(id => !keep.has(id)), false);
+      if (failed.length) {
+        await cloud.setLink(chId, Object.assign({}, cur, { id: null, files: failed, closing: true }));
+        throw new Error('Не вдалося закрити доступ до всіх файлів розділу. Спробуйте ще раз, коли буде зв’язок.');
+      }
+      await cloud.setLink(chId, null);
+      return true;
+    });
+  }
+  const LINK_SEEN = 'cs_link_seen', LINK_EVERY = 6 * 3600e3;
+  const linkSeen = () => { try { const v = JSON.parse(localStorage.getItem(LINK_SEEN)); return v && typeof v === 'object' ? v : {}; } catch (_) { return {}; } };
+  const markLinkSeen = id => { const v = linkSeen(); v[id] = Date.now(); try { localStorage.setItem(LINK_SEEN, JSON.stringify(v)); } catch (_) {} };
+  // після змін у розділі: якщо до нього відкрито посилання — тихо оновити його
+  function relinkQuiet(ch) {
+    if (!linkKey() || !ch || !cloud.isSignedIn()) return Promise.resolve(null);
+    return publishLink(ch, { onlyIfOpen: true }).then(r => { if (r) markLinkSeen(ch.id); return r; }).catch(() => null);
+  }
+  // коли відкрили «Розділи»: закрити доступ до видалених розділів (і недозакритих), оновити ті, де бракувало файлів
+  // (ще йшли з телефона чи їх обробляв комп’ютер), і раз на 6 годин — решту
+  let linkCheckP = null;
+  function checkLinks(all) {
+    if (!linkKey() || !cloud.isSignedIn() || linkCheckP) return linkCheckP;
+    linkCheckP = (async () => {
+      let links, gone;
+      try { [links, gone] = await Promise.all([cloud.getLinks(), cloud.deletedChapters()]); } catch (_) { return; }
+      const byId = new Map((all || []).map(c => [c.id, c])), seen = linkSeen();
+      for (const id of Object.keys(links)) {
+        const cur = links[id], ch = byId.get(id);
+        try {
+          if (cur.closing || !cur.id || gone.has(id)) await closeLink(id, c => c.closing || !c.id || gone.has(id));
+          else if (ch && (cur.stale || !(Date.now() - (seen[id] || 0) < LINK_EVERY))) { await publishLink(ch, { onlyIfOpen: true }); markLinkSeen(id); }
+        } catch (_) {}
+      }
+    })().finally(() => { linkCheckP = null; });
+    return linkCheckP;
+  }
+  const linkErr = e => e && e.code === 'offline' ? 'Немає зв’язку з інтернетом. Спробуйте, коли з’явиться зв’язок.'
+    : e && e.code === 'auth' ? 'Вхід у Google закінчився. Увійдіть знову у вкладці «Налаштування» й спробуйте ще раз.'
+    : e && e.code === 'full' ? 'У Google Drive закінчилося місце.'
+    : e && e.code === 'rate' ? 'Google тимчасово обмежив запити. Спробуйте за хвилину.'
+    : (e && e.message) || 'Щось пішло не так. Спробуйте ще раз.';
+
+  // «Поділитися»: головне — посилання; файл — додатково («Завантажити файл»). Без ключа Google — як раніше, одразу файл
+  function shareSheet(ch) {
+    if (!linkKey()) { shareChapter(ch); return; }
+    const old = document.querySelector('#ch-share');
+    if (old) old.remove();
+    let cur = null, busy = false, loaded = false;
+    const st = h('p', { class: 'ch-share-st' });
+    const fill = h('i');
+    const bar = h('div', { class: 'ch-share-bar', hidden: true }, fill);
+    const urlEl = h('p', { class: 'ch-share-url', hidden: true });
+    const mainBtn = h('button', { class: 'primary ch-share-main', type: 'button' });
+    const copyBtn = h('button', { class: 'ch-share-2', type: 'button', text: 'Скопіювати посилання', hidden: true });
+    const note = h('p', { class: 'ch-share-note' });
+    const fileBtn = h('button', { class: 'ch-share-2', type: 'button', text: 'Завантажити файл' });
+    const shutBtn = h('button', { class: 'link danger ch-share-x', type: 'button', text: 'Закрити доступ за посиланням', hidden: true });
+    const close = () => { if (!busy) wrap.remove(); };
+    const wrap = h('div', { id: 'ch-share', class: 'sheet ch-share', role: 'dialog', 'aria-label': 'Поділитися розділом' },
+      h('div', { class: 'panel' },
+        h('div', { class: 'sheet-handle' }),
+        h('div', { class: 'ph' }, h('b', { text: 'Поділитися розділом' }), h('button', { class: 'link', type: 'button', text: 'Готово', onclick: close })),
+        st, bar, urlEl, mainBtn, copyBtn, note,
+        h('div', { class: 'ch-share-sep' }),
+        fileBtn,
+        h('p', { class: 'ch-share-note', text: 'Файл .html можна зберегти собі: він відкривається і без інтернету.' }),
+        shutBtn));
+    wrap.onclick = ev => { if (ev.target === wrap) close(); };
+    const paint = (msg, err) => {
+      const on = !!(cur && cur.id), url = on ? linkUrl(cur.id) : '';
+      st.textContent = msg || (on ? 'Посилання відкрите' : loaded ? 'Посилання ще не створено' : 'Перевіряю…');
+      st.className = 'ch-share-st' + (err ? ' bad' : on ? ' on' : '');
+      urlEl.hidden = !on; urlEl.textContent = url;
+      mainBtn.textContent = on ? 'Надіслати посилання' : 'Створити посилання';
+      mainBtn.disabled = busy || !loaded || !cloud.isSignedIn();
+      copyBtn.hidden = !on; copyBtn.disabled = busy;
+      fileBtn.disabled = busy;
+      shutBtn.hidden = !on; shutBtn.disabled = busy;
+      note.textContent = !cloud.isSignedIn() ? 'Щоб створити посилання, увійдіть у Google у вкладці «Налаштування».'
+        : on && cur.missing ? `${cur.missing} ${chPlural(cur.missing, ['файл', 'файли', 'файлів'])} ще не в Google Drive (їх надсилає телефон або обробляє комп’ютер): посилання оновиться само, коли вони там з’являться.`
+        : on ? 'Розділ відкривається в браузері так само, як тут. Його бачить кожен, у кого є посилання.'
+        : 'Розділ відкриється в браузері так само, як тут: без входу і без застосунку. Його побачить кожен, у кого є посилання.';
+    };
+    const progress = (text, done, total) => {
+      st.textContent = text; st.className = 'ch-share-st';
+      bar.hidden = false; fill.style.width = (total ? Math.round(done / total * 100) : 8) + '%';
+    };
+    const copyLink = async url => {
+      try { await navigator.clipboard.writeText(url); toastMsg('Посилання скопійовано'); return; } catch (_) {}
+      try { const r = document.createRange(); r.selectNodeContents(urlEl); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } catch (_) {}
+      toastMsg('Виділіть посилання й скопіюйте його');
+    };
+    const sendLink = async url => {
+      if (navigator.share) {
+        try { await navigator.share({ title: ch.title || 'Розділ', url }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+      }
+      copyLink(url);
+    };
+    const refresh = async () => { try { const l = await cloud.getLinks(); cur = l[ch.id] && l[ch.id].id ? l[ch.id] : null; } catch (_) {} };
+    mainBtn.onclick = async () => {
+      if (cur && cur.id) {  // посилання вже є: надсилаємо одразу (поки триває натискання — інакше iPhone не відкриє вікно «Поділитися»)
+        sendLink(linkUrl(cur.id));
+        return;
+      }
+      busy = true; paint(); bar.hidden = false;
+      try {
+        const r = await publishLink(ch, { onProgress: progress });
+        await refresh();
+        if (!cur && r && r.id) cur = { id: r.id, missing: r.missing };
+        busy = false; bar.hidden = true;
+        paint(r && r.failed ? `Посилання готове, але до ${r.failed} ${chPlural(r.failed, ['файлу', 'файлів', 'файлів'])} не вдалося відкрити доступ — спробую ще раз пізніше.` : 'Посилання готове. Натисніть «Надіслати посилання».');
+        markLinkSeen(ch.id);
+      } catch (e) {
+        busy = false; bar.hidden = true;
+        paint('Не вдалося створити посилання. ' + linkErr(e), true);
+      }
+    };
+    copyBtn.onclick = () => { if (cur && cur.id) copyLink(linkUrl(cur.id)); };
+    fileBtn.onclick = () => { wrap.remove(); shareChapter(ch); };
+    shutBtn.onclick = async () => {
+      if (!confirm('Закрити доступ за посиланням? Розділ перестане відкриватися в усіх, кому ви надіслали посилання. Сам розділ і записи залишаться.')) return;
+      busy = true; paint('Закриваю доступ…');
+      try {
+        await closeLink(ch.id);
+        cur = null; busy = false;
+        paint('Доступ закрито: посилання більше не відкривається.');
+        toastMsg('Доступ за посиланням закрито');
+      } catch (e) {
+        busy = false; await refresh();
+        paint(linkErr(e), true);
+      }
+    };
+    document.body.append(wrap);
+    paint();
+    refresh().then(() => {
+      loaded = true; paint();
+      // посилання вже є: тихо перевіряємо, чи воно свіже (адреса не зміниться)
+      if (cur && cur.id) publishLink(ch, { onlyIfOpen: true }).then(async r => { if (r && !r.same && wrap.isConnected && !busy) { await refresh(); paint(); } markLinkSeen(ch.id); }).catch(() => {});
+    });
+  }
+
   function buildChapterReader(ch) {
     const box = h('div', { class: 'ch-frame' });
     const fr = h('iframe', { title: ch.title || 'Розділ', src: `chapter-view.html?v=${CH_V}` });
@@ -1690,7 +1955,7 @@ function mount(a) {
         h('button', { class: 'ch-wiz-btn', type: 'button', text: 'Закрити', onclick: close }),
         h('div', { class: 'ch-wiz-step-lbl', text: 'Розділ' }),
         h('div', { class: 'ch-view-r' },
-          h('button', { class: 'ch-wiz-btn ch-wiz-btn-r', type: 'button', text: 'Поділитися', onclick: () => shareChapter(ch) }),
+          h('button', { class: 'ch-wiz-btn ch-wiz-btn-r', type: 'button', text: 'Поділитися', onclick: () => shareSheet(ch) }),
           ch.source !== 'cloud' ? moreMenu('Ще', [['Видалити', () => askDeleteChapter(ch, close), 'danger']]) : null)
       ),
       h('div', { class: 'ch-wiz-body ch-view-body ch-wiz-body-frame' }, h('div', { class: 'ch-wiz-preview-wrap' }, buildChapterReader(ch)))
@@ -1885,6 +2150,7 @@ function mount(a) {
               source: 'local'
             };
             await cloud.saveLocalChapter(ch);
+            if (existing) relinkQuiet(ch);  // до розділу відкрито посилання — воно оновиться саме (адреса та сама)
             close(); drawChapters();
           } finally { state.saving = false; updateChrome(); }
         };
@@ -2141,6 +2407,8 @@ function mount(a) {
   async function askDeleteChapter(ch, hide) {
     if (!confirm(`Видалити розділ «${ch.title}»? Записи в архіві залишаться.`)) return;
     const done = cloud.deleteLocalChapter(ch.id);  // телефон одразу запам’ятовує видалення, тож повернутися вона вже не може
+    // посилання на видалений розділ теж закриваємо; якщо зараз не вийшло (немає зв’язку) — закриється, коли знову відкриють «Розділи»
+    if (linkKey() && cloud.isSignedIn()) closeLink(ch.id).catch(() => {});
     if (hide) hide();
     await done.catch(() => {});
     drawChapters();
@@ -2184,7 +2452,7 @@ function mount(a) {
       }
       const acts = h('div', { class: 'ch-actions' },
         h('button', { class: 'link', type: 'button', text: 'Відкрити', onclick: () => viewChapter(ch) }),
-        h('button', { class: 'link', type: 'button', text: 'Поділитися', onclick: () => shareChapter(ch) })
+        h('button', { class: 'link', type: 'button', text: 'Поділитися', onclick: () => shareSheet(ch) })
       );
       if (ch.source !== 'cloud') {
         acts.append(
@@ -2213,6 +2481,7 @@ function mount(a) {
       }, 30000);
     };
     if (pending()) poll();
+    checkLinks(all);  // посилання на розділи: закрити видалені, оновити ті, де бракувало файлів
   }
 
   /* ---------- Pull-to-refresh на Хронології ---------- */

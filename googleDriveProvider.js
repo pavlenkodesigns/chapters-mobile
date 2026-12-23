@@ -257,12 +257,17 @@ function create(opts) {
   async function httpErr(r) {
     let reason = '', j = {}; try { j = await r.json(); } catch (e) {}
     const er = j && j.error; reason = er && er.errors && er.errors[0] ? er.errors[0].reason : '';
-    if (r.status === 401) return new CloudError('auth');
-    if (reason === 'storageQuotaExceeded') return new CloudError('full');
-    if (r.status === 404) return new CloudError('notfound', 'Файл або папку не знайдено в Google Drive.');
-    if (r.status === 429 || ['rateLimitExceeded', 'userRateLimitExceeded', 'backendError'].includes(reason) || r.status >= 500) return new CloudError('rate');
-    if (r.status === 403) return new CloudError('forbidden');
-    return new CloudError('error', `Google Drive повернув помилку ${r.status}.`);
+    const e = (() => {
+      if (r.status === 401) return new CloudError('auth');
+      if (reason === 'storageQuotaExceeded') return new CloudError('full');
+      if (r.status === 404) return new CloudError('notfound', 'Файл або папку не знайдено в Google Drive.');
+      // sharingRateLimitExceeded — Google просить повільніше відкривати доступ до файлів (посилання на розділ)
+      if (r.status === 429 || ['rateLimitExceeded', 'userRateLimitExceeded', 'sharingRateLimitExceeded', 'backendError'].includes(reason) || r.status >= 500) return new CloudError('rate');
+      if (r.status === 403) return new CloudError('forbidden');
+      return new CloudError('error', `Google Drive повернув помилку ${r.status}.`);
+    })();
+    e.reason = reason || '';
+    return e;
   }
   async function gfetch(url, init) {
     for (let n = 0; ; n++) {
@@ -838,6 +843,90 @@ function create(opts) {
     }
   }
 
+  /* --- посилання на розділ (2.10.0): розділ відкривається в браузері за посиланням, без входу в Google.
+     Сторінка розділу лежить у chapters/links/<id розділу>.json; до неї й до копій її фото, відео та голосових телефон відкриває
+     доступ «усім, у кого є посилання». Сторінка c.html на сайті Chapters читає їх ключем Google (лише читання відкритих файлів).
+     chapters/links.json — які розділи відкрито за посиланням і до яких саме файлів відкрито доступ: щоб потім закрити саме їх.
+     Цей список пише лише телефон (застосунок); програма на ПК його не чіпає --- */
+  const LINKS = 'chapters/links.json';
+  const linkName = id => (String(id || '').replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80) || 'chapter') + '.json';
+  async function pool(items, n, fn) {
+    let i = 0;
+    await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; await fn(items[k], k); } }));
+  }
+  // шляхи файлів у Drive → {id, name, size, mimeType}: кожну папку переглядаємо один раз, а не кожен файл окремо
+  async function linkFiles(paths, onProgress) {
+    const byDir = new Map();
+    for (const p of new Set((paths || []).filter(Boolean))) {
+      const [d, name] = split(p), k = d.join('/');
+      if (!byDir.has(k)) byDir.set(k, { d, names: new Set() });
+      byDir.get(k).names.add(name);
+    }
+    const out = new Map(), groups = [...byDir.values()];
+    let done = 0;
+    await pool(groups, 4, async ({ d, names }) => {
+      const files = await viaDirs(async () => { const id = await dirId(d, false); return id ? list(id) : []; });
+      for (const f of files) { const p = d.concat(f.name).join('/'); if (names.has(f.name) && !out.has(p)) out.set(p, f); }
+      if (onProgress) onProgress(++done, groups.length);
+    });
+    return out;
+  }
+  // відкрити (open = true) чи закрити доступ «усім, у кого є посилання». Повертає id файлів, з якими не вийшло
+  const ANYONE = JSON.stringify({ role: 'reader', type: 'anyone', allowFileDiscovery: false });
+  async function linkAccess(ids, open, onProgress) {
+    const failed = [], todo = [...new Set((ids || []).filter(Boolean))];
+    let done = 0;
+    await pool(todo, 4, async id => {
+      for (let n = 0; ; n++) {
+        try {
+          if (open) await gfetch(`${API}/files/${encodeURIComponent(id)}/permissions?fields=id`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: ANYONE });
+          else await gfetch(`${API}/files/${encodeURIComponent(id)}/permissions/anyoneWithLink`, { method: 'DELETE' });
+          break;
+        } catch (e) {
+          if (!open && e.code === 'notfound') break;  // доступ уже закрито або файлу вже немає
+          if (e.code === 'offline' || e.code === 'auth') throw e;
+          if (e.code === 'rate' && n < 3) { await sleep(3000 * (n + 1)); continue; }
+          failed.push(id); break;
+        }
+      }
+      if (onProgress) onProgress(++done, todo.length);
+    });
+    return failed;
+  }
+  // сторінка розділу за посиланням: та сама назва файлу — той самий файл (і та сама адреса посилання), лише новий вміст
+  async function putLink(chId, doc) {
+    const r = await upload(['chapters', 'links'], linkName(chId), new Blob([JSON.stringify(doc)], { type: 'application/json' }), 'application/json');
+    let j = null; try { j = await r.json(); } catch (e) {}
+    if (!j || !j.id) throw new CloudError('error', 'Google не повернув файл розділу.');
+    return j.id;
+  }
+  // видалити сторінку розділу: посилання одразу перестає відкриватися
+  async function dropLink(fileId) {
+    if (!fileId) return;
+    try { await gfetch(`${API}/files/${encodeURIComponent(fileId)}`, { method: 'DELETE' }); }
+    catch (e) { if (e.code !== 'notfound') throw e; }
+  }
+  async function getLinks(force) {
+    const r = await readJson(LINKS, { ttl: 60000, force: !!force });
+    const l = r && r.data && r.data.links;
+    return l && typeof l === 'object' && !Array.isArray(l) ? l : {};
+  }
+  // змінює запис одного розділу (rec = null — прибрати); записи йдуть по черзі, щоб одночасні зміни не затерли одна одну
+  let linksLock = Promise.resolve();
+  function setLink(chId, rec) {
+    const run = linksLock.then(async () => {
+      const links = await getLinks(true);
+      if (rec) links[chId] = rec; else delete links[chId];
+      const payload = JSON.stringify({ updated: o.now(), links });
+      const ur = await upload(['chapters'], 'links.json', new Blob([payload], { type: 'application/json' }), 'application/json');
+      let fid = null; try { fid = (await ur.json()).id || null; } catch (e) {}
+      await tx('docs', 'readwrite', s => s.put({ data: JSON.parse(payload), fileId: fid, t: o.now() }, LINKS)).catch(() => {});
+      return links;
+    });
+    linksLock = run.catch(() => {});
+    return run;
+  }
+
   /* --- підтвердження від ПК: запис «надіслано» зникає, коли ПК обробив його й оновив день --- */
   function acked(p, docs) {
     const doc = docs[p.date];
@@ -1139,6 +1228,9 @@ function create(opts) {
   return {
     init, signIn, resume, signOut, refresh, flush, retryFailed, retryOp, dropOp, getQuota: () => st.quota, refreshQuota, MAX_FILE,
     getDay, listMonth, listDates, search, searchArchive, listChapters, listLocalChapters, getChapterBuilds, saveLocalChapter, deleteLocalChapter, syncChapters: syncChaptersToDrive, getMedia, processedMedia, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps, slimSent,
+    linkFiles, linkAccess, putLink, dropLink, getLinks, setLink,
+    // розділи, видалені на ПК чи на цьому телефоні (посилання на них треба закрити)
+    deletedChapters: async () => { const gone = await deletedChapterIds(); Object.keys(myDeleted()).forEach(id => gone.add(id)); return gone; },
     shrinkPhoto: b => shrinkImage ? shrinkImage(b) : Promise.resolve(b),  // копія фото до 1280 точок (для файлу глави)
     onChange: f => { subs.add(f); return () => subs.delete(f); }, state: snapshot,
     isSignedIn: () => sessionStatus() === 'ok', hasSession: () => !!sess.token, setOnline: v => set({ online: !!v }),

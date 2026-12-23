@@ -2794,6 +2794,98 @@ body.sheet-open {
   color: rgba(245, 245, 247, 0.48);
 }
 
+/* ---------- «Поділитися розділом» (2.10.0): головне — посилання, файл — додатково ---------- */
+.ch-share {
+  z-index: 55;  /* над вікном розділу (45), під вікном експорту файлу (60) */
+}
+.ch-share .panel {
+  max-width: 520px;
+}
+.ch-share-st {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--t);
+}
+.ch-share-st.on::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin: 0 8px 1px 0;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.ch-share-st.bad {
+  color: var(--bad);
+  font-weight: 500;
+}
+.ch-share-bar {
+  height: 5px;
+  margin: 12px 0 2px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--s3);
+}
+.ch-share-bar i {
+  display: block;
+  height: 100%;
+  width: 8%;
+  border-radius: 999px;
+  background: var(--t);
+  transition: width 0.2s ease;
+}
+.ch-share-url {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--s2);
+  color: var(--t2);
+  font-size: 13px;
+  line-height: 1.4;
+  word-break: break-all;
+  -webkit-user-select: all;
+  user-select: all;
+}
+.ch-share-main {
+  margin-top: 14px;
+}
+.ch-share-2 {
+  width: 100%;
+  min-height: 46px;
+  margin-top: 10px;
+  border: 0.5px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--s2);
+  color: var(--t);
+  font-size: 15px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.ch-share-2:disabled,
+.ch-share-x:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.ch-share-note {
+  margin: 8px 2px 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--t2);
+}
+.ch-share-sep {
+  height: 0.5px;
+  margin: 18px 0 8px;
+  background: var(--line-strong);
+}
+.ch-share-x {
+  display: block;
+  margin: 16px auto 0;
+  padding: 8px;
+  font-size: 15px;
+}
+
 .ch-wiz-tmeta {
   display: flex;
   flex-direction: column;

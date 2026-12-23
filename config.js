@@ -4,5 +4,8 @@ window.CHAPTERS_CONFIG = {
   gateway: 'https://chapters-gateway.alexandr-pavlenko-work.workers.dev',
   googleWebClientId: '869001919672-75duli3u0ppvmr5our9cpgqd7nnbt2s8.apps.googleusercontent.com',
   googleClientId: '869001919672-75duli3u0ppvmr5our9cpgqd7nnbt2s8.apps.googleusercontent.com',
-  googleRedirectUri: ''
+  googleRedirectUri: '',
+  // Ключ Google для розділів за посиланням (c.html): лише читає файли Google Drive, відкриті «усім, у кого є посилання»,
+  // і працює тільки з сайту Chapters. Такий ключ і має бути на сайті. Поки порожній — «Поділитися» дає лише файл розділу
+  googleApiKey: 'AIzaSyDR71tey4bfbEWZjaDzd-Sj3GWsH8FIv1I'
 };
