@@ -1164,7 +1164,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '51';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '52';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
@@ -1712,7 +1712,12 @@ function mount(a) {
     return Object.assign({}, ch, { days });
   }
   const linkSig = s => { let x = 0x811c9dc5; for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 0x01000193) >>> 0; } return x.toString(36) + '.' + s.length.toString(36); };
-  const linkOthers = (links, chId) => new Set(Object.keys(links).filter(k => k !== chId).flatMap(k => (links[k] && links[k].files) || []));
+  // файли, потрібні іншим посиланням — іншим розділам телефона й посиланням із програми на ПК (2.10.1): їх не закриваємо
+  const linkOthers = async (links, chId) => {
+    const keep = new Set(Object.keys(links).filter(k => k !== chId).flatMap(k => (links[k] && links[k].files) || []));
+    (await cloud.pcLinkFiles()).forEach(id => keep.add(id));
+    return keep;
+  };
   // посилання змінюються по одному: так список відкритих файлів не плутається
   let linkQ = Promise.resolve();
   const linkSerial = fn => { const r = linkQ.then(fn); linkQ = r.catch(() => {}); return r; };
@@ -1753,10 +1758,13 @@ function mount(a) {
       const f2 = await cloud.linkAccess([fid], true);
       if (f2.length) throw new Error('Google не відкрив доступ до сторінки розділу. Спробуйте ще раз.');
     }
-    const bad = new Set(failed), open = files.filter(id => !bad.has(id)), keep = linkOthers(links, ch.id);
-    // файли, які розділу вже не потрібні (і не потрібні іншим відкритим розділам), знову закриваємо
-    const gone = ((cur && cur.files) || []).filter(id => !open.includes(id) && !keep.has(id));
-    const left = gone.length ? await cloud.linkAccess(gone, false).catch(() => gone) : [];
+    const bad = new Set(failed), open = files.filter(id => !bad.has(id));
+    // файли, які розділу вже не потрібні (і не потрібні іншим посиланням), знову закриваємо. Не вдалося дізнатися, що потрібне
+    // іншим, — зараз нічого не закриваємо: файли лишаються в записі, і їх закриє наступне оновлення
+    let keep = null; try { keep = await linkOthers(links, ch.id); } catch (_) {}
+    const unneeded = ((cur && cur.files) || []).filter(id => !open.includes(id));
+    const gone = keep ? unneeded.filter(id => !keep.has(id)) : [];
+    const left = !keep ? unneeded : gone.length ? await cloud.linkAccess(gone, false).catch(() => gone) : [];
     await cloud.setLink(ch.id, { id: fid, title: pg.title, files: [...open, ...left], sig, missing, stale: !!(missing || failed.length || left.length), made: doc.made, updated: now });
     return { id: fid, url: linkUrl(fid), missing, failed: failed.length };
   }
@@ -1766,8 +1774,8 @@ function mount(a) {
     return linkSerial(async () => {
       const links = await cloud.getLinks(true), cur = links[chId];
       if (!cur || (cond && !cond(cur))) return false;
+      const keep = await linkOthers(links, chId);  // спершу — що потрібне іншим посиланням: не вдалося дізнатися — нічого не змінюємо
       if (cur.id) await cloud.dropLink(cur.id);
-      const keep = linkOthers(links, chId);
       const failed = await cloud.linkAccess((cur.files || []).filter(id => !keep.has(id)), false);
       if (failed.length) {
         await cloud.setLink(chId, Object.assign({}, cur, { id: null, files: failed, closing: true }));

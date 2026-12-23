@@ -926,6 +926,14 @@ function create(opts) {
     linksLock = run.catch(() => {});
     return run;
   }
+  // посилання з програми на ПК (версія 3.7) записані в chapters/pc_links.json — його пише лише програма. Телефон тільки читає
+  // звідти, до яких файлів відкрито доступ, щоб, закриваючи своє посилання, не закрити файли посилань із ПК (2.10.1)
+  async function pcLinkFiles() {
+    const r = await readJson('chapters/pc_links.json', { force: true });
+    const l = r && r.data && r.data.links, out = new Set();
+    if (l && typeof l === 'object' && !Array.isArray(l)) for (const v of Object.values(l)) if (v && Array.isArray(v.files)) v.files.forEach(id => id && out.add(id));
+    return out;
+  }
 
   /* --- підтвердження від ПК: запис «надіслано» зникає, коли ПК обробив його й оновив день --- */
   function acked(p, docs) {
@@ -1228,7 +1236,7 @@ function create(opts) {
   return {
     init, signIn, resume, signOut, refresh, flush, retryFailed, retryOp, dropOp, getQuota: () => st.quota, refreshQuota, MAX_FILE,
     getDay, listMonth, listDates, search, searchArchive, listChapters, listLocalChapters, getChapterBuilds, saveLocalChapter, deleteLocalChapter, syncChapters: syncChaptersToDrive, getMedia, processedMedia, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps, slimSent,
-    linkFiles, linkAccess, putLink, dropLink, getLinks, setLink,
+    linkFiles, linkAccess, putLink, dropLink, getLinks, setLink, pcLinkFiles,
     // розділи, видалені на ПК чи на цьому телефоні (посилання на них треба закрити)
     deletedChapters: async () => { const gone = await deletedChapterIds(); Object.keys(myDeleted()).forEach(id => gone.add(id)); return gone; },
     shrinkPhoto: b => shrinkImage ? shrinkImage(b) : Promise.resolve(b),  // копія фото до 1280 точок (для файлу глави)
