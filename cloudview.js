@@ -173,7 +173,8 @@ function mount(a) {
   };
   const PLAY_D = 'M8 5.14v14l11-7-11-7z', PAUSE_D = 'M6 5h4v14H6zm8 0h4v14h-4z';
   const isVidPath = p => /\.(mp4|mov|webm|m4v|ogv)(\?|$)/i.test(p || '');
-  const vidPick = pm => pm.full || pm.lite || (isVidPath(pm.view) ? pm.view : '');
+  // відео грає легка версія, якщо вона є (2.10.3): коли оригінали в Google Drive, там лежить і оригінал довгого відео — він у кілька разів більший
+  const vidPick = pm => pm.lite || pm.full || (isVidPath(pm.view) ? pm.view : '');
   /* Голосове (2.9.0): спершу копія, яку ПК зробив для будь-якого пристрою (m.voice — AAC .m4a), потім сам файл.
      Старі голосові Google Drive віддає як «невідомий файл»: тип ставимо за назвою, інакше iPhone їх не грає (у файлі глави — «error») */
   const AUD_T = { m4a: 'audio/mp4', mp4: 'audio/mp4', m4b: 'audio/mp4', aac: 'audio/aac', mp3: 'audio/mpeg', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', webm: 'audio/webm', weba: 'audio/webm', wav: 'audio/wav', flac: 'audio/flac', amr: 'audio/amr' };
@@ -349,7 +350,7 @@ function mount(a) {
       if (loadingPromise) return loadingPromise;
       loadingPromise = (async () => {
         // лише відеофайл: у m.view може лежати картинка-обкладинка, яку ПК робить з 17.12.2026
-        const srcPath = m.full || m.lite || (/\.(mp4|mov|webm|m4v|ogv)(\?|$)/i.test(m.view || '') ? m.view : '');
+        const srcPath = m.lite || m.full || (/\.(mp4|mov|webm|m4v|ogv)(\?|$)/i.test(m.view || '') ? m.view : '');
         let url = '';
         const cachedBlob = !m.blob && m.name && window.CSCircleCache ? await window.CSCircleCache.get(m.name) : null;
         if (m.blob) url = keep(URL.createObjectURL(m.blob));
@@ -453,9 +454,10 @@ function mount(a) {
     if (m.kind === 'video') {
       const stopEv = ev => ev.stopPropagation();
       const isVid = p => /\.(mp4|mov|webm|m4v|ogv)(\?|$)/i.test(p || ''), isImg = p => /\.(jpe?g|png|webp|gif)(\?|$)/i.test(p || '');
-      // що грати: оригінал короткого відео (full) або легку версію довгого (lite); оригінали довгих відео — на ПК.
+      // що грати: легку версію довгого відео (lite) або оригінал короткого (full). Оригінал довгого відео лежить на ПК,
+      // а коли оригінали в Google Drive (2.10.3) — і там, але телефон його не качає: він у кілька разів більший.
       // Запис, який ПК ще не обробив, — з transit/ у Google Drive
-      const vidSrcPath = m.full || m.lite || (isVid(m.view) ? m.view : '') || m.transit || '';
+      const vidSrcPath = m.lite || m.full || (isVid(m.view) ? m.view : '') || m.transit || '';
       if (m.blob) {
         // запис ще не відправлено: відео лежить у самому телефоні
         const v = h('video', { class: 'cv-video' });
@@ -1168,7 +1170,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '52';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '54';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
@@ -1380,7 +1382,7 @@ function mount(a) {
 
     // e — запис, з якого файл: потрібен для файлів із transit/ (їх уже міг обробити ПК, тоді беремо його копію)
     const loadAndEmbed = async (m, label, allowThumbFallback, e) => {
-      let blob = null, usedThumbOnly = false;
+      let blob = null, usedThumbOnly = false, big = false;  // big: відео є, але не вміщується у файл
       try {
         if (m && m.blob) blob = m.blob;
         else if (m && typeof m === 'string') blob = await cloud.getMedia(m);
@@ -1398,15 +1400,27 @@ function mount(a) {
               }
             }
           } else if (m.kind === 'video') {
+            // (2.10.3) розмір дізнаємося ще до завантаження: що однаково не вміститься у файл, не качаємо (раніше довге відео
+            // качалося цілим і випадало з файлу навіть без обкладинки). Коли оригінали в Google Drive, повних версій глав
+            // комп’ютер не збирає — тоді замість завеликого оригіналу кладемо легку версію, якщо вона вміщується
+            // Обкладинка замість відео підписана так само, як і раніше (pcVideoNote): «оригінал на ПК» або «завелике для цього файлу»
+            const room = Math.max(0, Math.min(MAX_EMBED_SINGLE, MAX_EMBED_TOTAL - totalBytes));
+            const vidOf = async p => {
+              // більшого за room getMedia не качає; відео не кладемо в пам’ять телефона, щоб воно не витіснило обкладинки
+              const b = await cloud.getMedia(p, { maxSize: room, noCache: true }).catch(err => { if (err && err.code === 'toobig') big = true; return null; });
+              if (b && b.size > room) { big = true; return null; }  // Google не назвав розміру заздалегідь
+              if (!b) return null;
+              if (!/^video\//i.test(b.type || '') && !/\.(mp4|mov|webm|m4v|ogv)$/i.test(p)) return null;
+              return videoTyped(b, p);  // без типу відео у файлі глави на iPhone не грає
+            };
             const vp = m.full || (m.view && /\.(mp4|mov|webm|m4v|ogv)(\?|$)/i.test(m.view) ? m.view : '');
-            if (vp) {
-              blob = await cloud.getMedia(vp).catch(() => null);
-              if (blob && !/^video\//i.test(blob.type || '') && !/\.(mp4|mov|webm|m4v|ogv)$/i.test(vp)) blob = null;
-              blob = videoTyped(blob, vp);  // без типу відео у файлі глави на iPhone не грає
-            } else if (m.transit && e && !(m.size > MAX_EMBED_SINGLE) && !(totalBytes + (m.size || 0) > MAX_EMBED_TOTAL)) {
+            if (vp) blob = await vidOf(vp);
+            if (!blob && m.lite && pcDrive()) blob = await vidOf(m.lite);
+            else if (!blob && !vp && m.transit && e && !(m.size > MAX_EMBED_SINGLE) && !(totalBytes + (m.size || 0) > MAX_EMBED_TOTAL)) {
               // відео з телефона, яке ПК ще не обробив: оригінал лежить у Google Drive. Завеликі не качаємо — однаково не вмістяться
               blob = videoTyped(await transitMedia(m, e, vidPick, { noCache: true }).catch(() => null), m.name);
             }
+            if (blob && blob.size > room) { big = true; blob = null; }  // не вмістилося: у файлі буде обкладинка з підписом
             if (!blob && allowThumbFallback && m.thumb) {
               blob = await cloud.getMedia(m.thumb).catch(() => null);
               if (blob) usedThumbOnly = true;
@@ -1423,7 +1437,7 @@ function mount(a) {
         skipped.push(`${label} (помилка завантаження)`);
         return null;
       }
-      if (!blob) { skipped.push(`${label} (недоступно на пристрої)`); return null; }
+      if (!blob) { skipped.push(`${label} (${big ? 'завелике для цього файлу' : 'недоступно на пристрої'})`); return null; }
       if (blob.size > MAX_EMBED_SINGLE) { skipped.push(`${label} (${fmtMb(blob.size)} — більше ліміту ${fmtMb(MAX_EMBED_SINGLE)})`); return null; }
       if (totalBytes + blob.size > MAX_EMBED_TOTAL) { skipped.push(`${label} (перевищено загальний ліміт ${fmtMb(MAX_EMBED_TOTAL)})`); return null; }
       try {
@@ -1597,7 +1611,7 @@ function mount(a) {
           const c = await window.CSCircleCache.get(m.name).catch(() => null);
           if (c) return c;
         }
-        const p = m.full || m.lite || (isVidPath(m.view) ? m.view : '');
+        const p = m.lite || m.full || (isVidPath(m.view) ? m.view : '');  // довге відео — легкою версією (2.10.3), як і за посиланням
         let b = p ? await cloud.getMedia(p, { noCache: true }) : m.transit ? await transitMedia(m, e, vidPick, { noCache: true }) : null;
         if (b && !/^video\//i.test(b.type || '')) b = new Blob([b], { type: /\.mov(\?|$)/i.test(p || m.name || '') ? 'video/quicktime' : 'video/mp4' });
         if (b) return b;

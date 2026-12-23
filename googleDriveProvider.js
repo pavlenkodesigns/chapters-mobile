@@ -366,6 +366,8 @@ function create(opts) {
     const c = opt.noCache ? null : await tx('blobs', 'readonly', s => s.get(path));
     if (c) { const idx = (await kvGet('blobidx')) || {}; idx[path] = { t: o.now(), s: c.size }; kvSet('blobidx', idx); return c.blob; }
     const f = await findFile(path); if (!f) throw new CloudError('notfound', 'Файл превʼю не знайдено в хмарі.');
+    // (2.10.3) opt.maxSize: більший файл не качаємо (у файл глави він однаково не вміститься) — розмір Google називає заздалегідь
+    if (opt.maxSize != null && Number(f.size) > opt.maxSize) throw new CloudError('toobig', 'Файл завеликий.');
     const r = await gfetch(`${API}/files/${f.id}?alt=media`);
     let blob;
     if (opt.onProgress && r.body && r.body.getReader) {
@@ -954,7 +956,8 @@ function create(opts) {
      працює лише з телефона, і записи спокійно чекають у Drive. null — перевірити не вдалося (немає зв’язку) */
   async function pcSince() {
     try {
-      const r = await readJson('manifest.json', { ttl: 3600000 });
+      // (2.10.3) раз на 5 хвилин, а не на годину: так телефон швидко бачить, що програма на ПК підключилась чи змінила режим
+      const r = await readJson('manifest.json', { ttl: 300000 });
       if (r.stale) return null;
       const since = r.data ? Date.parse(r.data.created || '') || 1 : 0;
       lsSet(PCKEY, since ? '1' : '0'); if (st.pc !== !!since) set({ pc: !!since });

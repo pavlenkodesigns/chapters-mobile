@@ -143,7 +143,15 @@ async function main() {
   if (!ID_RE.test(id)) return msg('Посилання неповне', 'Схоже, посилання скопіювалося не повністю. Попросіть надіслати його ще раз.');
   let r;
   try { r = await fetch(fileUrl(id), { cache: 'no-store', credentials: 'omit' }); }
-  catch (_) { return msg('Немає зв’язку з інтернетом', 'Перевірте інтернет і спробуйте ще раз.', true); }
+  catch (_) {
+    // (2.10.3) збій буває не лише без інтернету: Google іноді на час перестає віддавати файли в якійсь мережі («схоже на
+    // автоматичні запити») і відповідає так, що браузер бачить лише збій. Відомості про файл він при цьому віддає:
+    // якщо на них є хоч якась відповідь, інтернет є, а файл не віддає Google
+    let online = false;
+    try { await fetch(API + encodeURIComponent(id) + '?fields=id&key=' + encodeURIComponent(KEY), { cache: 'no-store', credentials: 'omit' }); online = true; } catch (e) {}
+    if (online) return msg('Google тимчасово не віддає файли', 'У цій мережі Google на час обмежив перегляд. Спробуйте трохи пізніше або через мобільний інтернет.', true);
+    return msg('Немає зв’язку з інтернетом', 'Перевірте інтернет і спробуйте ще раз.', true);
+  }
   if (!r.ok) {
     let reason = '';
     try { const j = await r.json(), e = j && j.error; reason = String((e && e.errors && e.errors[0] && e.errors[0].reason) || (e && e.status) || ''); } catch (_) {}
