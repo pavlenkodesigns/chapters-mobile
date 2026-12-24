@@ -90,19 +90,26 @@ async function picture(id, url, env, ctx) {
   const k = await googleKey(env, url), { info } = await card(id, k);
   const none = () => new Response(null, { status: 404, headers: { ...base, 'cache-control': 'no-store' } });
   if (!info || !info.p) return none();
-  // Google іноді на час не віддає файли за ключем серверам і мережам, з яких багато запитів. Тоді беремо ту саму картинку
-  // з адреси, з якої її показує сам Google Drive
-  const jpeg = r => r && r.ok && /^image\/(jpeg|png|webp)/.test(r.headers.get('content-type') || '') && !(Number(r.headers.get('content-length')) > PIC_MAX);
-  let via = 'key', r = await google(encodeURIComponent(info.p) + '?alt=media', k);
-  if (!jpeg(r)) {
-    via = 'lh3';
-    try { r = await fetch(`https://lh3.googleusercontent.com/d/${encodeURIComponent(info.p)}=w1200`, { signal: AbortSignal.timeout(5000) }); } catch (_) { r = null; }
-  }
-  if (!jpeg(r)) return none();
-  const body = await r.arrayBuffer();
-  if (body.byteLength > PIC_MAX) return none();
-  const out = new Response(body, {
-    headers: { ...base, 'content-type': (r.headers.get('content-type') || '').split(';')[0], 'cache-control': `public, max-age=${PIC_TTL}`, 'x-chapters': via }
+  // Google іноді на час не віддає файли за ключем мережам, з яких багато запитів, і відмовляє аж за 6–10 секунд (так було 23 і
+  // 24.12.2026). Ту саму картинку він віддає й з адреси, з якої її показує сам Google Drive. Месенджер довго не чекає,
+  // тому питаємо обидва шляхи одразу й беремо того, хто відповів першим
+  const file = encodeURIComponent(info.p);
+  const take = async (via, r) => {
+    const type = (r && r.ok && r.headers.get('content-type') || '').split(';')[0];
+    if (!/^image\/(jpeg|png|webp)$/.test(type) || Number(r.headers.get('content-length')) > PIC_MAX) throw new Error(via);
+    const body = await r.arrayBuffer();
+    if (!body.byteLength || body.byteLength > PIC_MAX) throw new Error(via);
+    return { via, type, body };
+  };
+  let got;
+  try {
+    got = await Promise.any([
+      google(file + '?alt=media', k).then(r => take('key', r)),
+      fetch(`https://lh3.googleusercontent.com/d/${file}=w1200`, { signal: AbortSignal.timeout(8000) }).then(r => take('lh3', r))
+    ]);
+  } catch (_) { return none(); }
+  const out = new Response(got.body, {
+    headers: { ...base, 'content-type': got.type, 'cache-control': `public, max-age=${PIC_TTL}`, 'x-chapters': got.via }
   });
   if (cache) ctx.waitUntil(cache.put(key, out.clone()));
   return out;
