@@ -20,7 +20,7 @@ const aps=$$('.ap'),vids=$$('video'),PLAY='<svg viewBox="0 0 24 24"><path d="M8 
 const fmt=v=>{v=Math.max(0,Math.floor(v||0));return Math.floor(v/60)+':'+String(v%60).padStart(2,'0')};
 const start=m=>{try{const u=m.play();if(u&&u.catch)u.catch(()=>{})}catch(_){}};
 const hush=me=>{aps.forEach(q=>{const o=q.querySelector('audio');if(o!==me&&!o.paused)o.pause()});vids.forEach(v=>{if(v!==me&&!v.paused)v.pause()})};
-const has=m=>!!(m.currentSrc||m.getAttribute('src'));
+const has=m=>!!m.getAttribute('src');  // не currentSrc: у ньому браузер пам’ятає адресу файлу, який не відкрився, і наступне натискання нічого б не робило
 // голосове — хвиля, як у стрічці застосунку: 44 риски, висота від номера файлу (data-s, та сама формула), тож хвиля в главі та сама, що й у стрічці
 aps.forEach(p=>{const a=p.querySelector('audio'),b=p.querySelector('.ap-p'),t=p.querySelector('.ap-t'),w=p.querySelector('.ap-w'),sp=p.querySelector('.ap-s'),R=[1,1.2,1.5,2],bs=[],id=String(p.dataset.s||'voice');let r=0,drag=false,q=0;
  for(let i=0;i<id.length;i++)q=(q*31+id.charCodeAt(i))>>>0;
