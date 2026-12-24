@@ -1,22 +1,22 @@
 /* Rozdily: перевірка мережі (24.12.2026).
    Розділ за посиланням не відкривався через мобільний інтернет: «не вдається знайти сервер», хоча через Wi‑Fi усе гаразд.
    Сторінка просить з кожної адреси по маленькому файлу й показує, які з них ця мережа пропускає.
+   2.12.2: посилання переїхали на workers.dev, бо Vodafone не пропускає жодної адреси pages.dev. Стара адреса лишилася в уже надісланих.
    Нічого не збирає й нікуди не надсилає. */
 (() => {
-  const OURS = 'my-chapters.pages.dev', TWINS = ['excalidraw.pages.dev', 'honox.pages.dev'], OWN = ['simpleicons.org', 'hono.dev'];
+  const OURS = 'my.rozdily.workers.dev', OLD = 'my-chapters.pages.dev', TWIN = 'excalidraw.pages.dev', OWN = ['simpleicons.org', 'hono.dev'];
   const LIST = [
-    ['Адреса розділів і її сусіди', [
+    ['Посилання на розділи', [
       [OURS, '/icons/favicon-32.png'],
-      [TWINS[0], '/favicon.ico'],
-      [TWINS[1], '/favicon.ico']]],
-    // simpleicons.org відповідає з тих самих серверів, що й адреса розділів: різниця лише в імені
+      [OLD, '/icons/favicon-32.png', 'pages.dev (стара)'],
+      [TWIN, '/favicon.ico']]],
+    // simpleicons.org відповідає з тих самих серверів, що й стара адреса розділів: різниця лише в імені
     ['Сайти з власною адресою', [
       [OWN[0], '/icons/github.svg'],
       [OWN[1], '/favicon.ico'],
       ['www.cloudflare.com', '/favicon.ico']]],
     ['Застосунок і Google', [
       ['pavlenkodesigns.github.io', '/chapters-mobile/icons/favicon-32.png'],
-      ['chapters-gateway.alexandr-pavlenko-work.workers.dev', '/favicon.ico', 'workers.dev'],
       ['www.googleapis.com', '/generate_204'],
       ['lh3.googleusercontent.com', '/favicon.ico']]],
     ['Інші безкоштовні адреси', [
@@ -63,9 +63,10 @@
     const on = h => rows.find(r => r.host === h).ok, some = list => list.some(on);
     if (rows.every(r => !r.ok)) return 'Немає зв’язку з інтернетом. Перевірте його й спробуйте ще раз.';
     if (rows.every(r => r.ok)) return 'Усе відкривається. Якщо Wi‑Fi увімкнено, вимкніть його й перевірте ще раз.';
-    if (!on(OURS) && !some(TWINS)) return 'Ця мережа не знаходить адреси pages.dev.' + (some(OWN) ? ' Сайти з власною адресою працюють.' : ' Сайти з власною адресою теж.');
-    if (!on(OURS)) return 'Ця мережа не знаходить саме адресу розділів. Сусідні адреси працюють.';
-    return 'Розділи відкриваються, але не всі інші адреси доступні.';
+    if (on(OURS) && !on(OLD)) return 'Посилання на розділи відкриваються. Старі, з pages.dev, у цій мережі не працюють.';
+    if (on(OURS)) return 'Посилання на розділи відкриваються, але не всі інші адреси доступні.';
+    if (on(OLD)) return 'Нова адреса розділів у цій мережі не відкривається, стара працює.';
+    return 'Посилання на розділи в цій мережі не відкриваються.' + (some(OWN) ? ' Сайти з власною адресою працюють.' : ' Сайти з власною адресою теж.');
   }
   async function run() {
     $('again').disabled = true; $('say').textContent = 'Перевіряю адреси…';
