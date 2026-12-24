@@ -1,1 +1,1 @@
-PWA icon assets are stored in this directory.
+Значки Rozdily. Рисунок — logo.svg, усі розміри зроблено з нього.
