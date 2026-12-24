@@ -137,8 +137,12 @@ function loader(media) {
   targets.forEach(el => { if (io) io.observe(el); else show(el); });
 }
 
+// адреса з превʼю в месенджерах — /c/<id> (її обслуговує functions/c), перша адреса — c.html#<id>: старі посилання відкриваються й далі
+const byPath = /^\/c\/([A-Za-z0-9_-]{10,200})\/?$/.exec(location.pathname);
+const OLD = 'https://pavlenkodesigns.github.io/chapters-mobile/c.html#';
+
 async function main() {
-  const id = decodeURIComponent((location.hash || '').slice(1)).trim();
+  const id = byPath ? byPath[1] : decodeURIComponent((location.hash || '').slice(1)).trim();
   if (!KEY) return msg('Сторінка ще налаштовується', 'Спробуйте відкрити посилання трохи пізніше.');
   if (!ID_RE.test(id)) return msg('Посилання неповне', 'Схоже, посилання скопіювалося не повністю. Попросіть надіслати його ще раз.');
   let r;
@@ -153,8 +157,13 @@ async function main() {
     return msg('Немає зв’язку з інтернетом', 'Перевірте інтернет і спробуйте ще раз.', true);
   }
   if (!r.ok) {
-    let reason = '';
-    try { const j = await r.json(), e = j && j.error; reason = String((e && e.errors && e.errors[0] && e.errors[0].reason) || (e && e.status) || ''); } catch (_) {}
+    let reason = '', site = false;
+    try {
+      const j = await r.json(), e = j && j.error; reason = String((e && e.errors && e.errors[0] && e.errors[0].reason) || (e && e.status) || '');
+      site = /API_KEY_HTTP_REFERRER_BLOCKED|"ACCESS_DENIED"/.test(JSON.stringify((e && e.details) || ''));
+    } catch (_) {}
+    // ключ Google ще не дозволено для нової адреси: показуємо той самий розділ на першій адресі
+    if (r.status === 403 && site && byPath) { location.replace(OLD + id); return; }
     if (r.status === 404) return msg('Розділ недоступний', 'Можливо, автор закрив доступ до нього або посилання скопіювалося не повністю.');
     if (r.status === 429 || /rate|quota/i.test(reason)) return msg('Забагато переглядів', 'Google тимчасово обмежив перегляди. Спробуйте за кілька хвилин.', true);
     return msg('Розділ не відкрився', 'Зараз його не вдається прочитати. Спробуйте трохи пізніше.', true);
