@@ -7,5 +7,8 @@ window.CHAPTERS_CONFIG = {
   googleRedirectUri: '',
   // Ключ Google для розділів за посиланням (c.html): лише читає файли Google Drive, відкриті «усім, у кого є посилання»,
   // і працює тільки з сайту Chapters. Такий ключ і має бути на сайті. Поки порожній — «Поділитися» дає лише файл розділу
-  googleApiKey: 'AIzaSyDR71tey4bfbEWZjaDzd-Sj3GWsH8FIv1I'
+  googleApiKey: 'AIzaSyDR71tey4bfbEWZjaDzd-Sj3GWsH8FIv1I',
+  // Адреса розділу за посиланням, для якої месенджери показують назву, дати й обкладинку (помічник functions/c на Cloudflare Pages),
+  // разом із «/c/» у кінці. Порожня — посилання ведуть на сторінку c.html цього сайту, і превʼю в них немає
+  linkBase: ''
 };

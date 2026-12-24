@@ -1,4 +1,4 @@
-const V = 'chapters-m-55';
+const V = 'chapters-m-56';
 
 const CORE_SHELL = [
   './',
@@ -7,6 +7,7 @@ const CORE_SHELL = [
   './config.js',
   './googleDriveProvider.js',
   './auth.js',
+  './preview-card.js',
   './cloudview.js',
   './app.js',
   './chapter-view.html',

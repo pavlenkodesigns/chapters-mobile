@@ -406,11 +406,12 @@ function create(opts) {
     if (p.status === 404 || p.status === 410) return { expired: true };
     throw await httpErr(p);
   }
-  async function upload(dirParts, name, blob, mime, stateObj, saveState) {
+  // extra — ще якісь відомості про файл для Google Drive (опис сторінки розділу за посиланням, 2.11.0)
+  async function upload(dirParts, name, blob, mime, stateObj, saveState, extra) {
     return viaDirs(async () => {
       if (blob.size <= SIMPLE_MAX) {
         const dir = await dirId(dirParts, true), old = await child(dir, name, false);
-        const method = old ? 'PATCH' : 'POST', url = old ? `${UP}/${old.id}` : UP, meta = old ? { name } : { name, parents: [dir] };
+        const method = old ? 'PATCH' : 'POST', url = old ? `${UP}/${old.id}` : UP, meta = Object.assign(old ? { name } : { name, parents: [dir] }, extra);
         const bd = 'cs' + uuid(o.crypto).replace(/-/g, '');
         const body = new Blob([`--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${bd}\r\nContent-Type: ${mime}\r\n\r\n`, blob, `\r\n--${bd}--`]);
         return gfetch(url + '?uploadType=multipart&fields=id', { method, headers: { 'Content-Type': 'multipart/related; boundary=' + bd }, body });
@@ -427,7 +428,7 @@ function create(opts) {
         }
         if (!stObj.uploadUrl) {
           const dir = await dirId(dirParts, true), old = await child(dir, name, false);
-          const method = old ? 'PATCH' : 'POST', url = old ? `${UP}/${old.id}` : UP, meta = old ? { name } : { name, parents: [dir] };
+          const method = old ? 'PATCH' : 'POST', url = old ? `${UP}/${old.id}` : UP, meta = Object.assign(old ? { name } : { name, parents: [dir] }, extra);
           const r = await gfetch(url + '?uploadType=resumable&fields=id', { method, headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': mime, 'X-Upload-Content-Length': String(blob.size) }, body: JSON.stringify(meta) });
           const loc = r.headers.get('Location'); if (!loc) throw new CloudError('error', 'Google не повернув адресу завантаження.');
           stObj.uploadUrl = loc; stObj.offset = 0; await persist();
@@ -925,12 +926,26 @@ function create(opts) {
     });
     return failed;
   }
-  // сторінка розділу за посиланням: та сама назва файлу — той самий файл (і та сама адреса посилання), лише новий вміст
-  async function putLink(chId, doc) {
-    const r = await upload(['chapters', 'links'], linkName(chId), new Blob([JSON.stringify(doc)], { type: 'application/json' }), 'application/json');
+  const newId = async r => {
     let j = null; try { j = await r.json(); } catch (e) {}
     if (!j || !j.id) throw new CloudError('error', 'Google не повернув файл розділу.');
     return j.id;
+  };
+  // сторінка розділу за посиланням: та сама назва файлу — той самий файл (і та сама адреса посилання), лише новий вміст.
+  // card — для превʼю в месенджерах (2.11.0): { t: назва, d: дати, p: id картинки, v: її мітка }. Лежить в описі файлу: помічник
+  // (functions/c) читає лише його, а не всю сторінку
+  async function putLink(chId, doc, card) {
+    const extra = card ? { description: JSON.stringify(Object.assign({ chapters: 1 }, card)) } : null;
+    return newId(await upload(['chapters', 'links'], linkName(chId), new Blob([JSON.stringify(doc)], { type: 'application/json' }), 'application/json', null, null, extra));
+  }
+  // картинка превʼю (2.11.0): <id розділу>.<мітка>.jpg поруч зі сторінкою. Нова картинка — новий файл, тож старої ніхто не покаже з кешу
+  const cardName = (chId, v) => linkName(chId).replace(/json$/, v + '.jpg');
+  const putCard = async (chId, v, blob) => newId(await upload(['chapters', 'links'], cardName(chId, v), blob, 'image/jpeg'));
+  // прибрати картинки превʼю розділу, крім keep (id): шукаємо за назвою, тож зникають і ті, які не встигли потрапити до запису
+  async function dropCards(chId, keep) {
+    const pre = cardName(chId, '').slice(0, -4);  // «<id розділу>.»: крапок у самому id немає (linkName)
+    const files = await viaDirs(async () => { const d = await dirId(['chapters', 'links'], false); return d ? list(d) : []; });
+    for (const f of files) if (f.id !== keep && f.name.startsWith(pre) && f.name.endsWith('.jpg')) await dropLink(f.id);
   }
   // видалити сторінку розділу: посилання одразу перестає відкриватися
   async function dropLink(fileId) {
@@ -1272,7 +1287,7 @@ function create(opts) {
   return {
     init, signIn, resume, signOut, refresh, flush, retryFailed, retryOp, dropOp, getQuota: () => st.quota, refreshQuota, MAX_FILE,
     getDay, listMonth, listDates, search, searchArchive, listChapters, listLocalChapters, getChapterBuilds, saveLocalChapter, deleteLocalChapter, syncChapters: syncChaptersToDrive, getMedia, processedMedia, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps, slimSent,
-    linkFiles, linkAccess, putLink, dropLink, getLinks, setLink, pcLinkFiles,
+    linkFiles, linkAccess, putLink, putCard, dropCards, dropLink, getLinks, setLink, pcLinkFiles,
     // розділи, видалені на ПК чи на цьому телефоні (посилання на них треба закрити)
     deletedChapters: async () => { const gone = await deletedChapterIds(); Object.keys(myDeleted()).forEach(id => gone.add(id)); return gone; },
     shrinkPhoto: b => shrinkImage ? shrinkImage(b) : Promise.resolve(b),  // копія фото до 1280 точок (для файлу глави)

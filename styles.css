@@ -2801,6 +2801,21 @@ body.sheet-open {
 .ch-share .panel {
   max-width: 520px;
 }
+/* картинка превʼю (2.11.0): місце для неї є одразу, тож вікно не стрибає, коли вона намалюється */
+.ch-share-card {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1200 / 630;
+  margin: 0 0 16px;
+  border-radius: 14px;
+  background: var(--s2);
+  object-fit: cover;
+  opacity: 0.35;
+  transition: opacity 0.25s ease;
+}
+.ch-share-card.on {
+  opacity: 1;
+}
 .ch-share-st {
   margin: 0;
   font-size: 15px;

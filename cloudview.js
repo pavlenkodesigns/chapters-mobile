@@ -1034,6 +1034,11 @@ function mount(a) {
     const dt = new Date(ds + 'T12:00');
     return isNaN(dt) ? ds : `${dt.getDate()} ${CH_MONTHS[dt.getMonth()]} ${dt.getFullYear()}`;
   };
+  // дати розділу для обкладинки: від першого дня із записами до останнього
+  const chRange = ch => {
+    const days = (ch.days || []).filter(d => d.entries && d.entries.length);
+    return days.length ? fmtChPeriod(days[0].date, days[days.length - 1].date) : (ch.period || '');
+  };
   const chLinkifyHtml = escaped => escaped.replace(/(https?:\/\/[^\s<]+)/g, m => {
     let u = m, tail = '';
     while (u && '.,;:!?)»'.includes(u[u.length - 1])) { tail = u[u.length - 1] + tail; u = u.slice(0, -1); }
@@ -1087,8 +1092,9 @@ function mount(a) {
     for (let k = 0; k < s.length; k++) a[k] = s.charCodeAt(k);
     return new Blob([a], { type: u.slice(5, u.indexOf(';')) });
   };
-  // саме фото обкладинки. small — для картки й майстра вистачить маленької копії; для сторінки розділу беремо найкраще, що є
-  async function coverBlob(c, small) {
+  // саме фото обкладинки. small — для картки й майстра вистачить маленької копії; для сторінки розділу беремо найкраще, що є.
+  // how.small — кращого за маленьку копію зараз немає (картинка превʼю, 2.11.0)
+  async function coverBlob(c, small, how) {
     let m = c.m;
     if (!m) return cloud.getMedia(c.path);
     if (!m.blob && !m.view && !m.thumb && !isPoster(m.poster)) {
@@ -1105,7 +1111,7 @@ function mount(a) {
       try { return await transitMedia(m, c.e, pm => pm.view || pm.full, { noCache: true }); }
       catch (err) { if (!isPoster(m.poster)) throw err; }
     }
-    if (isPoster(m.poster)) return posterBlob(m.poster);
+    if (isPoster(m.poster)) { if (how) how.small = true; return posterBlob(m.poster); }
     throw new Error('none');
   }
   const chStatsText = (days) => {
@@ -1212,7 +1218,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '55';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '56';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
@@ -1385,7 +1391,7 @@ function mount(a) {
       toc.push({ id: `d-${ds}`, dt, title: dtitle, count: d.entries.length });
     }
 
-    const rng = days.length ? (days[0].date === days[days.length - 1].date ? chFDate(days[0].date) : `${chFDate(days[0].date)} — ${chFDate(days[days.length - 1].date)}`) : (ch.period || '');
+    const rng = chRange(ch);
     const kindCls = cover || st.cover === 'minimal' ? st.cover : 'minimal';
     const bg = cover ? ` style="${cover.bg}background-position:${fx}% ${fy}%"${cover.a}` : '';
     // на обкладинці — лише дати глави (2.8.0)
@@ -1715,7 +1721,12 @@ function mount(a) {
      Коли розділ змінили чи комп’ютер обробив файли з телефона, посилання оновлюється само (адреса та сама).
      «Закрити доступ» видаляє сторінку розділу й закриває доступ до її файлів (крім тих, що потрібні іншим відкритим розділам) */
   const linkKey = () => String((window.CHAPTERS_CONFIG || {}).googleApiKey || '').trim();
-  const linkUrl = id => new URL('c.html#' + id, location.href).href;
+  // linkBase (config.js) — адреса, за якою Telegram, WhatsApp та iMessage бачать назву, дати й обкладинку саме цього розділу (її обслуговує
+  // functions/c); не вказано — сторінка c.html, як до 2.11.0. l — запис посилання. l.card.n — котра це картинка превʼю: месенджери
+  // довго пам’ятають превʼю кожної адреси, тому після зміни назви чи обкладинки даємо адресу з «?2» — розділ за нею той самий,
+  // а посилання, надіслані раніше, працюють далі
+  const linkBase = () => String((window.CHAPTERS_CONFIG || {}).linkBase || '').trim();
+  const linkUrl = l => linkBase() ? linkBase() + l.id + (l.card && l.card.n > 1 ? '?' + l.card.n : '') : new URL('c.html#' + l.id, location.href).href;
   const LINK_NO_VIDEO = 'Відео поки недоступне за посиланням';
   const toastMsg = t => { if (typeof window.toast === 'function') window.toast(t); };
   async function chPool(items, n, fn) {
@@ -1790,6 +1801,47 @@ function mount(a) {
     (await cloud.pcLinkFiles()).forEach(id => keep.add(id));
     return keep;
   };
+  /* Картинка превʼю розділу (2.11.0): її разом із назвою й датами месенджери показують під посиланням. Малює її телефон
+     (preview-card.js) з того самого, що видно на обкладинці розділу, і кладе в Google Drive поруч зі сторінкою */
+  const withCard = () => !!(window.ChapterCard && linkBase());
+  const chCard = ch => {
+    const st = chNormStyle(ch), [fx, fy] = chFocusPair(ch.coverFocus), cov = st.cover !== 'minimal' ? coverOf(ch) : null;
+    const c = { title: ch.title || 'Розділ', dates: ChapterCard.dates(chRange(ch)), theme: st.theme, fx, fy, cover: cov ? cov.path : '' };
+    c.v = ChapterCard.mark(c); c.cov = cov;
+    return c;
+  };
+  // фото обкладинки зараз не дістати (немає зв’язку, інший телефон його ще не надіслав) — малюємо з маленької копії чи без фото.
+  // У такої картинки мітка з «x» у кінці: коли посилання оновлюватиметься, спробуємо ще раз
+  async function drawCard(c) {
+    const how = {}; let src = null, low = false, blob;
+    if (c.cov) { try { src = await coverBlob(c.cov, false, how); low = !!how.small; } catch (_) { low = true; } }
+    try { blob = await ChapterCard.draw(c, src); }
+    catch (e) { if (!src) throw e; low = true; blob = await ChapterCard.draw(c, null); }
+    return { blob, v: c.v + (low ? 'x' : '') };
+  }
+  // останню картинку пам’ятаємо: у вікні «Поділитися» її видно ще до створення посилання, і вдруге малювати не треба
+  let cardLast = { key: '', p: null };
+  function cardOf(chId, c) {
+    const key = chId + ':' + c.v;
+    if (cardLast.key !== key) {
+      const p = drawCard(c), drop = () => { if (cardLast.p === p) cardLast = { key: '', p: null }; };
+      cardLast = { key, p };
+      p.then(r => { if (r.v !== c.v) drop(); }, drop);
+    }
+    return cardLast.p;
+  }
+  // покласти нову картинку превʼю. was — картинка, що вже є: { id, v, n }. Не вийшло — посилання працює й без нової картинки:
+  // лишаємо попередню, а якщо її не було — запис без картинки (тоді месенджери покажуть назву й дати словами)
+  async function putCard(ch, c, was) {
+    try {
+      const r = await cardOf(ch.id, c);
+      if (was && was.id && was.v === r.v) return was;
+      const id = await cloud.putCard(ch.id, r.v, r.blob);
+      if (!(await cloud.linkAccess([id], true)).length) return { id, v: r.v, n: ((was && was.n) || 0) + 1 };
+      await cloud.dropLink(id);
+    } catch (e) { if (e && (e.code === 'offline' || e.code === 'auth')) throw e; }
+    return was || { id: '', v: c.v + '0', n: 0 };
+  }
   // посилання змінюються по одному: так список відкритих файлів не плутається
   let linkQ = Promise.resolve();
   const linkSerial = fn => { const r = linkQ.then(fn); linkQ = r.catch(() => {}); return r; };
@@ -1801,7 +1853,7 @@ function mount(a) {
     const links = await cloud.getLinks(true), cur = links[ch.id] || null;
     if (opt.onlyIfOpen && !(cur && cur.id)) return null;
     const R = chLinkMedia();
-    const pg = await chapterBodyHtml(await chFresh(ch), R);
+    const fresh = await chFresh(ch), pg = await chapterBodyHtml(fresh, R);
     const want = R.items.map(linkPaths);
     say('Шукаю файли розділу…', 0, 0);
     const found = await cloud.linkFiles(want.flatMap(w => [w.src, w.poster]));
@@ -1817,19 +1869,29 @@ function mount(a) {
     const missing = media.filter(x => !x.id).length;
     const doc = { chapters_link: 1, title: pg.title, theme: pg.theme, body: pg.body, media };
     const sig = linkSig(JSON.stringify(doc));
-    if (cur && cur.id && cur.sig === sig && !cur.stale && !opt.force) return { id: cur.id, url: linkUrl(cur.id), missing: cur.missing || 0, failed: 0, same: true };
+    const same = () => ({ id: cur.id, url: linkUrl(cur), card: cur.card, missing: cur.missing || 0, failed: 0, same: true });
+    const sameDoc = !!(cur && cur.id && cur.sig === sig && !cur.stale && !opt.force);
+    // картинка превʼю (2.11.0): нова потрібна, коли змінилося те, що на ній видно, або минулого разу вона не вдалася
+    const wasPic = (cur && cur.card) || null, card = withCard() ? chCard(fresh) : null, redraw = !!card && !(wasPic && wasPic.id && wasPic.v === card.v);
+    let pic = wasPic;
+    if (sameDoc) {
+      if (redraw) pic = await putCard(ch, card, wasPic);
+      if (pic === wasPic) return same();
+    }
     const had = new Set(cur && !opt.force ? cur.files || [] : []), toOpen = files.filter(id => !had.has(id)), now = Date.now();
     // спершу записуємо, до чого відкриватимемо доступ: якщо зв’язок обірветься посередині, «Закрити доступ» однаково закриє все
-    if (toOpen.length) await cloud.setLink(ch.id, Object.assign({}, cur || {}, { id: (cur && cur.id) || null, title: pg.title, files: [...new Set([...((cur && cur.files) || []), ...toOpen])], stale: true, made: (cur && cur.made) || now }));
+    if (toOpen.length || (redraw && !cur)) await cloud.setLink(ch.id, Object.assign({}, cur || {}, { id: (cur && cur.id) || null, title: pg.title, files: [...new Set([...((cur && cur.files) || []), ...toOpen])], stale: true, made: (cur && cur.made) || now }));
     say(`Відкриваю доступ до файлів: 0 з ${toOpen.length}`, 0, toOpen.length);
     const failed = await cloud.linkAccess(toOpen, true, (d, n) => say(`Відкриваю доступ до файлів: ${d} з ${n}`, d, n));
+    if (redraw && !sameDoc) { say('Готую картинку для повідомлення…', 1, 1); pic = await putCard(ch, card, wasPic); }
     say('Зберігаю розділ…', 1, 1);
     doc.made = (cur && cur.made) || now; doc.updated = now;
-    const fid = await cloud.putLink(ch.id, doc);
+    const fid = await cloud.putLink(ch.id, doc, card && Object.assign({ t: card.title, d: card.dates }, pic && pic.id ? { p: pic.id, v: pic.v } : null));
     if (!cur || cur.id !== fid) {
       const f2 = await cloud.linkAccess([fid], true);
       if (f2.length) throw new Error('Google не відкрив доступ до сторінки розділу. Спробуйте ще раз.');
     }
+    if (pic !== wasPic) await cloud.dropCards(ch.id, pic.id).catch(() => {});  // попередня картинка превʼю вже не потрібна
     const bad = new Set(failed), open = files.filter(id => !bad.has(id));
     // файли, які розділу вже не потрібні (і не потрібні іншим посиланням), знову закриваємо. Не вдалося дізнатися, що потрібне
     // іншим, — зараз нічого не закриваємо: файли лишаються в записі, і їх закриє наступне оновлення
@@ -1837,8 +1899,10 @@ function mount(a) {
     const unneeded = ((cur && cur.files) || []).filter(id => !open.includes(id));
     const gone = keep ? unneeded.filter(id => !keep.has(id)) : [];
     const left = !keep ? unneeded : gone.length ? await cloud.linkAccess(gone, false).catch(() => gone) : [];
-    await cloud.setLink(ch.id, { id: fid, title: pg.title, files: [...open, ...left], sig, missing, stale: !!(missing || failed.length || left.length), made: doc.made, updated: now });
-    return { id: fid, url: linkUrl(fid), missing, failed: failed.length };
+    const rec = { id: fid, title: pg.title, files: [...open, ...left], sig, missing, stale: !!(missing || failed.length || left.length), made: doc.made, updated: now };
+    if (pic) rec.card = pic;
+    await cloud.setLink(ch.id, rec);
+    return { id: fid, url: linkUrl(rec), card: pic, missing, failed: failed.length };
   }
   // закрити доступ: спершу видаляємо сторінку розділу (посилання одразу перестає відкриватися), потім закриваємо її файли.
   // cond(запис) — закривати лише за цієї умови (перевіряємо вже в черзі: посилання могли щойно створити)
@@ -1848,9 +1912,10 @@ function mount(a) {
       if (!cur || (cond && !cond(cur))) return false;
       const keep = await linkOthers(links, chId);  // спершу — що потрібне іншим посиланням: не вдалося дізнатися — нічого не змінюємо
       if (cur.id) await cloud.dropLink(cur.id);
+      await cloud.dropCards(chId);  // і картинки превʼю
       const failed = await cloud.linkAccess((cur.files || []).filter(id => !keep.has(id)), false);
       if (failed.length) {
-        await cloud.setLink(chId, Object.assign({}, cur, { id: null, files: failed, closing: true }));
+        await cloud.setLink(chId, Object.assign({}, cur, { id: null, card: null, files: failed, closing: true }));
         throw new Error('Не вдалося закрити доступ до всіх файлів розділу. Спробуйте ще раз, коли буде зв’язок.');
       }
       await cloud.setLink(chId, null);
@@ -1896,6 +1961,13 @@ function mount(a) {
     const old = document.querySelector('#ch-share');
     if (old) old.remove();
     let cur = null, busy = false, loaded = false;
+    // картинка, яку побачить людина під посиланням (2.11.0)
+    const pic = withCard() ? h('img', { class: 'ch-share-card', alt: 'Картинка, яку видно під посиланням у повідомленні' }) : null;
+    if (pic) cardOf(ch.id, chCard(ch)).then(r => {
+      const u = URL.createObjectURL(r.blob);
+      pic.onload = () => { pic.classList.add('on'); URL.revokeObjectURL(u); };
+      pic.src = u;
+    }).catch(() => pic.remove());
     const st = h('p', { class: 'ch-share-st' });
     const fill = h('i');
     const bar = h('div', { class: 'ch-share-bar', hidden: true }, fill);
@@ -1910,14 +1982,14 @@ function mount(a) {
       h('div', { class: 'panel' },
         h('div', { class: 'sheet-handle' }),
         h('div', { class: 'ph' }, h('b', { text: 'Поділитися розділом' }), h('button', { class: 'link', type: 'button', text: 'Готово', onclick: close })),
-        st, bar, urlEl, mainBtn, copyBtn, note,
+        ...(pic ? [pic] : []), st, bar, urlEl, mainBtn, copyBtn, note,
         h('div', { class: 'ch-share-sep' }),
         fileBtn,
         h('p', { class: 'ch-share-note', text: 'Файл .html можна зберегти собі: він відкривається і без інтернету.' }),
         shutBtn));
     wrap.onclick = ev => { if (ev.target === wrap) close(); };
     const paint = (msg, err) => {
-      const on = !!(cur && cur.id), url = on ? linkUrl(cur.id) : '';
+      const on = !!(cur && cur.id), url = on ? linkUrl(cur) : '';
       st.textContent = msg || (on ? 'Посилання відкрите' : loaded ? 'Посилання ще не створено' : 'Перевіряю…');
       st.className = 'ch-share-st' + (err ? ' bad' : on ? ' on' : '');
       urlEl.hidden = !on; urlEl.textContent = url;
@@ -1949,14 +2021,14 @@ function mount(a) {
     const refresh = async () => { try { const l = await cloud.getLinks(); cur = l[ch.id] && l[ch.id].id ? l[ch.id] : null; } catch (_) {} };
     mainBtn.onclick = async () => {
       if (cur && cur.id) {  // посилання вже є: надсилаємо одразу (поки триває натискання — інакше iPhone не відкриє вікно «Поділитися»)
-        sendLink(linkUrl(cur.id));
+        sendLink(linkUrl(cur));
         return;
       }
       busy = true; paint(); bar.hidden = false;
       try {
         const r = await publishLink(ch, { onProgress: progress });
         await refresh();
-        if (!cur && r && r.id) cur = { id: r.id, missing: r.missing };
+        if (!cur && r && r.id) cur = { id: r.id, missing: r.missing, card: r.card };
         busy = false; bar.hidden = true;
         paint(r && r.failed ? `Посилання готове, але до ${r.failed} ${chPlural(r.failed, ['файлу', 'файлів', 'файлів'])} не вдалося відкрити доступ — спробую ще раз пізніше.` : 'Посилання готове. Натисніть «Надіслати посилання».');
         markLinkSeen(ch.id);
@@ -1965,7 +2037,7 @@ function mount(a) {
         paint('Не вдалося створити посилання. ' + linkErr(e), true);
       }
     };
-    copyBtn.onclick = () => { if (cur && cur.id) copyLink(linkUrl(cur.id)); };
+    copyBtn.onclick = () => { if (cur && cur.id) copyLink(linkUrl(cur)); };
     fileBtn.onclick = () => { wrap.remove(); shareChapter(ch); };
     shutBtn.onclick = async () => {
       if (!confirm('Закрити доступ за посиланням? Розділ перестане відкриватися в усіх, кому ви надіслали посилання. Сам розділ і записи залишаться.')) return;

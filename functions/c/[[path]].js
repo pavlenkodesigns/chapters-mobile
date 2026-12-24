@@ -66,9 +66,10 @@ async function page(id, url, env) {
   let html = (await src.text()).replace(/ (href|src)="(?!https?:|\/|#|data:)/g, ' $1="/');
   const { info, gone } = await card(id, await googleKey(env, url));
   if (info) {
-    const here = `${url.origin}/c/${id}`, alt = info.d ? `${info.t}, ${info.d}` : info.t;
+    // «?2» у кінці — нове превʼю того самого розділу (cloudview.js, linkUrl): месенджер має вважати це окремою адресою
+    const here = `${url.origin}/c/${id}`, mark = /^\?\d{1,4}$/.test(url.search) ? url.search : '', alt = info.d ? `${info.t}, ${info.d}` : info.t;
     const tags = [
-      ['og:type', 'article'], ['og:site_name', 'Chapters'], ['og:locale', 'uk_UA'], ['og:url', here], ['og:title', info.t],
+      ['og:type', 'article'], ['og:site_name', 'Chapters'], ['og:locale', 'uk_UA'], ['og:url', here + mark], ['og:title', info.t],
       ['og:description', info.d || 'Розділ у Chapters'],
       ...(info.p ? [['og:image', `${here}/${info.v}.jpg`], ['og:image:type', 'image/jpeg'], ['og:image:width', '1200'], ['og:image:height', '630'], ['og:image:alt', alt]] : [])
     ].map(([k, v]) => `<meta property="${k}" content="${esc(v)}">`).join('\n')
