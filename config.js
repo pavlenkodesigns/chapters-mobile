@@ -10,5 +10,5 @@ window.CHAPTERS_CONFIG = {
   googleApiKey: 'AIzaSyDR71tey4bfbEWZjaDzd-Sj3GWsH8FIv1I',
   // Адреса розділу за посиланням, для якої месенджери показують назву, дати й обкладинку (помічник functions/c на Cloudflare Pages),
   // разом із «/c/» у кінці. Порожня — посилання ведуть на сторінку c.html цього сайту, і превʼю в них немає
-  linkBase: ''
+  linkBase: 'https://my-chapters.pages.dev/c/'
 };
