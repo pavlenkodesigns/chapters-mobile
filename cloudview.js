@@ -1218,7 +1218,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '56';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '57';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
@@ -1831,16 +1831,19 @@ function mount(a) {
     return cardLast.p;
   }
   // покласти нову картинку превʼю. was — картинка, що вже є: { id, v, n }. Не вийшло — посилання працює й без нової картинки:
-  // лишаємо попередню, а якщо її не було — запис без картинки (тоді месенджери покажуть назву й дати словами)
-  async function putCard(ch, c, was) {
+  // лишаємо попередню, а якщо її не було — запис без картинки (тоді месенджери покажуть назву й дати словами).
+  // had — посилання вже є. Якщо картинки в нього не було (створене до 2.11.0 чи Google тоді її не прийняв), його могли надіслати
+  // без неї, а Telegram довго пам’ятає побачене за адресою вперше: тож уже перша картинка міняє кінець адреси на «?2» (2.11.1)
+  async function putCard(ch, c, was, had) {
+    const n = was ? was.n || 1 : had ? 1 : 0;
     try {
       const r = await cardOf(ch.id, c);
       if (was && was.id && was.v === r.v) return was;
       const id = await cloud.putCard(ch.id, r.v, r.blob);
-      if (!(await cloud.linkAccess([id], true)).length) return { id, v: r.v, n: ((was && was.n) || 0) + 1 };
+      if (!(await cloud.linkAccess([id], true)).length) return { id, v: r.v, n: n + 1 };
       await cloud.dropLink(id);
     } catch (e) { if (e && (e.code === 'offline' || e.code === 'auth')) throw e; }
-    return was || { id: '', v: c.v + '0', n: 0 };
+    return was || { id: '', v: c.v + '0', n: n || 1 };
   }
   // посилання змінюються по одному: так список відкритих файлів не плутається
   let linkQ = Promise.resolve();
@@ -1875,7 +1878,7 @@ function mount(a) {
     const wasPic = (cur && cur.card) || null, card = withCard() ? chCard(fresh) : null, redraw = !!card && !(wasPic && wasPic.id && wasPic.v === card.v);
     let pic = wasPic;
     if (sameDoc) {
-      if (redraw) pic = await putCard(ch, card, wasPic);
+      if (redraw) pic = await putCard(ch, card, wasPic, true);
       if (pic === wasPic) return same();
     }
     const had = new Set(cur && !opt.force ? cur.files || [] : []), toOpen = files.filter(id => !had.has(id)), now = Date.now();
@@ -1883,7 +1886,7 @@ function mount(a) {
     if (toOpen.length || (redraw && !cur)) await cloud.setLink(ch.id, Object.assign({}, cur || {}, { id: (cur && cur.id) || null, title: pg.title, files: [...new Set([...((cur && cur.files) || []), ...toOpen])], stale: true, made: (cur && cur.made) || now }));
     say(`Відкриваю доступ до файлів: 0 з ${toOpen.length}`, 0, toOpen.length);
     const failed = await cloud.linkAccess(toOpen, true, (d, n) => say(`Відкриваю доступ до файлів: ${d} з ${n}`, d, n));
-    if (redraw && !sameDoc) { say('Готую картинку для повідомлення…', 1, 1); pic = await putCard(ch, card, wasPic); }
+    if (redraw && !sameDoc) { say('Готую картинку для повідомлення…', 1, 1); pic = await putCard(ch, card, wasPic, !!(cur && cur.id)); }
     say('Зберігаю розділ…', 1, 1);
     doc.made = (cur && cur.made) || now; doc.updated = now;
     const fid = await cloud.putLink(ch.id, doc, card && Object.assign({ t: card.title, d: card.dates }, pic && pic.id ? { p: pic.id, v: pic.v } : null));
@@ -1931,7 +1934,7 @@ function mount(a) {
     return publishLink(ch, { onlyIfOpen: true }).then(r => { if (r) markLinkSeen(ch.id); return r; }).catch(() => null);
   }
   // коли відкрили «Розділи»: закрити доступ до видалених розділів (і недозакритих), оновити ті, де бракувало файлів
-  // (ще йшли з телефона чи їх обробляв комп’ютер), і раз на 6 годин — решту
+  // (ще йшли з телефона чи їх обробляв комп’ютер), додати картинку превʼю до посилань, створених до 2.11.0, і раз на 6 годин — решту
   let linkCheckP = null;
   function checkLinks(all) {
     if (!linkKey() || !cloud.isSignedIn() || linkCheckP) return linkCheckP;
@@ -1943,7 +1946,7 @@ function mount(a) {
         const cur = links[id], ch = byId.get(id);
         try {
           if (cur.closing || !cur.id || gone.has(id)) await closeLink(id, c => c.closing || !c.id || gone.has(id));
-          else if (ch && (cur.stale || !(Date.now() - (seen[id] || 0) < LINK_EVERY))) { await publishLink(ch, { onlyIfOpen: true }); markLinkSeen(id); }
+          else if (ch && (cur.stale || (withCard() && !cur.card) || !(Date.now() - (seen[id] || 0) < LINK_EVERY))) { await publishLink(ch, { onlyIfOpen: true }); markLinkSeen(id); }
         } catch (_) {}
       }
     })().finally(() => { linkCheckP = null; });
@@ -1956,11 +1959,12 @@ function mount(a) {
     : (e && e.message) || 'Щось пішло не так. Спробуйте ще раз.';
 
   // «Поділитися»: головне — посилання; файл — додатково («Завантажити файл»). Без ключа Google — як раніше, одразу файл
+  const CARD_WAIT = 20000;  // довше картинку превʼю не чекаємо: посилання працює й без неї
   function shareSheet(ch) {
     if (!linkKey()) { shareChapter(ch); return; }
     const old = document.querySelector('#ch-share');
     if (old) old.remove();
-    let cur = null, busy = false, loaded = false;
+    let cur = null, busy = false, loaded = false, wait = false;
     // картинка, яку побачить людина під посиланням (2.11.0)
     const pic = withCard() ? h('img', { class: 'ch-share-card', alt: 'Картинка, яку видно під посиланням у повідомленні' }) : null;
     if (pic) cardOf(ch.id, chCard(ch)).then(r => {
@@ -1968,6 +1972,9 @@ function mount(a) {
       pic.onload = () => { pic.classList.add('on'); URL.revokeObjectURL(u); };
       pic.src = u;
     }).catch(() => pic.remove());
+    // посилання вже є, а картинка в нього не та, що тут (створене до 2.11.0, щойно змінили назву чи обкладинку): спершу оновлюємо
+    // його й аж тоді даємо надіслати — інакше Telegram надовго запам’ятає посилання без картинки чи зі старою (2.11.1)
+    const picOld = () => !!(pic && cur && cur.id && !(cur.card && cur.card.id && cur.card.v === chCard(ch).v));
     const st = h('p', { class: 'ch-share-st' });
     const fill = h('i');
     const bar = h('div', { class: 'ch-share-bar', hidden: true }, fill);
@@ -1990,12 +1997,12 @@ function mount(a) {
     wrap.onclick = ev => { if (ev.target === wrap) close(); };
     const paint = (msg, err) => {
       const on = !!(cur && cur.id), url = on ? linkUrl(cur) : '';
-      st.textContent = msg || (on ? 'Посилання відкрите' : loaded ? 'Посилання ще не створено' : 'Перевіряю…');
-      st.className = 'ch-share-st' + (err ? ' bad' : on ? ' on' : '');
-      urlEl.hidden = !on; urlEl.textContent = url;
+      st.textContent = msg || (wait ? 'Готую картинку для повідомлення…' : on ? 'Посилання відкрите' : loaded ? 'Посилання ще не створено' : 'Перевіряю…');
+      st.className = 'ch-share-st' + (err ? ' bad' : on && !wait ? ' on' : '');
+      urlEl.hidden = !on || wait; urlEl.textContent = url;
       mainBtn.textContent = on ? 'Надіслати посилання' : 'Створити посилання';
-      mainBtn.disabled = busy || !loaded || !cloud.isSignedIn();
-      copyBtn.hidden = !on; copyBtn.disabled = busy;
+      mainBtn.disabled = busy || wait || !loaded || !cloud.isSignedIn();
+      copyBtn.hidden = !on; copyBtn.disabled = busy || wait;
       fileBtn.disabled = busy;
       shutBtn.hidden = !on; shutBtn.disabled = busy;
       note.textContent = !cloud.isSignedIn() ? 'Щоб створити посилання, увійдіть у Google у вкладці «Налаштування».'
@@ -2055,9 +2062,13 @@ function mount(a) {
     document.body.append(wrap);
     paint();
     refresh().then(() => {
-      loaded = true; paint();
-      // посилання вже є: тихо перевіряємо, чи воно свіже (адреса не зміниться)
-      if (cur && cur.id) publishLink(ch, { onlyIfOpen: true }).then(async r => { if (r && !r.same && wrap.isConnected && !busy) { await refresh(); paint(); } markLinkSeen(ch.id); }).catch(() => {});
+      loaded = true; wait = picOld(); paint();
+      if (!(cur && cur.id)) return;
+      // посилання вже є: перевіряємо, чи воно свіже (зміниться хіба що число в кінці адреси). Запис перечитуємо завжди:
+      // посилання могло щойно оновитися й без цього вікна
+      const ready = () => { wait = false; if (!busy && wrap.isConnected) paint(); }, late = setTimeout(ready, CARD_WAIT);
+      publishLink(ch, { onlyIfOpen: true }).then(() => { markLinkSeen(ch.id); return busy ? null : refresh(); }).catch(() => {})
+        .finally(() => { clearTimeout(late); ready(); });
     });
   }
 
