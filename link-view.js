@@ -8,14 +8,23 @@
 (function () {
 'use strict';
 const KEY = String((window.CHAPTERS_CONFIG || {}).googleApiKey || '').trim();
-const API = 'https://www.googleapis.com/drive/v3/files/';
+const API = 'https://www.googleapis.com/drive/v3/files/';            // відомості про файл
+const LOAD = 'https://www.googleapis.com/download/drive/v3/files/';  // сам файл
 const ID_RE = /^[A-Za-z0-9_-]{10,200}$/;
-const fileUrl = id => API + encodeURIComponent(id) + '?alt=media&key=' + encodeURIComponent(KEY);
-/* Звідки беремо фото (2.11.2). Завантаження за ключем Google рахує: кілька десятків з однієї мережі — і на годину-другу він
-   перестає їх віддавати («схоже на автоматичні запити», так було 23 і 24.12.2026). Тому фото беремо звідти, звідки їх показує сам
-   Google Drive (lh3): він їх не обмежує, і приходять вони не більшими за 2048 точок — оригінал з телефона важить 3–8 МБ. Не вийшло —
-   ключем. Сторінку розділу, відео й голосові беремо лише ключем: іншого
-   шляху для них у браузері немає (drive.usercontent.google.com відмовляє запитам із чужих сайтів, перевірено 24.12.2026) */
+/* Звідки беремо файли (2.11.3). Сторінку розділу, відео й голосові — з адреси, яку Google виділив саме для завантажень (/download/…):
+   так радить його опис Drive API. Зі звичайної адреси (old) Google рахує кожне завантаження, а iPhone читає одне відео багатьма
+   шматками: кілька десятків запитів — і на кілька хвилин він перестає віддавати файли всій мережі («схоже на автоматичні запити»,
+   24.12.2026 — після 86 запитів за хвилину). На адресі для завантажень тоді ж пройшли 583 запити за хвилину без жодної відмови.
+   Звичайну лишаємо запасною. Фото — звідти, звідки їх показує сам Google Drive (lh3): приходять не більшими за 2048 точок (оригінал
+   з телефона важить 3–8 МБ) і без місця зйомки. Не вийшло — ключем, як решту */
+const fileUrl = (id, old) => (old ? API : LOAD) + encodeURIComponent(id) + '?alt=media&key=' + encodeURIComponent(KEY);
+const isPage = r => /^text\/html/i.test(r.headers.get('content-type') || '');  // сторінка замість файлу — це відмова
+// файл цілком. Google відповів, чому не віддає (немає файлу, чужий сайт), — так і лишаємо; відмовив без пояснень — питаємо звичайну адресу
+async function getFile(id, opt) {
+  const ask = old => fetch(fileUrl(id, old), Object.assign({ credentials: 'omit' }, opt));
+  try { const r = await ask(false); if (!isPage(r) && r.status < 500) return r; } catch (_) {}
+  return ask(true);
+}
 const picAt = (id, w) => w ? fileUrl(id) : 'https://lh3.googleusercontent.com/d/' + encodeURIComponent(id) + '=s2048';
 let miss = 0;  // скільки фото поспіль lh3 не віддав, а ключем вони відкрилися: після двох питаємо спершу ключем
 async function either(fn) {  // fn(w): 0 — lh3, 1 — ключем
@@ -105,8 +114,8 @@ async function audioDur(blob) {
 function loader(media) {
   const jobs = new Map();
   const getBlob = async id => {
-    const r = await fetch(fileUrl(id), { credentials: 'omit' });
-    if (!r.ok || /^text\/html/i.test(r.headers.get('content-type') || '')) throw new Error('http ' + r.status);  // сторінка замість файлу — це відмова
+    const r = await getFile(id);
+    if (!r.ok || isPage(r)) throw new Error('http ' + r.status);
     return r.blob();
   };
   // фото: адреса, за якою воно справді відкрилося. Для lh3 не кажемо, з якої сторінки питаємо; ключ без цього не працює
@@ -178,7 +187,7 @@ const OLD = 'https://pavlenkodesigns.github.io/chapters-mobile/c.html#';
 
 // сторінка розділу: { doc } або { no: чому не вдалося }
 async function openDoc(id) {
-  let r; try { r = await fetch(fileUrl(id), { cache: 'no-store', credentials: 'omit' }); } catch (_) { const why = await whyNot(id); return { no: why === 'busy' ? 'closed' : why }; }
+  let r; try { r = await getFile(id, { cache: 'no-store' }); } catch (_) { const why = await whyNot(id); return { no: why === 'busy' ? 'closed' : why }; }
   if (r.ok) { try { return { doc: await r.json() }; } catch (_) { return { doc: null }; } }
   if (r.status === 404) return { no: 'gone' };
   let reason = '', site = false;

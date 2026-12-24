@@ -14,7 +14,8 @@
    Секретів тут немає. Опис картки: {"chapters":1,"t":"назва","d":"дати","p":"id картинки","v":"мітка"}. */
 
 const SITE = 'https://pavlenkodesigns.github.io/';   // сайт, для якого створено ключ Google: без цієї адреси він не відповідає
-const API = 'https://www.googleapis.com/drive/v3/files/';
+const API = 'https://www.googleapis.com/drive/v3/files/';           // відомості про файл
+const LOAD = 'https://www.googleapis.com/download/drive/v3/files/'; // сам файл: на цій адресі Google не рахує завантажень (2.11.3)
 const ID = /^[A-Za-z0-9_-]{10,200}$/;
 const PIC_MAX = 2 * 1024 * 1024;
 const PIC_TTL = 600;                                  // картинка живе в кеші 10 хвилин: закрили доступ — скоро зникне й вона
@@ -31,11 +32,11 @@ async function googleKey(env, url) {
   return m ? m[1] : '';
 }
 // запит до Google: коротке очікування й одна повторна спроба, щоб месенджер не пішов без превʼю через випадковий збій
-async function google(path, key) {
+async function google(path, key, from = API) {
   let last = null;
   for (let n = 0; n < 2; n++) {
     try {
-      const r = await fetch(API + path + (path.includes('?') ? '&' : '?') + 'key=' + key, { headers: { Referer: SITE }, signal: AbortSignal.timeout(4000) });
+      const r = await fetch(from + path + (path.includes('?') ? '&' : '?') + 'key=' + key, { headers: { Referer: SITE }, signal: AbortSignal.timeout(4000) });
       if (r.ok || r.status === 404) return r;
       last = r;
     } catch (_) { last = null; }
@@ -91,8 +92,8 @@ async function picture(id, url, env, ctx) {
   const k = await googleKey(env, url), { info } = await card(id, k);
   const none = () => new Response(null, { status: 404, headers: { ...base, 'cache-control': 'no-store' } });
   if (!info || !info.p) return none();
-  // Google іноді на час не віддає файли за ключем мережам, з яких багато запитів, і відмовляє аж за 6–10 секунд (так було 23 і
-  // 24.12.2026). Ту саму картинку він віддає й з адреси, з якої її показує сам Google Drive. Месенджер довго не чекає,
+  // Google іноді на час не віддає файли мережам, з яких багато запитів, і відмовляє аж за 6–10 секунд (так було 23 і 24.12.2026
+  // на звичайній адресі). Ту саму картинку він віддає й з адреси, з якої її показує сам Google Drive. Месенджер довго не чекає,
   // тому питаємо обидва шляхи одразу й беремо того, хто відповів першим
   const file = encodeURIComponent(info.p);
   const take = async (via, r) => {
@@ -105,7 +106,7 @@ async function picture(id, url, env, ctx) {
   let got;
   try {
     got = await Promise.any([
-      google(file + '?alt=media', k).then(r => take('key', r)),
+      google(file + '?alt=media', k, LOAD).then(r => take('key', r)),
       fetch(`https://lh3.googleusercontent.com/d/${file}=w1200`, { signal: AbortSignal.timeout(8000) }).then(r => take('lh3', r))
     ]);
   } catch (_) { return none(); }
