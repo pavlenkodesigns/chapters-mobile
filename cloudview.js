@@ -1151,13 +1151,13 @@ function mount(a) {
     if (pcDrive() && !(b && b.rev === ch.full.rev && b.state === 'done')) return null;
     // (2.9.0) скільки файлів цей телефон ще не надіслав у Google Drive: поки вони в дорозі, комп’ютеру нема з чого збирати
     const pend = cloud.state ? Number(cloud.state().pending) || 0 : 0;
-    const sending = { cls: 'wait', text: `Повна версія: телефон ще надсилає файли (${pend})`, note: 'Не закривайте Chapters на цьому телефоні, доки файли не надішлються. Далі комп’ютер збере повну версію сам.' };
+    const sending = { cls: 'wait', text: `Повна версія: телефон ще надсилає файли (${pend})`, note: 'Не закривайте Rozdily на цьому телефоні, доки файли не надішлються. Далі комп’ютер збере повну версію сам.' };
     if (b && b.rev === ch.full.rev) {
       if (b.state === 'done') return { cls: 'ok', final: true, text: `Повна версія готова · ${chFmtSize(b.size || 0)}`,
         note: 'Лежить на комп’ютері, у папці Chapters поруч із програмою.' + (b.missing ? ` Не знайдено на комп’ютері файлів: ${b.missing}.` : '') };
       if (b.state === 'building') return { cls: 'busy', text: 'Повна версія: комп’ютер збирає…', note: 'Не вимикайте комп’ютер, поки збирання не закінчиться.' };
       if (b.state === 'waiting') return pend ? sending : { cls: 'wait', text: 'Повна версія: комп’ютер отримує файли з телефона',
-        note: 'За кілька хвилин він збере повну версію сам — нічого робити не треба. Якщо файли додавали з іншого телефона, відкрийте Chapters на ньому.' };
+        note: 'За кілька хвилин він збере повну версію сам — нічого робити не треба. Якщо файли додавали з іншого телефона, відкрийте Rozdily на ньому.' };
       if (b.state === 'error') {
         const msg = String(b.msg || '').trim();
         return { cls: 'err', final: true, retry: true, text: 'Повну версію не вдалося зібрати', note: msg ? msg.charAt(0).toUpperCase() + msg.slice(1) : '' };
@@ -1166,7 +1166,7 @@ function mount(a) {
     if (ch.syncState && ch.syncState !== 'synced') return { cls: 'wait', text: 'Повна версія: чекає синхронізації з Google Drive', note: 'Розділ ще не потрапив у Google Drive. Перевірте інтернет.' };
     if (pend) return sending;
     return { cls: 'wait', text: 'Повна версія: чекає, поки увімкнеться комп’ютер',
-      note: `${chOrigText(ch.full.videos || 0)} Коли на комп’ютері буде відкрита програма Chapters, вона сама збере повну версію.` };
+      note: `${chOrigText(ch.full.videos || 0)} Коли на комп’ютері буде відкрита програма Rozdily, вона сама збере повну версію.` };
   };
   const chPaintFull = (el, ch, builds, onRetry) => {
     const s = chFullState(ch, builds);
@@ -1218,7 +1218,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '59';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '60';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
@@ -1412,7 +1412,7 @@ function mount(a) {
       tocBtn = '<button id="tocb" type="button" popovertarget="tocp">Зміст</button>';
     }
     const body = `${hero}<nav id="bar"><b>${escHtml(title)}</b><span class="sp"></span>${tocBtn}<div id="prog"></div></nav>${intro}`
-      + `<main>${parts.join('')}</main><footer>Створено в Chapters</footer>${tocHtml}`
+      + `<main>${parts.join('')}</main><footer>Створено в Rozdily</footer>${tocHtml}`
       + '<div id="lb"><img alt=""><p></p><button id="pv">‹</button><button id="nx">›</button><button id="x">✕</button></div>';
     return { body, title, theme: st.theme };
   }
@@ -1714,7 +1714,7 @@ function mount(a) {
   }
 
   /* ---------- Посилання на розділ (2.10.0) ----------
-     Головний спосіб поділитися розділом. Посилання відкриває в браузері ту саму сторінку розділу, що й тут (c.html на сайті Chapters),
+     Головний спосіб поділитися розділом. Посилання відкриває в браузері ту саму сторінку розділу, що й тут (c.html на сайті Rozdily),
      без входу в Google і без застосунку. Сторінку телефон складає так само, як для перегляду тут, лише файли позначає номерами (data-g);
      знаходить у Google Drive їхні копії й відкриває до них і до самої сторінки доступ «усім, у кого є посилання».
      Копії ті самі, що для перегляду тут: фото — превʼю, відео — легка версія (якщо є), голосове — копія, що грає скрізь.
@@ -2557,8 +2557,8 @@ function mount(a) {
       const nv = hasPc() && !pcDrive() ? chPcOnlyVideos(filtered.days) : 0;
       if (nv) body.append(h('div', { class: 'ch-full ch-full-wiz wait' },
         h('b', { class: 'ch-full-t', text: 'Повна версія збереться на комп’ютері' }),
-        h('small', { class: 'ch-full-n', text: `${chOrigText(nv)} Коли на комп’ютері буде відкрита програма Chapters, вона сама збере повну версію з оригіналами. Тут, у списку розділів, буде видно, коли вона готова.`
-          + (cloud.state && Number(cloud.state().pending) > 0 ? ` Спершу цей телефон надішле свої нові файли (${Number(cloud.state().pending)}): не закривайте Chapters, доки вони не надішлються.` : '') })));
+        h('small', { class: 'ch-full-n', text: `${chOrigText(nv)} Коли на комп’ютері буде відкрита програма Rozdily, вона сама збере повну версію з оригіналами. Тут, у списку розділів, буде видно, коли вона готова.`
+          + (cloud.state && Number(cloud.state().pending) > 0 ? ` Спершу цей телефон надішле свої нові файли (${Number(cloud.state().pending)}): не закривайте Rozdily, доки вони не надішлються.` : '') })));
       body.classList.add('ch-wiz-body-frame');  // попередній перегляд — сторінка глави на всю висоту, гортається сама
       body.append(h('div', { class: 'ch-wiz-preview-wrap' }, buildChapterReader(draft)));
     };

@@ -1,4 +1,4 @@
-/* Chapters: головна сторінка адреси, де відкриваються розділи за посиланням (Cloudflare Pages, 24.12.2026).
+/* Rozdily: головна сторінка адреси, де відкриваються розділи за посиланням (Cloudflare Pages, 24.12.2026).
    Самого застосунку за цією адресою немає: вхід у Google працює лише на його сайті. Тому показуємо коротке пояснення (404.html). */
 export async function onRequest({ request, env }) {
   const r = await env.ASSETS.fetch(new URL('/404', request.url));

@@ -1,4 +1,4 @@
-/* Chapters: картинка превʼю розділу (2.11.0, 24.12.2026). Telegram, WhatsApp та iMessage показують її під посиланням на розділ.
+/* Rozdily: картинка превʼю розділу (2.11.0, 24.12.2026). Telegram, WhatsApp та iMessage показують її під посиланням на розділ.
    Вигляд — «розворот книги»: ліворуч фото з обкладинки (вертикальне видно майже цілим), праворуч сторінка в темі розділу з назвою
    й датами. Розділ без фото на обкладинці — титульна сторінка: назва й дати посередині.
    Малює сам телефон або програма на комп’ютері, коли створюють чи оновлюють посилання; картинка лежить у Google Drive автора поруч
@@ -7,7 +7,7 @@
 (function () {
 'use strict';
 const W = 1200, H = 630;  // розмір, який месенджери показують великою картинкою
-const REV = 1;            // змінили вигляд картинки — збільште число: відкриті посилання перемалюють її самі
+const REV = 2;            // змінили вигляд картинки — збільште число: відкриті посилання перемалюють її самі
 const MAX_BYTES = 300000; // WhatsApp не показує важких картинок
 const SANS = '-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif', SERIF = 'Georgia,"Iowan Old Style","Times New Roman",serif';
 // кольори тем розділу (chapter-page.css); «Авто» малюємо темною: яка тема в того, хто отримає посилання, невідомо
@@ -154,7 +154,7 @@ async function draw(o, src) {
     for (const l of d.l) { put(g, l, at(l, 0), y, 0); y += 54; }
   }
   g.fillStyle = th.t2; g.font = `600 30px ${SANS}`; g.globalAlpha = 0.85;
-  put(g, 'Chapters', at('Chapters', 0), H - P + 6, 0);
+  put(g, 'Rozdily', at('Rozdily', 0), H - P + 6, 0);
   return jpeg(c);
 }
 window.ChapterCard = { W, H, dates, mark, draw };

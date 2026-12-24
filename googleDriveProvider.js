@@ -1,4 +1,4 @@
-/* Chapters (мобільний): провайдер Google Drive.
+/* Rozdily (мобільний): провайдер Google Drive.
    Читає легке хмарне дзеркало, яке будує ПК (manifest.json, calendar.json, days/…, search/…, media/…),
    і надсилає нові записи та зміни в inbox/ (оригінали фото й файлів у transit/). У days/, search/ і calendar.json телефон НІКОЛИ не пише:
    їх збирає лише ПК, тож гонок запису немає. Записи з inbox/, яких ПК ще не зібрав, телефон теж читає (2.5.0): так їх видно
@@ -9,7 +9,7 @@
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const API = 'https://www.googleapis.com/drive/v3', UP = 'https://www.googleapis.com/upload/drive/v3/files';
 const FOLDER = 'application/vnd.google-apps.folder';
-const ROOT_NAME = 'Chapters';
+const ROOT_NAME = 'Rozdily', ROOT_OLD = 'Chapters';  // папка архіву; до 2.12.0 застосунок звався Chapters, і такі папки він знаходить і далі
 const MAX_FILE = 200e6;            // стільки приймає ПК з transit/
 const SIMPLE_MAX = 4 * 1024 * 1024; // більше цього вантажимо через resumable
 const CHUNK_SIZE = 4 * 1024 * 1024; // розмір фрагмента (кратний 256 КБ)
@@ -17,7 +17,7 @@ const DAY = 86400000;
 const MSG = {
   auth: 'Сесія Google завершилась. Натисни «Продовжити», щоб увійти знову.',
   offline: 'Немає зв’язку. Показую збережене, нові записи підуть, коли з’явиться інтернет.',
-  noroot: 'Не вдалося створити папку «Chapters» у Google Drive. Вийди з Google і увійди знову: під час входу дозволь доступ до Google Drive.',
+  noroot: 'Не вдалося створити папку «Rozdily» у Google Drive. Вийди з Google і увійди знову: під час входу дозволь доступ до Google Drive.',
   full: 'У Google Drive закінчилося місце.',
   rate: 'Google тимчасово обмежив запити. Спробуй за хвилину.',
   forbidden: 'Google не дав доступу. Увійди знову й підтверди доступ до файлів.',
@@ -302,10 +302,11 @@ function create(opts) {
     if (dirs['']) return dirs[''];
     if (rootP) return rootP;
     rootP = (async () => {
-      const r = await gfetch(`${API}/files?` + qs({ q: `name='${ROOT_NAME}' and 'root' in parents and mimeType='${FOLDER}' and trashed=false`, fields: 'files(id)', orderBy: 'createdTime', pageSize: 5 }));
-      const f = (await r.json()).files || [];
-      if (f.length) {
-        dirs[''] = f[0].id; persistDirs(); set({ folder: 'ok' }); return dirs[''];
+      const find = async name => ((await (await gfetch(`${API}/files?` + qs({ q: `name='${name}' and 'root' in parents and mimeType='${FOLDER}' and trashed=false`, fields: 'files(id)', orderBy: 'createdTime', pageSize: 5 }))).json()).files || [])[0];
+      // нової назви немає — шукаємо стару; третій запит — на випадок, якщо саме в цю мить папку перейменували: другої не створюємо
+      const f = await find(ROOT_NAME) || await find(ROOT_OLD) || await find(ROOT_NAME);
+      if (f) {
+        dirs[''] = f.id; persistDirs(); set({ folder: 'ok' }); return dirs[''];
       }
       const cr = await gfetch(`${API}/files?fields=id`, {
         method: 'POST',
@@ -878,7 +879,7 @@ function create(opts) {
 
   /* --- посилання на розділ (2.10.0): розділ відкривається в браузері за посиланням, без входу в Google.
      Сторінка розділу лежить у chapters/links/<id розділу>.json; до неї й до копій її фото, відео та голосових телефон відкриває
-     доступ «усім, у кого є посилання». Сторінка c.html на сайті Chapters читає їх ключем Google (лише читання відкритих файлів).
+     доступ «усім, у кого є посилання». Сторінка c.html на сайті Rozdily читає їх ключем Google (лише читання відкритих файлів).
      chapters/links.json — які розділи відкрито за посиланням і до яких саме файлів відкрито доступ: щоб потім закрити саме їх.
      Цей список пише лише телефон (застосунок); програма на ПК його не чіпає --- */
   const LINKS = 'chapters/links.json';

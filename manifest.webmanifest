@@ -1,7 +1,7 @@
 {
-  "name": "Chapters",
-  "short_name": "Chapters",
-  "description": "Швидкі записи в особистий архів Chapters",
+  "name": "Rozdily",
+  "short_name": "Rozdily",
+  "description": "Швидкі записи в особистий архів Rozdily",
   "lang": "uk",
   "start_url": "./",
   "scope": "./",

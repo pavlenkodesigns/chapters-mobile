@@ -1,4 +1,4 @@
-/* Chapters: розділ за посиланням (2.10.0). Сторінку c.html відкриває людина, якій надіслали посилання на розділ, — без входу
+/* Rozdily: розділ за посиланням (2.10.0). Сторінку c.html відкриває людина, якій надіслали посилання на розділ, — без входу
    в Google і без застосунку. Розділ лежить у Google Drive автора (chapters/links/<id розділу>.json), доступ до нього й до його фото,
    відео та голосових відкрито «усім, у кого є посилання». Сторінка читає їх ключем Google (googleApiKey у config.js): він дозволяє
    лише читати відкриті за посиланням файли. Оформлення й скрипт розділу — ті самі, що в застосунку, у файлі розділу й у програмі
@@ -34,7 +34,7 @@ async function either(fn) {  // fn(w): 0 — lh3, 1 — ключем
 }
 
 function msg(title, text, retry) {
-  document.title = 'Chapters';
+  document.title = 'Rozdily';
   const box = document.createElement('div'); box.className = 'lv-msg';
   const b = document.createElement('b'); b.textContent = title; box.append(b);
   if (text) { const p = document.createElement('p'); p.textContent = text; box.append(p); }
@@ -211,7 +211,7 @@ async function main() {
   if (a.no === 'net') return msg('Немає зв’язку з інтернетом', 'Перевірте інтернет і спробуйте ще раз.', true);
   if (a.no) return msg('Розділ не відкрився', 'Зараз його не вдається прочитати. Спробуйте трохи пізніше.', true);
   const doc = a.doc;
-  if (!doc || doc.chapters_link !== 1 || typeof doc.body !== 'string' || !Array.isArray(doc.media)) return msg('Розділ не відкрився', 'За цим посиланням немає розділу Chapters.');
+  if (!doc || doc.chapters_link !== 1 || typeof doc.body !== 'string' || !Array.isArray(doc.media)) return msg('Розділ не відкрився', 'За цим посиланням немає розділу Rozdily.');
   document.documentElement.dataset.theme = ['auto', 'dark', 'light', 'paper'].includes(doc.theme) ? doc.theme : 'dark';
   document.title = String(doc.title || 'Розділ').slice(0, 200);
   const parsed = new DOMParser().parseFromString('<!doctype html><html><body>' + doc.body, 'text/html');

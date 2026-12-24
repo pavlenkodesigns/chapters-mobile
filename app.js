@@ -1,6 +1,6 @@
 'use strict';
-/* Chapters (мобільний): повноцінний клієнт архіву + надійна черга відправки (Google Drive та Telegram). */
-const VERSION = '2.11.3';
+/* Rozdily (мобільний; до 24.12.2026 — Chapters): повноцінний клієнт архіву + надійна черга відправки (Google Drive та Telegram). */
+const VERSION = '2.12.0';
 const CFG = window.CHAPTERS_CONFIG || {};
 const GW = String(CFG.gateway || '').replace(/\/+$/, '');
 const TG_MAX_FILE = 50 * 1024 * 1024;
@@ -29,7 +29,7 @@ let toastT;
 function toast(t) { const e = $('#toast'); e.textContent = t; e.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { e.hidden = true; }, 4000); }
 
 /* ---------- навігація (4 розділи) ---------- */
-const TITLES = { arch: 'Chapters', chapters: 'Розділи', search: 'Пошук', settings: 'Налаштування' };
+const TITLES = { arch: 'Rozdily', chapters: 'Розділи', search: 'Пошук', settings: 'Налаштування' };
 let currentNav = 'arch';
 function showNav(name) {
   currentNav = name;
@@ -38,7 +38,7 @@ function showNav(name) {
     if (el) el.hidden = k !== name;
   });
   document.querySelectorAll('#bottom-nav button').forEach(b => b.classList.toggle('on', b.dataset.nav === name));
-  if ($('#page-title')) $('#page-title').textContent = TITLES[name] || 'Chapters';
+  if ($('#page-title')) $('#page-title').textContent = TITLES[name] || 'Rozdily';
   if ($('#fab-add')) $('#fab-add').hidden = (name !== 'arch' && name !== 'chapters');
   window.scrollTo(0, 0);
 }
@@ -74,7 +74,7 @@ function refreshBanner() {
     const cs = CLOUD.state();
     if (cs.status === 'signed_out') return banner('');
     if (cs.status === 'expired') return banner('Сесія Google Drive завершилась. Повторно авторизуйтесь, щоб синхронізувати записи.', () => CLOUD.resume().catch(() => showNav('arch')), 'Продовжити');
-    if (cs.folder === 'missing') return banner('Немає доступу до папки «Chapters» у Google Drive. ' + (cs.pc ? 'Перевірте синхронізацію на ПК.' : 'Вийдіть із Google і увійдіть знову.'), () => showNav('settings'), 'Налаштування');
+    if (cs.folder === 'missing') return banner('Немає доступу до папки Rozdily у Google Drive. ' + (cs.pc ? 'Перевірте синхронізацію на ПК.' : 'Вийдіть із Google і увійдіть знову.'), () => showNav('settings'), 'Налаштування');
     if (!cs.online || !navigator.onLine) return banner('Немає інтернету. Показую збережену копію; нові записи підуть після відновлення зв’язку.');
     return banner('');
   }
@@ -1178,7 +1178,7 @@ function drawPair() {
 function pmHint() { $('#pmhint').textContent = $('#pmode').value === 'original' ? 'Фото надходить файлом без втрати якості (до 50 МБ).' : 'Фото стискається до 2560 пікселів і займає менше місця.'; }
 $('#pmode').value = ls.get('lf_pmode', 'original'); pmHint();
 $('#pmode').onchange = e => { ls.set('lf_pmode', e.target.value); pmHint(); drawTray(); };
-$('#ver').textContent = 'Chapters Mobile · версія ' + VERSION;
+$('#ver').textContent = 'Rozdily · версія ' + VERSION;
 
 /* ---------- запуск ---------- */
 const today = isoDay(new Date()); $('#day').value = today; $('#day').max = today; updDayLabel();

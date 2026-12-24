@@ -30,8 +30,8 @@ function mount(a) {
     const btn = h('button', { class: 'gbtn', type: 'button', disabled: busy || !cfgOk, onclick: () => cloud.signIn().catch(() => {}) }, gLogo(), h('span', { text: busy ? 'Входимо…' : 'Увійти через Google' }));
     g.append(h('div', { class: 'gcard' },
       h('h2', { text: 'Архів у Google Drive' }),
-      h('p', { class: 'glead', text: 'Увійди через Google — і можна починати. Записи, фото й відео зберігатимуться у твоєму Google Drive, у папці «Chapters».' }),
-      h('p', { class: 'gnote', text: 'Застосунок бачить лише ті файли в папці «Chapters», які створив сам, а решту твого Drive не відкриває.' }),
+      h('p', { class: 'glead', text: 'Увійди через Google — і можна починати. Записи, фото й відео зберігатимуться у твоєму Google Drive, у папці «Rozdily».' }),
+      h('p', { class: 'gnote', text: 'Застосунок бачить лише ті файли в папці «Rozdily», які створив сам, а решту твого Drive не відкриває.' }),
       btn,
       !cfgOk ? h('p', { class: 'gerr', role: 'alert', text: 'Не вказано Google Client ID. Відкрий config.js і встав його.' }) : null,
       s.error && !busy ? h('p', { class: 'gerr', role: 'alert', text: s.error.msg }) : null,
@@ -46,7 +46,7 @@ function mount(a) {
     const needWarn = !s.online || s.folder === 'missing' || (s.error && s.status === 'ok' && s.error.code !== 'offline');
     if (!needWarn && !s.pending && !s.failed) return;
     if (!s.online) b.append(h('div', { class: 'bmsg' }, h('span', { text: 'Немає зв’язку, показую збережене.' })));
-    else if (s.folder === 'missing') b.append(h('div', { class: 'bmsg', role: 'alert' }, h('span', { text: 'Папку «Chapters» не знайдено.' })));
+    else if (s.folder === 'missing') b.append(h('div', { class: 'bmsg', role: 'alert' }, h('span', { text: 'Папку Rozdily у Google Drive не знайдено.' })));
     else if (s.error && s.status === 'ok' && s.error.code !== 'offline') b.append(h('div', { class: 'bmsg', role: 'alert' }, h('span', { text: s.error.msg })));
     if (s.pending) b.append(h('div', { class: 'bmsg' }, h('span', { text: `У черзі: ${s.pending}` }), s.online && s.status === 'ok' ? h('button', { class: 'link', type: 'button', text: 'Надіслати зараз', onclick: () => cloud.flush() }) : null));
     if (s.failed) b.append(h('div', { class: 'bmsg', role: 'alert' }, h('span', { text: `Не вдалося надіслати: ${s.failed}` }), h('button', { class: 'link', type: 'button', text: 'Повторити', onclick: () => cloud.retryFailed() })));

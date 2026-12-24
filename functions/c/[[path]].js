@@ -1,4 +1,4 @@
-/* Chapters: помічник для посилань на розділ (працює в Cloudflare Pages, 24.12.2026).
+/* Rozdily: помічник для посилань на розділ (працює в Cloudflare Pages, 24.12.2026).
 
    Навіщо. Коли посилання надсилають у Telegram, WhatsApp чи iMessage, месенджер сам відкриває сторінку й бере з її заголовка назву,
    опис і картинку. Скриптів він не виконує, тому звичайна сторінка (c.html) для всіх розділів виглядала б однаково. Помічник
@@ -62,7 +62,7 @@ const base = { 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex' };
 async function page(id, url, env) {
   // «/c» — це c.html: Cloudflare Pages віддає сторінки без .html
   const src = await env.ASSETS.fetch(new URL('/c', url));
-  if (!src.ok) return new Response('Chapters', { status: 502, headers: base });
+  if (!src.ok) return new Response('Rozdily', { status: 502, headers: base });
   // на GitHub сторінка лежить у папці сайту, тому адреси файлів у ній відносні; тут вона відкрита як /c/<id>
   let html = (await src.text()).replace(/ (href|src)="(?!https?:|\/|#|data:)/g, ' $1="/');
   const { info, gone } = await card(id, await googleKey(env, url));
@@ -70,14 +70,14 @@ async function page(id, url, env) {
     // «?2» у кінці — нове превʼю того самого розділу (cloudview.js, linkUrl): месенджер має вважати це окремою адресою
     const here = `${url.origin}/c/${id}`, mark = /^\?\d{1,4}$/.test(url.search) ? url.search : '', alt = info.d ? `${info.t}, ${info.d}` : info.t;
     const tags = [
-      ['og:type', 'article'], ['og:site_name', 'Chapters'], ['og:locale', 'uk_UA'], ['og:url', here + mark], ['og:title', info.t],
-      ['og:description', info.d || 'Розділ у Chapters'],
+      ['og:type', 'article'], ['og:site_name', 'Rozdily'], ['og:locale', 'uk_UA'], ['og:url', here + mark], ['og:title', info.t],
+      ['og:description', info.d || 'Розділ у Rozdily'],
       ...(info.p ? [['og:image', `${here}/${info.v}.jpg`], ['og:image:type', 'image/jpeg'], ['og:image:width', '1200'], ['og:image:height', '630'], ['og:image:alt', alt]] : [])
     ].map(([k, v]) => `<meta property="${k}" content="${esc(v)}">`).join('\n')
       + (info.p ? '\n<meta name="twitter:card" content="summary_large_image">' : '');
     html = html.replace(/<meta property="og:[^>]*>\s*/g, '')
       .replace(/<meta name="description"[^>]*>/, () => `<meta name="description" content="${esc(alt)}">\n${tags}`)
-      .replace(/<title>[^<]*<\/title>/, () => `<title>${esc(info.t)} · Chapters</title>`);
+      .replace(/<title>[^<]*<\/title>/, () => `<title>${esc(info.t)} · Rozdily</title>`);
   }
   return new Response(html, {
     status: gone ? 404 : 200,
@@ -122,7 +122,7 @@ export async function onRequest(ctx) {
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405, headers: { allow: 'GET, HEAD' } });
   let res;
   if (!id) res = await env.ASSETS.fetch(request);                               // /c — звичайна c.html
-  else if (!ID.test(id) || more !== undefined) res = new Response('Chapters: немає такої сторінки', { status: 404, headers: { ...base, 'content-type': 'text/plain; charset=utf-8' } });
+  else if (!ID.test(id) || more !== undefined) res = new Response('Rozdily: немає такої сторінки', { status: 404, headers: { ...base, 'content-type': 'text/plain; charset=utf-8' } });
   else if (pic === undefined) res = await page(id, url, env);
   else if (/^[A-Za-z0-9]{1,24}\.jpg$/.test(pic)) res = await picture(id, url, env, ctx);
   else res = new Response(null, { status: 404, headers: base });
