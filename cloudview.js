@@ -1066,6 +1066,48 @@ function mount(a) {
     const ry = typeof f.y === 'number' ? (f.x <= 1 && f.y <= 1 ? f.y * 100 : f.y) : 50;
     return [Math.max(0, Math.min(100, Math.round(rx))), Math.max(0, Math.min(100, Math.round(ry)))];
   };
+  /* Обкладинка розділу (2.10.4). ch.coverPath — шлях превʼю фото в Google Drive, його робить програма на комп’ютері. Фото з телефона,
+     якого вона ще не обробила (а в тих, хто користується лише телефоном, не обробить ніколи), превʼю не має. Раніше таке фото
+     на обкладинку не потрапляло зовсім. Тепер для нього записуємо шлях, за яким комп’ютер поклав би превʼю
+     (media/рік/місяць/день/<id фото>.view.webp): так програма на комп’ютері знаходить обкладинку сама, а телефон, поки превʼю немає,
+     бере саме фото з розділу — копію в телефоні, оригінал із transit/ у Google Drive або маленьку копію із запису */
+  const coverKey = (m, date) => m.view || m.thumb || (m.id && (m.blob || m.transit || m.sent || isPoster(m.poster)) ? `media/${String(date).replace(/-/g, '/')}/${m.id}.view.webp` : '');
+  // яке фото розділу стоїть на обкладинці: { path, m, e }; m немає, коли фото в розділі не знайшлося (тоді беремо файл за шляхом, як раніше)
+  const coverOf = ch => {
+    const path = ch && ch.coverPath;
+    if (!path) return null;
+    for (const d of ch.days || []) for (const e of d.entries || []) for (const m of e.media || []) {
+      const date = e.date || d.date;
+      if (m.kind === 'image' && (coverKey(m, date) === path || (m.id && path.includes(`/${m.id}.view.`)))) return { path, m, e: { id: e.id, date } };
+    }
+    return { path, m: null, e: null };
+  };
+  const posterBlob = u => {
+    const i = u.indexOf(','), s = atob(u.slice(i + 1)), a = new Uint8Array(s.length);
+    for (let k = 0; k < s.length; k++) a[k] = s.charCodeAt(k);
+    return new Blob([a], { type: u.slice(5, u.indexOf(';')) });
+  };
+  // саме фото обкладинки. small — для картки й майстра вистачить маленької копії; для сторінки розділу беремо найкраще, що є
+  async function coverBlob(c, small) {
+    let m = c.m;
+    if (!m) return cloud.getMedia(c.path);
+    if (!m.blob && !m.view && !m.thumb && !isPoster(m.poster)) {
+      // розділ прийшов з іншого пристрою: у списку розділів картинок немає, вони є в самому записі
+      const day = await cloud.getDay(c.e.date).catch(() => null);
+      const fe = ((day && day.entries) || []).find(x => x.id === c.e.id);
+      m = ((fe && fe.media) || []).find(x => x.id === m.id) || m;
+    }
+    if (m.blob) return m.blob;
+    const p = m.view || m.thumb;
+    if (p) return cloud.getMedia(p);
+    if (small && isPoster(m.poster)) return posterBlob(m.poster);
+    if (m.transit) {
+      try { return await transitMedia(m, c.e, pm => pm.view || pm.full, { noCache: true }); }
+      catch (err) { if (!isPoster(m.poster)) throw err; }
+    }
+    if (isPoster(m.poster)) return posterBlob(m.poster);
+    throw new Error('none');
+  }
   const chStatsText = (days) => {
     let nPhoto = 0, nVid = 0, nAud = 0, nPost = 0, nNote = 0;
     (days || []).forEach(d => (d.entries || []).forEach(e => {
@@ -1170,7 +1212,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '54';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '55';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
@@ -1204,7 +1246,8 @@ function mount(a) {
     const dayTitles = ch.dayTitles || {};
     const dayTexts = ch.dayTexts || {};
     const title = ch.title || 'Розділ';
-    const cover = ch.coverPath && st.cover !== 'minimal' ? await R.cover(ch.coverPath) : null;
+    const cov = st.cover !== 'minimal' ? coverOf(ch) : null;
+    const cover = cov ? await R.cover(cov) : null;
 
     const days = (ch.days || []).filter(d => d.entries && d.entries.length);
     const multiMonth = new Set(days.map(d => d.date.slice(0, 7))).size > 1;
@@ -1454,8 +1497,9 @@ function mount(a) {
       skipped,
       bytes: () => totalBytes,
       tick: async () => { doneTasks++; await tick(); },
-      async cover(path) {
-        const r = await loadAndEmbed(path, 'Обкладинка', false);
+      async cover(c) {
+        const phone = c.m && !c.m.view && !c.m.thumb;  // фото з телефона, якого ПК ще не обробив: береться так само, як фото в розділі
+        const r = await loadAndEmbed(phone ? c.m : c.path, 'Обкладинка', false, c.e);
         doneTasks++; await tick();
         return r && r.dataUrl ? { bg: `background-image:url('${r.dataUrl}');`, a: '' } : null;
       },
@@ -1495,6 +1539,7 @@ function mount(a) {
 
   async function buildStandaloneHtml(ch, onProgress) {
     const [css, js] = await chPageAssets();
+    ch = await chWhole(ch);
     const R = chFileMedia(ch, onProgress);
     const { body, title, theme } = await chapterBodyHtml(ch, R);
     return { html: chPageHtml(css, js, theme, title, body), skipped: R.skipped, totalBytes: R.bytes() };
@@ -1560,7 +1605,7 @@ function mount(a) {
     return {
       items,
       tick() {},
-      cover: p => ({ bg: '', a: reg('cover', p, null) }),
+      cover: c => ({ bg: '', a: reg('cover', c, null) }),
       image(m, e) {
         if (m.blob || m.view || m.thumb) return { a: reg('img', m, e), fix: fix(m) };
         if (isPoster(m.poster)) return { a: ` src="${m.poster}"`, fix: fix(m) };  // фото, якого ПК ще не обробив: маленька копія від телефона
@@ -1595,7 +1640,7 @@ function mount(a) {
     const roleOf = (it, want) => it.k === 'cover' ? 'bg' : it.k === 'vid' && want !== 'full' && !it.m.blob ? 'poster' : 'src';
     async function blobOf(it, role) {
       const { k, m, e } = it;
-      if (role === 'bg') return cloud.getMedia(m);
+      if (role === 'bg') return coverBlob(m);
       if (role === 'poster' || k === 'vthumb') {
         const p = m.thumb || (isImgPath(m.view) ? m.view : '');
         if (p) return cloud.getMedia(p);
@@ -1685,7 +1730,7 @@ function mount(a) {
     return {
       items,
       tick() {},
-      cover: p => ({ bg: '', a: reg('bg', p) }),
+      cover: c => ({ bg: '', a: reg('bg', c) }),
       image(m) {
         if (m.view || m.thumb || m.transit) return { a: reg('img', m), fix: fix(m) };
         if (isPoster(m.poster)) return { a: ` src="${m.poster}"`, fix: fix(m) };
@@ -1703,7 +1748,7 @@ function mount(a) {
   }
   // які файли з Google Drive потрібні сторінці: src — сам файл, poster — обкладинка відео. Відео — спершу легка версія
   const linkPaths = ({ k, m }) => {
-    if (k === 'bg') return { src: m };
+    if (k === 'bg') return { src: m.m ? m.m.view || m.m.thumb || m.m.transit || m.m.sent || m.path : m.path };
     if (k === 'img') return { src: m.view || m.thumb || m.transit };
     if (k === 'vthumb') return { src: m.thumb || (isImgPath(m.view) ? m.view : '') };
     if (k === 'vid') return { src: m.lite || m.full || (isVidPath(m.view) ? m.view : '') || m.transit, poster: m.thumb || (isImgPath(m.view) ? m.view : '') };
@@ -1711,7 +1756,9 @@ function mount(a) {
   };
   const vidType = name => extOf(name) === 'mov' ? 'video/quicktime' : extOf(name) === 'webm' ? 'video/webm' : 'video/mp4';
   // свіжі шляхи копій із записів дня: файли з телефона, які вже обробив комп’ютер, копії голосових, легкі версії відео
-  const CLOUD_KEYS = ['thumb', 'view', 'full', 'lite', 'voice', 'w', 'h'];
+  // (2.10.4) transit, sent — файл уже в Google Drive, хоч розділ створили, поки телефон його ще надсилав; копії в телефоні й обкладинки відео:
+  // у розділі, який прийшов з іншого телефона, їх немає — у списку розділів картинок не зберігаємо, вони є в самих записах
+  const CLOUD_KEYS = ['thumb', 'view', 'full', 'lite', 'voice', 'transit', 'sent', 'w', 'h'];
   async function chFresh(ch) {
     const days = (ch.days || []).map(d => ({ date: d.date, entries: (d.entries || []).map(e => Object.assign({}, e, { media: (e.media || []).map(m => Object.assign({}, m)) })) }));
     await chPool(days, 4, async d => {
@@ -1723,12 +1770,19 @@ function mount(a) {
         if (!fe) continue;
         for (const m of e.media) {
           const fm = (fe.media || []).find(x => x && x.id && x.id === m.id);
-          if (fm) CLOUD_KEYS.forEach(k => { if (fm[k]) m[k] = fm[k]; });
+          if (!fm) continue;
+          CLOUD_KEYS.forEach(k => { if (fm[k]) m[k] = fm[k]; });
+          if (!m.transit && m.sent) m.transit = m.sent;
+          if (!m.blob && fm.blob) m.blob = fm.blob;
+          if (m.kind === 'video' && !isPoster(m.poster) && isPoster(fm.poster)) m.poster = fm.poster;
         }
       }
     });
     return Object.assign({}, ch, { days });
   }
+  // розділ для перегляду й для файлу (2.10.4): якщо в ньому бракує файлів чи обкладинок відео, беремо їх із записів; усе на місці — записів не перечитуємо
+  const chBare = m => m.id && !m.blob && !m.view && !m.thumb && (m.kind === 'audio' ? !m.voice && !m.full && !m.transit : !isPoster(m.poster) && !(m.kind === 'image' && m.transit));
+  const chWhole = async ch => (ch.days || []).some(d => (d.entries || []).some(e => (e.media || []).some(chBare))) ? chFresh(ch) : ch;
   const linkSig = s => { let x = 0x811c9dc5; for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 0x01000193) >>> 0; } return x.toString(36) + '.' + s.length.toString(36); };
   // файли, потрібні іншим посиланням — іншим розділам телефона й посиланням із програми на ПК (2.10.1): їх не закриваємо
   const linkOthers = async (links, chId) => {
@@ -1941,7 +1995,7 @@ function mount(a) {
     fr.style.visibility = 'hidden';
     box.append(fr);
     const R = chViewMedia();
-    const built = chapterBodyHtml(ch, R);
+    const built = chWhole(ch).then(c => chapterBodyHtml(c, R));
     const loaded = new Promise(res => fr.addEventListener('load', res, { once: true }));
     Promise.all([built, loaded]).then(([pg]) => {
       const win = fr.contentWindow, doc = fr.contentDocument;
@@ -2051,19 +2105,25 @@ function mount(a) {
       if (state.step === 1) renderStep();
     }).catch(() => {});
 
-    const selectedPhotoPaths = () => {
+    // фото, які можна поставити на обкладинку: { path, m, e } — і оброблені комп’ютером, і ті, що є лише в телефоні (2.10.4)
+    const selectedPhotos = () => {
       const out = [];
       state.daysData.forEach(d => d.entries.forEach((e, idx) => {
         const ek = entryKey(d.date, e, idx);
         if (state.excludedEntries.has(ek)) return;
         (e.media || []).forEach((m, mi) => {
           if (m.kind !== 'image') return;
-          const p = m.view || m.thumb;
-          if (!p || state.excludedMedia.has(mediaKey(ek, m, mi))) return;
-          if (!out.includes(p)) out.push(p);
+          const path = coverKey(m, e.date || d.date);
+          if (!path || state.excludedMedia.has(mediaKey(ek, m, mi))) return;
+          if (!out.some(x => x.path === path)) out.push({ path, m, e: { id: e.id, date: e.date || d.date } });
         });
       }));
       return out;
+    };
+
+    const keepCover = () => {
+      const photos = selectedPhotos();
+      if (!photos.some(p => p.path === state.coverPath)) state.coverPath = photos.length ? photos[0].path : null;
     };
 
     const buildFilteredDays = () => {
@@ -2110,8 +2170,7 @@ function mount(a) {
         const results = await Promise.all(inRange.map(d => cloud.getDay(d.date).then(data => ({ date: d.date, entries: (data && data.entries) || [] })).catch(() => ({ date: d.date, entries: [] }))));
         state.daysData = results.filter(d => d.entries.length > 0);
         state.loadedRange = key;
-        const photos = selectedPhotoPaths();
-        if (!state.coverPath || !photos.includes(state.coverPath)) state.coverPath = photos[0] || null;
+        keepCover();
       } finally { state.loadingRange = false; }
     };
 
@@ -2137,12 +2196,11 @@ function mount(a) {
         nextBtn.textContent = 'Далі';
         nextBtn.disabled = state.loadingRange || c.total === 0;
         nextBtn.onclick = () => {
-          const photos = selectedPhotoPaths();
-          if (!state.coverPath || !photos.includes(state.coverPath)) state.coverPath = photos[0] || null;
+          keepCover();
           state.step = 3; renderStep();
         };
       } else if (state.step === 3) {
-        footMeta.textContent = 'Налаштуйте обкладинку й тему';
+        footMeta.textContent = state.coverPath && state.style.cover !== 'minimal' ? 'Налаштуйте обкладинку й тему' : 'Додайте назву й оберіть тему';
         nextBtn.textContent = 'Попередній перегляд';
         nextBtn.disabled = !state.title.trim();
         nextBtn.onclick = () => { if (!state.title.trim()) return; state.step = 4; renderStep(); };
@@ -2328,15 +2386,19 @@ function mount(a) {
 
     const renderStep3 = () => {
       const box = h('div', { class: 'ch-wiz-pane' });
-      box.append(h('h2', { class: 'ch-wiz-h', text: 'Назва та оформлення' }), h('p', { class: 'ch-wiz-sub', text: 'Потягніть обкладинку пальцем, щоб налаштувати композицію кадру.' }));
+      const photos = selectedPhotos();
+      const cov = state.style.cover !== 'minimal' ? photos.find(p => p.path === state.coverPath) : null;
+      // про обкладинку пишемо, лише коли вона є на екрані (2.10.4)
+      box.append(h('h2', { class: 'ch-wiz-h', text: 'Назва та оформлення' }), h('p', { class: 'ch-wiz-sub', text: cov ? 'Потягніть обкладинку пальцем, щоб налаштувати композицію кадру.'
+        : photos.length ? 'Дайте розділу назву й оберіть тему.' : 'Дайте розділу назву й оберіть тему. У ньому немає фото, тож він буде без обкладинки.' }));
 
-      const photos = selectedPhotoPaths();
-      if (state.coverPath && state.style.cover !== 'minimal') {
+      if (cov) {
         const stage = h('div', { class: 'ch-wiz-cov-stage' });
         const img = h('img', { alt: '' });
+        const hint = h('div', { class: 'ch-wiz-cov-hint', text: 'Потягніть фото пальцем' });
         img.style.objectPosition = formatFocus(state.coverFocus);
-        cloud.getMedia(state.coverPath).then(b => { img.src = keep(URL.createObjectURL(b)); }).catch(() => {});
-        stage.append(img, h('div', { class: 'ch-wiz-cov-hint', text: 'Потягніть фото пальцем' }));
+        coverBlob(cov, true).then(b => { img.src = keep(URL.createObjectURL(b)); }).catch(() => { hint.textContent = 'Фото не завантажилося. Перевірте інтернет'; });
+        stage.append(img, hint);
 
         let drag = null;
         stage.addEventListener('touchstart', ev => { if (ev.touches.length === 1) drag = { x: ev.touches[0].clientX, y: ev.touches[0].clientY, fx: state.coverFocus.x, fy: state.coverFocus.y }; }, { passive: true });
@@ -2356,9 +2418,9 @@ function mount(a) {
       if (photos.length > 1 && state.style.cover !== 'minimal') {
         const strip = h('div', { class: 'ch-wiz-cov-strip' });
         photos.slice(0, 24).forEach(p => {
-          const b = h('button', { type: 'button', class: 'ch-wiz-cov-thumb' + (state.coverPath === p ? ' on' : ''), onclick: () => { state.coverPath = p; state.coverFocus = { x: 50, y: 50 }; renderStep(); } });
+          const b = h('button', { type: 'button', class: 'ch-wiz-cov-thumb' + (state.coverPath === p.path ? ' on' : ''), onclick: () => { state.coverPath = p.path; state.coverFocus = { x: 50, y: 50 }; renderStep(); } });
           const im = h('img', { alt: '', loading: 'lazy' });
-          cloud.getMedia(p).then(bl => { im.src = keep(URL.createObjectURL(bl)); }).catch(() => {});
+          coverBlob(p, true).then(bl => { im.src = keep(URL.createObjectURL(bl)); }).catch(() => {});
           b.append(im); strip.append(b);
         });
         box.append(strip);
@@ -2474,7 +2536,7 @@ function mount(a) {
         h('span', { text: ch.period || '' })
       );
       if (ch.coverPath) {
-        cloud.getMedia(ch.coverPath).then(b => { cov.style.backgroundImage = `url('${keep(URL.createObjectURL(b))}')`; }).catch(() => {});
+        coverBlob(coverOf(ch), true).then(b => { cov.style.backgroundImage = `url('${keep(URL.createObjectURL(b))}')`; }).catch(() => {});
       }
       const acts = h('div', { class: 'ch-actions' },
         h('button', { class: 'link', type: 'button', text: 'Відкрити', onclick: () => viewChapter(ch) }),

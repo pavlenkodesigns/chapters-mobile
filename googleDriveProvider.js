@@ -483,6 +483,7 @@ function create(opts) {
         // копії в телефоні вже немає (або в телефоні лише зменшена копія фото), а сам файл лежить у Google Drive (transit/):
         // звідти його й відкриваємо, поки ПК не обробив запис
         transit: (!f.blob || f.small) && f.done && f.transitName ? 'transit/' + f.transitName : null,
+        sent: f.done && f.transitName ? 'transit/' + f.transitName : null,  // файл уже в Google Drive, хоч копія є і в телефоні (2.10.4: обкладинка розділу за посиланням)
         small: !!(f.small && f.blob),  // фото: у телефоні копія для показу, оригінал — у transit/
         // обкладинка відео, яку зробив сам телефон (data:image/jpeg), поки ПК не зробив свою
         poster: sent(f.mid).poster || null })) };
@@ -736,13 +737,15 @@ function create(opts) {
     } catch (e) { return new Set(); }
   }
   /* глави, видалені на цьому телефоні: { id глави: коли }. Без цього глава, видалена без інтернету чи без входу в Google,
-     поверталася б зі старого списку в Drive. Пам’ятаємо останні 500 (id глав не повторюються) */
+     поверталася б зі старого списку в Drive. Пам’ятаємо останні 500 (id глав не повторюються).
+     З 2.10.4 цей перелік лежить і в самому списку в Drive (deleted): глава, видалена на одному телефоні, зникає й на інших */
   const MYDEL = 'cs_ch_del', KEEP_MYDEL = 500;
   const myDeleted = () => { try { const d = JSON.parse(lsGet(MYDEL)); return d && typeof d === 'object' && !Array.isArray(d) ? d : {}; } catch (e) { return {}; } };
-  function rememberDeleted(id) {
-    const d = myDeleted(); d[id] = o.now();
-    const keep = Object.keys(d).sort((a, b) => (d[a] || 0) - (d[b] || 0)).slice(-KEEP_MYDEL);
-    lsSet(MYDEL, JSON.stringify(Object.fromEntries(keep.map(k => [k, d[k]]))));
+  function rememberDeleted(more) {
+    const d = Object.assign(myDeleted(), more);
+    const keep = Object.fromEntries(Object.keys(d).sort((a, b) => (d[a] || 0) - (d[b] || 0)).slice(-KEEP_MYDEL).map(k => [k, d[k]]));
+    lsSet(MYDEL, JSON.stringify(keep));
+    return keep;
   }
   const stripChapterBlobs = ch => {
     const clean = Object.assign({}, ch);
@@ -759,32 +762,67 @@ function create(opts) {
     }));
     return clean;
   };
+  /* Список розділів у Drive спільний для всіх пристроїв людини (2.10.4). Раніше телефон при кожному оновленні просто записував туди
+     свій список. Новий телефон (або значок на екрані «Додому»: його памʼять окрема від Safari) своїх розділів ще не має, тож він
+     стирав з Drive усі розділи, створені на іншому. Тепер спершу читаємо, що вже є в Drive, і додаємо це до свого.
+     Не прочитали (немає звʼязку, список прийшов не весь) — нічого не надсилаємо */
+  const CHLIST = 'chapters/mobile_chapters.json';
+  const listOf = j => ({ chapters: j && Array.isArray(j.chapters) ? j.chapters : null,  // null — списку в Drive ще немає
+    deleted: j && j.deleted && typeof j.deleted === 'object' && !Array.isArray(j.deleted) ? j.deleted : {} });
+  async function driveList() {  // саме те, що лежить у Drive зараз, без збереженої копії
+    const f = await findFile(CHLIST);
+    if (!f) return Object.assign({ id: null, data: null }, listOf(null));
+    const b = await (await gfetch(`${API}/files/${f.id}?alt=media`)).blob();
+    if (f.size != null && b.size !== Number(f.size)) throw new CloudError('offline');  // звʼязок обірвався посередині
+    let data = null;
+    try { data = JSON.parse(await b.text()); } catch (e) {}  // зіпсований файл однаково ніхто не прочитає: запишемо новий
+    return Object.assign({ id: f.id, data }, listOf(data));
+  }
+  // у памʼяті телефона міняємо розділ, лише якщо його тим часом не зберегли по-новому й не видалили (was — яким ми його бачили)
+  const putChapter = (c, was) => tx('chapters', 'readwrite', s => {
+    const q = s.get(c.id);
+    q.onsuccess = () => { const cur = q.result; if (was ? cur && cur.updated === was.updated : !cur) s.put(c); };
+    return q;
+  }).catch(() => {});
+  // розділи з Drive, яких на цьому пристрої немає або які новіші за тутешні. Картинок у списку немає, вони — в самих записах
+  async function takeChapters(remote, byId, dead) {
+    for (const rc of remote || []) {
+      if (!rc || !rc.id || dead(rc)) continue;
+      const lc = byId.get(rc.id);
+      if (!lc || ((rc.updated || rc.created || 0) > (lc.updated || lc.created || 0) && lc.syncState !== 'pending')) {
+        const merged = Object.assign({}, rc, { source: 'local', syncState: 'synced' });
+        byId.set(rc.id, merged);
+        await putChapter(merged, lc);
+      }
+    }
+  }
   let chSyncP = null;
   async function syncChaptersToDrive() {
     if (sessionStatus() !== 'ok' || !st.online) return { ok: false, reason: 'offline' };
     if (chSyncP) return chSyncP;
     chSyncP = (async () => {
       try {
-        const gone = await deletedChapterIds(), mine = myDeleted();
+        const drive = await driveList(), gone = await deletedChapterIds(), mine = rememberDeleted(drive.deleted);
         const dead = c => gone.has(c.id) || !!mine[c.id];
         let local = await tx('chapters', 'readonly', s => s.getAll()).then(a => a || []);
-        if (local.some(dead)) {  // главу видалили на ПК або тут: прибираємо її, щоб не повернути в Drive
+        if (local.some(dead)) {  // главу видалили на ПК, тут або на іншому телефоні: прибираємо її, щоб не повернути в Drive
           for (const c of local) if (dead(c)) await tx('chapters', 'readwrite', s => s.delete(c.id)).catch(() => {});
           local = local.filter(c => !dead(c));
         }
-        const payload = JSON.stringify({ updated: o.now(), chapters: local.map(stripChapterBlobs) });
-        const blob = new Blob([payload], { type: 'application/json' });
-        const ur = await upload(['chapters'], 'mobile_chapters.json', blob, 'application/json');
-        let fid = null; try { fid = (await ur.json()).id || null; } catch (e) {}
-        // збережена копія списку — та, що щойно пішла в Drive: інакше щойно видалена глава поверталася б зі старої копії
-        await tx('docs', 'readwrite', s => s.put({ data: JSON.parse(payload), fileId: fid, t: o.now() }, 'chapters/mobile_chapters.json')).catch(() => {});
-        for (const ch of local) {
-          if (ch.syncState !== 'synced') {
-            ch.syncState = 'synced';
-            ch.syncError = '';
-            await tx('chapters', 'readwrite', s => s.put(ch)).catch(() => {});
-          }
+        const byId = new Map(local.map(c => [c.id, c]));
+        await takeChapters(drive.chapters, byId, dead);
+        local = [...byId.values()].sort((a, b) => a.id < b.id ? -1 : 1);
+        const chapters = local.map(c => Object.assign(stripChapterBlobs(c), { syncState: 'synced', syncError: '' }));
+        // у Drive вже те саме (або ще немає чого записати) — не надсилаємо
+        if (drive.chapters ? JSON.stringify(chapters) !== JSON.stringify(drive.chapters) || Object.keys(mine).some(id => !drive.deleted[id]) : chapters.length) {
+          const payload = JSON.stringify({ updated: o.now(), chapters, deleted: mine });
+          const blob = new Blob([payload], { type: 'application/json' });
+          const ur = await upload(['chapters'], 'mobile_chapters.json', blob, 'application/json');
+          drive.data = JSON.parse(payload); drive.id = null; try { drive.id = (await ur.json()).id || null; } catch (e) {}
         }
+        // збережена копія списку — та, що зараз у Drive: інакше щойно видалена глава поверталася б зі старої копії
+        await tx('docs', 'readwrite', s => s.put({ data: drive.data, fileId: drive.id, t: o.now() }, CHLIST)).catch(() => {});
+        for (const ch of local) if (ch.syncState !== 'synced') await putChapter(Object.assign({}, ch, { syncState: 'synced', syncError: '' }), ch);
         return { ok: true, count: local.length };
       } catch (e) {
         const reason = e && e.code === 'full' ? 'full' : (e && e.code === 'auth' ? 'auth' : 'error');
@@ -794,30 +832,20 @@ function create(opts) {
     return chSyncP;
   }
   async function listLocalChapters() {
+    const gone = await deletedChapterIds();
+    let remote = listOf(null);
+    if (sessionStatus() === 'ok' && st.online) { try { remote = listOf((await readJson(CHLIST, { ttl: 45000 })).data); } catch (e) {} }
+    const mine = rememberDeleted(remote.deleted);  // видалені на цьому телефоні й на інших; gone — видалені на ПК
+    const dead = c => gone.has(c.id) || !!mine[c.id];
     const local = await tx('chapters', 'readonly', s => s.getAll()).then(a => a || []);
-    const gone = await deletedChapterIds(), mine = myDeleted();  // видалені на ПК і на цьому телефоні
     const byId = new Map();
     let dropped = false;
     for (const c of local) {
-      if (gone.has(c.id) || mine[c.id]) { dropped = true; await tx('chapters', 'readwrite', s => s.delete(c.id)).catch(() => {}); continue; }
+      if (dead(c)) { dropped = true; await tx('chapters', 'readwrite', s => s.delete(c.id)).catch(() => {}); continue; }
       byId.set(c.id, c);
     }
-    if (sessionStatus() === 'ok' && st.online) {
-      try {
-        const r = await readJson('chapters/mobile_chapters.json', { ttl: 45000 });
-        const remote = r && r.data && Array.isArray(r.data.chapters) ? r.data.chapters : [];
-        for (const rc of remote) {
-          if (gone.has(rc.id)) continue;
-          if (mine[rc.id]) { dropped = true; continue; }  // видалена тут, а в Drive ще старий список: не повертаємо, а оновлюємо список
-          const lc = byId.get(rc.id);
-          if (!lc || ((rc.updated || rc.created || 0) > (lc.updated || lc.created || 0) && lc.syncState !== 'pending')) {
-            const merged = Object.assign({}, rc, { source: 'local', syncState: 'synced' });
-            byId.set(rc.id, merged);
-            await tx('chapters', 'readwrite', s => s.put(merged)).catch(() => {});
-          }
-        }
-      } catch (e) {}
-    }
+    if ((remote.chapters || []).some(rc => rc && mine[rc.id] && !gone.has(rc.id))) dropped = true;  // видалена тут, а в Drive ще старий список: не повертаємо, а оновлюємо список
+    await takeChapters(remote.chapters, byId, dead);
     if (dropped) syncChaptersToDrive().catch(() => {});  // список у Drive — без видалених глав
     return Array.from(byId.values()).sort((x, y) => (y.created || 0) - (x.created || 0));
   }
@@ -825,20 +853,21 @@ function create(opts) {
     const rec = Object.assign({}, ch, { updated: o.now(), source: 'local', syncState: 'pending', syncError: '' });
     await tx('chapters', 'readwrite', s => s.put(rec));
     if (sessionStatus() === 'ok' && st.online) {
+      if (chSyncP) await chSyncP.catch(() => {});  // відправка, що вже йде, могла взяти список ще без цієї глави
       const sr = await syncChaptersToDrive();
       if (sr.ok) {
         rec.syncState = 'synced';
       } else {
         rec.syncState = sr.reason === 'full' ? 'quota_full' : 'pending';
         rec.syncError = sr.error || '';
-        await tx('chapters', 'readwrite', s => s.put(rec)).catch(() => {});
+        await putChapter(rec, rec);
       }
       return { saved: true, synced: sr.ok, syncReason: sr.reason || '', chapter: rec };
     }
     return { saved: true, synced: false, syncReason: 'offline', chapter: rec };
   }
   async function deleteLocalChapter(id) {
-    rememberDeleted(id);  // спершу запам’ятовуємо: тоді стара копія списку в Drive її не поверне
+    rememberDeleted({ [id]: o.now() });  // спершу запам’ятовуємо: тоді стара копія списку в Drive її не поверне
     await tx('chapters', 'readwrite', s => s.delete(id));
     if (sessionStatus() === 'ok' && st.online) {
       if (chSyncP) await chSyncP.catch(() => {});  // відправка, що вже йде, могла взяти список ще з цією главою

@@ -1,6 +1,6 @@
 'use strict';
 /* Chapters (мобільний): повноцінний клієнт архіву + надійна черга відправки (Google Drive та Telegram). */
-const VERSION = '2.10.3';
+const VERSION = '2.10.4';
 const CFG = window.CHAPTERS_CONFIG || {};
 const GW = String(CFG.gateway || '').replace(/\/+$/, '');
 const TG_MAX_FILE = 50 * 1024 * 1024;
@@ -132,7 +132,7 @@ function compress(file, max = 2560, q = 0.85) {
    Тому: файл із явним типом відео → адреса з «#t=0.1» → якщо кадрів нема, на мить запускаємо без звуку →
    кілька спроб «перейти на кадр і зняти» (чорний кадр не беремо) → інші способи взяти кадр. Не довше ~12 секунд.
    Повертає { url, w, h, diag }: url порожній, якщо не вийшло; diag — короткий код кроків (без назви файлу),
-   тимчасово видно під назвою відео у вікні додавання. Значення: тип файлу; M ширина×висота/стан; f, w — запасні
+   для перевірок (на екрані його не показуємо з 2.10.4). Значення: тип файлу; M ширина×висота/стан; f, w — запасні
    способи відкрити; R — помилка відкриття; T — не дочекались; L — кадри є без запуску; P — запуск допоміг;
    Pt — запуск не відповів; X… — запуск заборонено; r — стан перед знімками; S/Sn — перехід на кадр (вдався / ні);
    ok/b/k/E… — знімок (вдався / порожній / чорний / помилка); I…, F… — інші способи; у кінці — скільки мс тривало */
@@ -288,8 +288,6 @@ function drawTray() {
       const sp = document.createElement('span'); sp.textContent = it.file.name || 'файл';
       const sm = document.createElement('small'); sm.textContent = ' · ' + sz(it.file.size); sp.append(sm);
       if (warn) { const tw = document.createElement('small'); tw.className = 'tw'; tw.textContent = warn; sp.append(tw); }
-      // тимчасово (2.4.1), поки налаштовуємо обкладинки на iPhone: код кроків, якщо обкладинка не вийшла
-      if (it.kind === 'video' && !it.poster && it.posterDiag) { const dg = document.createElement('small'); dg.className = 'pdiag'; dg.style.cssText = 'display:block;white-space:normal;font-size:11px;margin-top:2px'; dg.textContent = 'Без обкладинки · код: ' + it.posterDiag; sp.append(dg); }
       row.append(sp);
       const x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.setAttribute('aria-label', 'Прибрати');
       x.onclick = () => { if (it.url) URL.revokeObjectURL(it.url); tray.splice(i, 1); drawTray(); };
@@ -305,7 +303,7 @@ function addFiles(files, openAfter) {
     const kind = classify(f);
     const it = { file: f, kind, url: kind === 'image' || kind === 'audio' ? URL.createObjectURL(f) : '' };
     if (kind === 'video') it.posterP = queuePoster(f).then(p => {
-      it.poster = p && p.url ? p : null; it.posterDiag = p ? p.diag : '?';
+      it.poster = p && p.url ? p : null;
       if (tray.includes(it)) drawTray();
       return it.poster;
     }).catch(() => null);
