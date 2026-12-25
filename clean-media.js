@@ -315,6 +315,21 @@ function boxGeo(u, k) {
   return null;
 }
 const hdlrOf = (u, tr) => { for (const m of kids(u, tr.b, tr.e)) if (m.t === 'mdia') for (const h of kids(u, m.b, m.e)) if (h.t === 'hdlr') return lat1(u, h.b + 8, h.b + 12); return ''; };
+/* (2.13.3) Дата зйомки з підпису iPhone — у секундах від 1904 року, як рахує сам файл. У звичайному полі дати (mvhd) після пересилання
+   буває день пересилання, а справжня дата лишається тільки в підписі. 0 — підпису немає або дата в ньому незрозуміла */
+const WHEN = /^(19[7-9]\d|20\d\d)-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d+)?(?:Z|([+-])(\d\d):?(\d\d))$/;
+function shotAt(u, k) {
+  const l = kids(u, k.b, k.e), names = l.find(x => x.t === 'keys'), il = l.find(x => x.t === 'ilst'); if (!names || !il) return 0;
+  const i = kids(u, names.b + 8, names.e).findIndex(x => lat1(u, x.b, x.e) === 'com.apple.quicktime.creationdate') + 1; if (!i) return 0;
+  for (const x of kids(u, il.b, il.e)) {
+    if (n4(u, x.a + 4) !== i) continue;
+    const d = kids(u, x.b, x.e).find(y => y.t === 'data'), m = d && WHEN.exec(lat1(u, d.b + 8, d.e)); if (!m) return 0;
+    const [y, mo, da, h, mi, s] = m.slice(1, 7).map(Number), zone = m[7] ? (Number(m[8]) * 60 + Number(m[9])) * (m[7] === '-' ? -1 : 1) : 0;
+    if (mo < 1 || mo > 12 || da < 1 || da > 31 || h > 23 || mi > 59 || s > 59 || Math.abs(zone) > 900) return 0;
+    const v = Date.UTC(y, mo - 1, da, h, mi, s) / 1000 - zone * 60 + 2082844800; return v < 4294967296 ? v : 0;
+  }
+  return 0;
+}
 // де у файлі лежать дані доріжки: [[від, до], …]
 function samples(u, tr) {
   let l = kids(u, tr.b, tr.e);
@@ -354,11 +369,11 @@ async function bmffPlan(rd) {
       const m = await rd.read(x.a, x.e), w = m.slice(), ks = kids(m, x.b - x.a, m.length);
       if (ks.some(k => k.t === 'cmov')) throw bad('cmov');
       const blank = k => { if (k.t !== 'free' && k.t !== 'skip') w.set(raw('free'), k.a + 4); w.fill(0, k.b, k.e); };
-      const video = ks.some(k => k.t === 'trak' && /^(vide|pict)$/.test(hdlrOf(m, k)));
+      const video = ks.some(k => k.t === 'trak' && /^(vide|pict)$/.test(hdlrOf(m, k))); let when = 0;
       const extra = k => {  // службова коробка: місце зйомки забираємо собі, саму коробку затираємо
         const g = k.t === 'free' || k.t === 'skip' ? null : boxGeo(m, k); if (g && !geo) geo = g;
         // звук: теги музики (виконавець, альбом) — не службові дані. Затираємо, лише коли там місце запису чи це «Диктофон» (його назва — адреса)
-        if (video || g || k.t === 'free' || k.t === 'skip' || /VoiceMemos|quicktime\.location/.test(lat1(m, k.b, Math.min(k.e, k.b + 1000000)))) { blank(k); return; }
+        if (video || g || k.t === 'free' || k.t === 'skip' || /VoiceMemos|quicktime\.location/.test(lat1(m, k.b, Math.min(k.e, k.b + 1000000)))) { if (k.t === 'meta' && !when) when = shotAt(m, k); blank(k); return; }
         if (k.t !== 'udta' && k.t !== 'meta') return;
         const walk = q => { for (const y of q) { if (OWNER.has(y.t)) blank(y); else if (y.t === 'ilst') walk(kids(m, y.b, y.e)); else if (y.t === 'meta') walk(kids(m, y.b + 4, y.e)); } };
         walk(k.t === 'meta' ? kids(m, k.b + 4, k.e) : kids(m, k.b, k.e));
@@ -377,6 +392,13 @@ async function bmffPlan(rd) {
           if (!TRAK.has(y.t)) { extra(y); continue; }
           if (y.t === 'mdia') for (const z of kids(m, y.b, y.e)) { if (EXTRA.has(z.t)) extra(z); else if (z.t === 'minf') for (const q of kids(m, z.b, z.e)) if (EXTRA.has(q.t)) extra(q); }
         }
+      }
+      // справжня дата зйомки — у звичайне поле дати: відео, кожної доріжки та її даних (час за Гринвічем, без часового поясу)
+      const stamp = b => { const long = m[b.b] === 1; if (b.e - b.b < (long ? 20 : 12)) return; if (long) w.fill(0, b.b + 4, b.b + 8); w.set(w4(when), b.b + (long ? 8 : 4)); };
+      if (when) for (const k of ks) {
+        if (k.t === 'mvhd') stamp(k);
+        if (k.t !== 'trak' || is(w, k.a + 4, 'free')) continue;
+        for (const y of kids(m, k.b, k.e)) { if (y.t === 'tkhd') stamp(y); else if (y.t === 'mdia') for (const z of kids(m, y.b, y.e)) if (z.t === 'mdhd') stamp(z); }
       }
       edit(ed, x.a, w, m);
     } else if (x.t === 'meta') {
