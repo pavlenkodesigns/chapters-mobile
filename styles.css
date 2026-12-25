@@ -3668,3 +3668,10 @@ body.sheet-open {
 .fly #top, .fly #bottom-nav, .fly .fab { animation: fly-back 0s linear 7s forwards; }
 @keyframes fly-gone { to { visibility: hidden; } }
 @keyframes fly-back { to { visibility: visible; } }
+
+/* (2.17.0) частини, які є лише в широкому вікні комп’ютера (wide.css, wide.js). Умова та сама, що біля wide.css в index.html */
+@media not all and (min-width: 901px) and (min-height: 480px) {
+  .only-wide {
+    display: none !important;
+  }
+}

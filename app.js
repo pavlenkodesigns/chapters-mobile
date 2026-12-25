@@ -1,6 +1,6 @@
 'use strict';
 /* Rozdily (мобільний; до 24.12.2026 — Chapters): повноцінний клієнт архіву + надійна черга відправки (Google Drive та Telegram). */
-const VERSION = '2.16.0';
+const VERSION = '2.17.0';
 const CFG = window.CHAPTERS_CONFIG || {};
 const GW = String(CFG.gateway || '').replace(/\/+$/, '');
 const TG_MAX_FILE = 50 * 1024 * 1024;
@@ -32,9 +32,13 @@ let toastT;
 function toast(t) { const e = $('#toast'); e.textContent = t; e.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { e.hidden = true; }, 4000); }
 
 /* ---------- навігація (4 розділи) ---------- */
+// (2.17.0) широке вікно комп’ютера: wide.js показує архів, розділи й «Новий запис» по-своєму. null — звичайний вигляд
+const wide = () => { const w = window.CSWide && window.CSWide.ref; return w && w.on() ? w : null; };
+const sure = async (text, yes) => { const w = wide(); return w ? w.ask(text, yes) : confirm(text); };
 const TITLES = { arch: 'Rozdily', chapters: 'Розділи', search: 'Пошук', settings: 'Налаштування' };
 let currentNav = 'arch';
 function showNav(name) {
+  const w = wide(); if (w) w.leave(name);
   currentNav = name;
   ['arch', 'chapters', 'search', 'settings'].forEach(k => {
     const el = $('#tab-' + k);
@@ -43,7 +47,7 @@ function showNav(name) {
   document.querySelectorAll('#bottom-nav button').forEach(b => b.classList.toggle('on', b.dataset.nav === name));
   if ($('#page-title')) $('#page-title').textContent = TITLES[name] || 'Rozdily';
   if ($('#fab-add')) $('#fab-add').hidden = (name !== 'arch' && name !== 'chapters');
-  window.scrollTo(0, 0);
+  if (w) w.nav(name); else window.scrollTo(0, 0);
 }
 document.querySelectorAll('#bottom-nav button').forEach(b => { b.onclick = () => showNav(b.dataset.nav); });
 
@@ -76,7 +80,7 @@ function refreshBanner() {
     if (!CLOUD) return banner('');
     const cs = CLOUD.state();
     if (cs.status === 'signed_out') return banner('');
-    if (cs.status === 'expired') return banner('Google просить увійти ще раз. Записи на місці, нові підуть після входу.', () => CLOUD.resume().catch(() => showNav('arch')), 'Увійти');
+    if (asksIn(cs)) return banner('Google просить увійти ще раз. Записи на місці, нові підуть після входу.', () => CLOUD.resume().catch(() => showNav('arch')), 'Увійти');
     if (cs.folder === 'missing') return banner('Немає доступу до папки Rozdily у Google Drive. ' + (cs.pc ? 'Перевір синхронізацію на комп’ютері.' : 'Вийди з Google і увійди знову.'), () => showNav('settings'), 'Налаштування');
     if (!cs.online || !navigator.onLine) return banner('Немає інтернету. Показую збережену копію; нові записи підуть після відновлення зв’язку.');
     return banner('');
@@ -86,10 +90,12 @@ function refreshBanner() {
   if (!token()) return banner('Telegram не підключено.', () => showNav('settings'), 'Налаштувати');
   banner('');
 }
+// Google справді чекає на людину (а не вхід саме продовжується без неї)
+const asksIn = s => s.status === 'expired' && !s.renewing;
 async function ping() {
   if (dest() === 'drive') {
     const cs = CLOUD ? CLOUD.state() : { status: 'signed_out', online: false };
-    setNet(cs.status === 'ok' ? (cs.online ? 'ok' : 'off') : cs.status === 'expired' ? 'warn' : '');
+    setNet(cs.status === 'ok' ? (cs.online ? 'ok' : 'off') : asksIn(cs) ? 'warn' : '');
     return;
   }
   if (!GW || !token()) { setNet(''); return; }
@@ -235,6 +241,7 @@ function fileLimitError(it) {
 
 /* ---------- плаваюча кнопка «+», меню та форма додавання ---------- */
 let tray = []; // {file, kind, url}
+const PANEL = document.querySelector('#composer-sheet .comp-panel');  // сама форма: у широкому вікні вона переходить на сторінку дня (wide.js)
 /* Тип запису (2.6.0): «Замітка» — фото чи відео з коротким підписом; «Публікація» — фото й відео,
    під ними повний текст і голосове, одним цілим. Перемикач видно, коли у записі є фото чи відео. Тип завжди обирає
    людина: застосунок нічого не підказує й підпис не обрізає. Два файли й більше — завжди публікація.
@@ -257,7 +264,7 @@ function updType() {
     hint.hidden = !show;
     hint.textContent = !show ? '' : many ? 'Кілька файлів — це завжди публікація' : ptype === 'post' ? 'Фото, під ним текст і голосове — одним цілим' : 'Фото з коротким підписом';
   }
-  const t = $('#txt'); if (t) t.placeholder = show && ptype === 'note' ? 'Підпис (за бажанням)' : 'Про що розкажеш?';
+  const t = $('#txt'); if (t) t.placeholder = show && ptype === 'note' ? 'Підпис (за бажанням)' : (wide() && wide().hint()) || 'Про що розкажеш?';
 }
 if ($('#ptype')) $('#ptype').onclick = e => {
   const b = e.target.closest('button[data-t]');
@@ -338,13 +345,13 @@ function updDayLabel() {
 function updCompReady() {
   const ready = ($('#txt') && $('#txt').value.trim().length > 0) || tray.length > 0;
   if ($('#send')) $('#send').classList.toggle('is-ready', ready);
-  const panel = $('#composer-sheet') && $('#composer-sheet').querySelector('.comp-panel');
+  const panel = PANEL;
   if (panel) panel.classList.toggle('has-media', tray.length > 0);
 }
 
 let compCloseTimer = null;
 function setComposerFull(isFull) {
-  const panel = $('#composer-sheet') && $('#composer-sheet').querySelector('.comp-panel');
+  const panel = PANEL;
   if (!panel) return;
   panel.classList.toggle('is-full', !!isFull);
   panel.style.height = '';
@@ -356,6 +363,7 @@ function openComposer(mode, presetDate) {
   const today = isoDay(new Date());
   let d = presetDate || contextDay();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d > today) d = today;
+  const w = wide(); if (w && w.compose(presetDate ? d : '')) return;  // форма вже стоїть на сторінці цього дня
   $('#day').value = d; $('#day').max = today;
   updDayLabel();
   updType();
@@ -364,7 +372,7 @@ function openComposer(mode, presetDate) {
   $('#voice-box').hidden = mode !== 'voice';
   if ($('#circle-box')) $('#circle-box').hidden = true;
   const sheet = $('#composer-sheet');
-  const panel = sheet.querySelector('.comp-panel');
+  const panel = PANEL;
   if (compCloseTimer) { clearTimeout(compCloseTimer); compCloseTimer = null; }
   sheet.classList.remove('is-dragging');
   sheet.style.background = '';
@@ -383,6 +391,7 @@ function openComposer(mode, presetDate) {
     requestAnimationFrame(() => {
       sheet.classList.add('is-open');
       if (tray.some(x => x.kind === 'image')) setComposerFull(true);
+      if (w) $('#txt').focus({ preventScroll: true });
     });
   });
 }
@@ -391,7 +400,7 @@ function closeComposer() {
   stopCircleRec(true);
   if ($('#attach-menu')) { $('#attach-menu').hidden = true; $('#battach').setAttribute('aria-expanded', 'false'); }
   const sheet = $('#composer-sheet');
-  const panel = sheet.querySelector('.comp-panel');
+  const panel = PANEL;
   sheet.classList.remove('is-open', 'is-dragging');
   sheet.style.background = '';
   sheet.style.backdropFilter = '';
@@ -416,13 +425,13 @@ function closeComposer() {
 (function bindComposerGestures() {
   const sheet = $('#composer-sheet');
   if (!sheet) return;
-  const panel = sheet.querySelector('.comp-panel');
+  const panel = PANEL;
   if (!panel) return;
   const handle = sheet.querySelector('.comp-handle-zone');
   let drag = null;
 
   panel.addEventListener('touchstart', (e) => {
-    if (e.touches.length !== 1) return;
+    if (e.touches.length !== 1 || wide()) return;
     const t = e.target;
     const onChrome = !!(t.closest && (t.closest('.comp-handle-zone') || t.closest('.comp-ph')));
     const body = panel.querySelector('.comp-body');
@@ -522,7 +531,7 @@ function closeComposer() {
 
   if (handle) {
     handle.addEventListener('click', () => {
-      setComposerFull(!panel.classList.contains('is-full'));
+      if (!wide()) setComposerFull(!panel.classList.contains('is-full'));
     });
   }
 })();
@@ -579,7 +588,7 @@ if ($('#bcircle')) {
   $('#bcircle').onclick = () => {
     $('#voice-box').hidden = true;
     $('#circle-box').hidden = false;
-    const panel = $('#composer-sheet') && $('#composer-sheet').querySelector('.comp-panel');
+    const panel = PANEL;
     if (panel) panel.classList.add('is-recording-circle');
     setComposerFull(true);
     toggleCircleRec();
@@ -656,7 +665,7 @@ async function createVoiceChain(rawStream) {
       stream: dest.stream,
       close: () => {
         try { src.disconnect(); } catch (e) {}
-        try { ctx.close(); } catch (e) {}
+        try { if (ctx.state !== 'closed') Promise.resolve(ctx.close()).catch(() => {}); } catch (e) {}
       }
     };
   } catch (e) {
@@ -666,7 +675,18 @@ async function createVoiceChain(rawStream) {
 }
 
 /* ---------- голос з прослуховуванням перед збереженням ---------- */
-let rec = null, voicePreviewUrl = '';
+let rec = null, voicePreviewUrl = '', voiceFile = null;
+// «Перезаписати» і «Скасувати»: попереднє голосове чи кружечок виймаємо з нового запису (за самим файлом: номери в списку змінюються)
+function takeOut(file) {
+  const i = file ? tray.findIndex(x => x.file === file) : -1; if (i < 0) return false;
+  if (tray[i].url) URL.revokeObjectURL(tray[i].url);
+  tray.splice(i, 1); return true;
+}
+// «Зберегти», а запис голосу чи кружечка ще йде: зупиняємо його й чекаємо, поки файл стане в новий запис
+async function finishRec() {
+  const r = rec || crec; if (!r || r.mr.state === 'inactive') return;
+  await new Promise(done => { r.mr.addEventListener('stop', () => setTimeout(done, 0), { once: true }); setTimeout(done, 3000); try { r.mr.stop(); } catch (e) { done(); } });
+}
 async function toggleRec() {
   if (rec) { rec.mr.stop(); return; }
   if (!navigator.mediaDevices || !window.MediaRecorder) { toast('Запис голосу тут недоступний.'); return; }
@@ -689,20 +709,21 @@ async function toggleRec() {
         if (voicePreviewUrl) URL.revokeObjectURL(voicePreviewUrl);
         voicePreviewUrl = URL.createObjectURL(f);
         const vp = $('#vprev'); vp.src = voicePreviewUrl; vp.hidden = false;
+        takeOut(voiceFile); voiceFile = f;
         addFiles([f], false);
       }
     };
     mr.start();
     rec = { mr, t0: Date.now(), t: setInterval(() => { const x = Math.floor((Date.now() - rec.t0) / 1000); $('#rlab').textContent = `Зупинити ${Math.floor(x / 60)}:${pad(x % 60)}`; }, 500) };
     $('#brec').classList.add('on'); if ($('#bmic')) $('#bmic').classList.add('on'); $('#rlab').textContent = 'Зупинити 0:00';
-  } catch (e) { toast('Немає доступу до мікрофона. Дозволь його в налаштуваннях телефона.'); }
+  } catch (e) { toast('Немає доступу до мікрофона. Дозволь його в налаштуваннях ' + (wide() ? 'браузера.' : 'телефона.')); }
 }
 $('#brec').onclick = toggleRec;
 
 /* ---------- запис відео-кружечка ---------- */
 const CIRCLE_MAX_SEC = 60;
 const CIRCLE_RING_C = 2 * Math.PI * 103;
-let crec = null, circlePreviewUrl = '', circleFacing = 'user', circleFileIdx = -1;
+let crec = null, circlePreviewUrl = '', circleFacing = 'user', circleFile = null;
 
 function setCircleRing(sec) {
   const frac = Math.min(1, Math.max(0, sec / CIRCLE_MAX_SEC));
@@ -735,7 +756,7 @@ function stopCircleRec(discard) {
     if ($('#crec')) $('#crec').classList.remove('on');
     if ($('#ctimer')) $('#ctimer').hidden = false;
     if ($('#circle-box')) $('#circle-box').hidden = true;
-    const panel = $('#composer-sheet') && $('#composer-sheet').querySelector('.comp-panel');
+    const panel = PANEL;
     if (panel) panel.classList.remove('is-recording-circle');
     if (!tray.some(x => x.kind === 'image')) setComposerFull(false);
     setCircleRing(0);
@@ -750,7 +771,7 @@ async function toggleCircleRec() {
   if (!navigator.mediaDevices || !window.MediaRecorder) {
     toast('Запис кружечків тут недоступний.');
     if ($('#circle-box')) $('#circle-box').hidden = true;
-    const panel = $('#composer-sheet') && $('#composer-sheet').querySelector('.comp-panel');
+    const panel = PANEL;
     if (panel) panel.classList.remove('is-recording-circle');
     if (!tray.some(x => x.kind === 'image')) setComposerFull(false);
     return;
@@ -781,16 +802,18 @@ async function toggleCircleRec() {
     try { mr = new MediaRecorder(recStream, opts); }
     catch (e) { mr = new MediaRecorder(recStream, mt ? { mimeType: mt } : undefined); }
     const chunks = [];
+    let me = null;  // саме цей запис: «Скасувати» і «Камера» забувають про нього раніше, ніж він справді зупиниться
     mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
     mr.onstop = () => {
-      const wasDiscard = crec && crec.discard;
-      if (crec) clearInterval(crec.t);
+      clearInterval(me.t);
       chain.close();
       s.getTracks().forEach(x => x.stop());
-      crec = null;
-      if ($('#crec')) $('#crec').classList.remove('on');
-      if ($('#bcircle')) $('#bcircle').classList.remove('on');
-      if (wasDiscard) return;
+      if (crec === me) crec = null;
+      if (!crec) {
+        if ($('#crec')) $('#crec').classList.remove('on');
+        if ($('#bcircle')) $('#bcircle').classList.remove('on');
+      }
+      if (me.discard) return;
 
       $('#crlab').textContent = 'Перезаписати';
       const rawType = mr.mimeType || mt || 'video/mp4';
@@ -798,11 +821,7 @@ async function toggleCircleRec() {
       const ext = type.includes('webm') ? 'webm' : 'mp4';
       if (chunks.length) {
         const f = new File(chunks, `circle_${hms(new Date())}.${ext}`, { type });
-        if (circleFileIdx >= 0 && tray[circleFileIdx]) {
-          if (tray[circleFileIdx].url) URL.revokeObjectURL(tray[circleFileIdx].url);
-          tray.splice(circleFileIdx, 1);
-        }
-        circleFileIdx = tray.length;
+        takeOut(circleFile); circleFile = f;
         addFiles([f], false);
         circlePreviewUrl = URL.createObjectURL(f);
         cv.srcObject = null;
@@ -818,7 +837,7 @@ async function toggleCircleRec() {
       }
     };
 
-    crec = {
+    crec = me = {
       mr,
       stream: s,
       chain,
@@ -838,7 +857,7 @@ async function toggleCircleRec() {
     if ($('#bcircle')) $('#bcircle').classList.add('on');
     $('#crlab').textContent = 'Зупинити 0:00';
   } catch (e) {
-    toast('Немає доступу до камери чи мікрофона. Дозволь їх у налаштуваннях телефона.');
+    toast('Немає доступу до камери чи мікрофона. Дозволь їх у налаштуваннях ' + (wide() ? 'браузера.' : 'телефона.'));
     if ($('#circle-box')) $('#circle-box').hidden = true;
   }
 }
@@ -863,13 +882,8 @@ if ($('#cflip')) $('#cflip').onclick = async () => {
   await toggleCircleRec();
 };
 if ($('#ccancel')) $('#ccancel').onclick = () => {
-  if (circleFileIdx >= 0 && tray[circleFileIdx] && /^circle_/i.test(tray[circleFileIdx].file.name)) {
-    if (tray[circleFileIdx].url) URL.revokeObjectURL(tray[circleFileIdx].url);
-    tray.splice(circleFileIdx, 1);
-    circleFileIdx = -1;
-    drawTray();
-  }
-  stopCircleRec(true);
+  if (takeOut(circleFile)) drawTray();
+  circleFile = null; stopCircleRec(true);
 };
 
 /* ---------- лайтбокс (закриття свайпом у будь-який бік) ---------- */
@@ -942,6 +956,8 @@ async function filePart(it, caption, date, mode, i) {
 // після збереження в інший день, ніж сьогодні, коротко кажемо, куди пішов запис (2.6.0: без питань, просто напис)
 const dayToast = (day, base, plain) => toast(day !== isoDay(new Date()) ? `Додано в ${longDay(day)}.${base ? ' ' + base : ''}` : plain);
 async function save() {
+  if ($('#send').disabled) return;  // уже зберігається
+  if (rec || crec) { $('#send').disabled = true; try { await finishRec(); } finally { $('#send').disabled = false; } }
   const text = $('#txt').value.trim(), files = tray.slice();
   if (!text && !files.length) { toast('Додай текст або файл.'); return; }
   if (($('#day').value || '') > isoDay(new Date())) { toast(FUTURE_MSG); return; }
@@ -974,6 +990,7 @@ function resetComposerState(files) {
   $('#vprev').hidden = true; $('#vprev').removeAttribute('src');
   $('#rlab').textContent = 'Почати запис';
   closeComposer();
+  if (wide()) wide().composed();
 }
 async function saveDrive(text, files) {
   const day = $('#day').value || isoDay(new Date()), type = ptype;
@@ -996,18 +1013,18 @@ async function saveDrive(text, files) {
         }
       }
     }
-    await CLOUD.saveEntry({ date: day, text, files: files.map(x => x.file), type, posters });
+    const made = await CLOUD.saveEntry({ date: day, text, files: files.map(x => x.file), type, posters });
     resetComposerState(files);
     const cs = CLOUD.state();
     if (cs.status === 'signed_out') dayToast(day, 'Поки на пристрої: увійди в Google, щоб надіслати.', 'Збережено на пристрої. Увійди в Google, щоб надіслати.');
-    else if (cs.status === 'expired') dayToast(day, 'Поки на пристрої: Google просить увійти ще раз.', 'Збережено на пристрої. Google просить увійти ще раз.');
+    else if (asksIn(cs)) dayToast(day, 'Поки на пристрої: Google просить увійти ще раз.', 'Збережено на пристрої. Google просить увійти ще раз.');
     else if (!navigator.onLine || !cs.online) dayToast(day, 'Піде в Google Drive, щойно буде мережа.', 'Збережено на пристрої. Піде в Google Drive, щойно буде мережа.');
     else dayToast(day, '', 'Збережено в архів.');
     refreshBanner();
     await render();
     if (cloudViewRef) {
       if (cloudViewRef.invalidate) cloudViewRef.invalidate();
-      cloudViewRef.show();
+      if (wide()) wide().saved(day, made && made[0]).catch(() => {}); else cloudViewRef.show();
     }
     if (cs.status === 'ok' && navigator.onLine && CLOUD.flush) {
       CLOUD.flush().then(() => cloudViewRef && (cloudViewRef.syncQuiet ? cloudViewRef.syncQuiet() : cloudViewRef.refresh())).catch(() => {});
@@ -1132,7 +1149,7 @@ async function render() {
     }
     const x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.setAttribute('aria-label', 'Прибрати');
     x.onclick = async () => {
-      if ((info.kind === 'wait' || info.kind === 'fail' || info.kind === 'sending') && !confirm('Запис ще не надіслано. Видалити його з телефона?')) return;
+      if ((info.kind === 'wait' || info.kind === 'fail' || info.kind === 'sending') && !await sure(wide() ? 'Запис ще не надіслано. Видалити його?' : 'Запис ще не надіслано. Видалити його з телефона?')) return;
       if (isTg) await dbDel(item.raw.id); else await CLOUD.dropOp(item.raw.opid);
       render();
     };
@@ -1155,7 +1172,7 @@ function drawPair() {
   if (token()) {
     box.append(p('Telegram підключено.'));
     box.append(btn('Відключити Telegram', async () => {
-      if (!confirm('Відключити Telegram?')) return;
+      if (!await sure('Відключити Telegram?', 'Відключити')) return;
       try { await fetch(GW + '/auth/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + token() } }); } catch (e) {}
       ls.del('lf_token'); setNet(''); refreshBanner(); drawPair(); render();
     }));
@@ -1220,11 +1237,15 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').then(reg => {
     const look = () => { asked = Date.now(); reg.update().catch(() => {}); };
     setTimeout(look, 5000);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - asked > 36e5) look(); });
+    const hourly = () => { if (!document.hidden && Date.now() - asked > 36e5) look(); };
+    document.addEventListener('visibilitychange', hourly); setInterval(hourly, 6e5);
   }).catch(() => {});
   navigator.serviceWorker.addEventListener('controllerchange', async () => {
     if (!mark || !window.caches || !(await caches.keys()).some(k => /^chapters-m-\d+$/.test(k) && +k.slice(11) > +mark)) return;
-    $('#ver').textContent = `Rozdily · версія ${VERSION}. Новіша вже в телефоні: закрий застосунок повністю й відкрий знову.`;
+    $('#ver').textContent = `Rozdily · версія ${VERSION}. ` + (wide() ? 'Новіша вже готова: онови сторінку.' : 'Новіша вже в телефоні: закрий застосунок повністю й відкрий знову.');
+    // вкладку на комп’ютері не закривають днями. Оновлюємо сторінку самі, поки на неї ніхто не дивиться і на ній нічого не відкрито, не набрано й не грає
+    const turn = () => { if (document.hidden && wide() && wide().rested()) location.reload(); }, soon = () => { if (document.hidden) setTimeout(turn, 30000); };
+    soon(); document.addEventListener('visibilitychange', soon);
   });
 }
 
@@ -1273,7 +1294,7 @@ function drawTip(any) {
   box.hidden = !show;
   if (!show || box.firstChild) return;
   box.append(
-    el('img', { src: 'icons/icon-192.png?v=69', width: '46', height: '46', alt: '' }),
+    el('img', { src: 'icons/icon-192.png?v=70', width: '46', height: '46', alt: '' }),
     el('div', {}, el('b', { text: 'Rozdily завжди під рукою' }), el('p', { text: 'Додай значок на початковий екран, щоб відкривати одним дотиком.' }),
       el('button', { class: 'chip', type: 'button', text: 'Показати як', onclick: addIcon })),
     el('button', { class: 'tip-x', type: 'button', 'aria-label': 'Закрити підказку', text: '✕', onclick: () => { ls.set('lf_tip_icon', 1); drawTip(tipFor); } }));
@@ -1306,9 +1327,12 @@ function initCloud() {
     searchRoot: $('#search-view'),
     openComposer: d => openComposer('note', d),
     onOpenDay: () => showNav('arch'),
-    onTimeline: any => { drawTip(any); if (OPEN) OPEN.ready(); }
+    onTimeline: any => { drawTip(any); if (OPEN) OPEN.ready(); },
+    // те, що потрібно широкому вигляду (wide.js)
+    app: { showNav, openComposer, closeComposer, addFiles, toast, save, tab: () => currentNav, tray: () => tray, setDay: d => { $('#day').value = d; updDayLabel(); }, refresh: () => { updType(); updCompReady(); },
+      stopRec: () => { if (rec) try { rec.mr.stop(); } catch (e) {} if (crec) stopCircleRec(true); } }
   });
-  let prev = '', prevPending = -1, prevRrev = -1;
+  let prev = '', prevAsks = false, prevPending = -1, prevRrev = -1;
   const apply = s => {
     // повторний вхід (сесія Google закінчилась) — не новий: людина лишається там, де була (2.15.0)
     const out = s.status === 'signed_out' || (s.status === 'signing_in' && !CLOUD.hasSession());
@@ -1319,6 +1343,7 @@ function initCloud() {
     if (out && !hello && prev !== s.status) cloudViewRef.drawChapters().catch(() => {});
     if (out) drawTip(false);
     if (OPEN && s.status === 'signed_out' && prev !== 'signed_out' && !CLOUD.hasSession()) OPEN.forget();  // вийшли з Google: своїх фото для анімації в телефоні не лишаємо
+    if (window.CSWide && s.status === 'signed_out' && prev && prev !== 'signed_out') CSWide.forget();  // і зі знімків календаря та «Хронології» в пам’яті браузера
     $('#gate').hidden = !out;
     $('#cbar').hidden = out;
     $('#arch-modes').hidden = out;
@@ -1328,10 +1353,10 @@ function initCloud() {
       if (OPEN) OPEN.soon();
     }
     if (OPEN && s.status === 'ok' && prev !== 'ok') OPEN.own(CLOUD);
-    if (prev !== s.status) { refreshBanner(); ping(); }
-    prev = s.status;
+    if (prev !== s.status || prevAsks !== asksIn(s)) { refreshBanner(); ping(); }
+    prev = s.status; prevAsks = asksIn(s);
     $('#dest').value = ls.get('lf_dest', 'drive');
-    $('#cloudline').textContent = s.status === 'ok' ? (s.email || 'Підключено') : s.status === 'signing_in' ? 'Входимо…' : s.status === 'expired' ? 'Google просить увійти ще раз. Увійди у вкладці «Архів».' : 'Не підключено. Увійди у вкладці «Архів».';
+    $('#cloudline').textContent = s.status === 'ok' ? (s.email || 'Підключено') : s.status === 'signing_in' || s.renewing ? 'Входимо…' : asksIn(s) ? 'Google просить увійти ще раз. Увійди у вкладці «Архів».' : 'Не підключено. Увійди у вкладці «Архів».';
     const q = s.quota;
     if (q && q.limit != null && q.usage != null) {
       $('#quotaline').hidden = false;
@@ -1365,11 +1390,22 @@ function initCloud() {
   $('#sync-top').onclick = doManualSync;
   $('#sync-now').onclick = doManualSync;
   $('#dest').onchange = e => { ls.set('lf_dest', e.target.value); drawPair(); refreshBanner(); ping(); drawTray(); toast(e.target.value === 'drive' ? 'Нові записи йдуть у Google Drive.' : 'Нові записи йдуть у Telegram.'); };
-  $('#crev').onclick = () => { if (confirm('Вийти й відкликати доступ до Google Drive?')) CLOUD.signOut({ revoke: true }); };
+  $('#crev').onclick = async () => { if (await sure('Вийти й відкликати доступ до Google Drive?', 'Вийти')) CLOUD.signOut({ revoke: true }); };
   CLOUD.init().then(apply).catch(() => { try { apply(CLOUD.state()); } catch (e) {} });
   addEventListener('online', () => { CLOUD.setOnline(true); CLOUD.flush(); CLOUD.refresh().then(() => cloudViewRef && (cloudViewRef.syncQuiet ? cloudViewRef.syncQuiet() : cloudViewRef.refresh())).catch(() => {}); });
   addEventListener('offline', () => CLOUD.setOnline(false));
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && CLOUD.isSignedIn()) { CLOUD.flush(); CLOUD.refresh().then(() => cloudViewRef && (cloudViewRef.syncQuiet ? cloudViewRef.syncQuiet() : cloudViewRef.refresh())).catch(() => {}); } });
-  setInterval(() => { if (!document.hidden && CLOUD.isSignedIn()) CLOUD.flush(); }, 30000);
+  // чи не додалося щось на іншому пристрої. Екран при цьому не смикається: змінюється лише те, що справді змінилося
+  let looked = Date.now(), moved = Date.now();
+  const lookNew = () => { looked = Date.now(); return CLOUD.refresh().then(() => cloudViewRef && (cloudViewRef.syncQuiet ? cloudViewRef.syncQuiet() : cloudViewRef.refresh())).catch(() => {}); };
+  document.addEventListener('visibilitychange', async () => { if (!document.hidden) await CLOUD.keep(); if (!document.hidden && CLOUD.isSignedIn()) { CLOUD.flush(); lookNew(); } });
+  for (const t of ['pointermove', 'pointerdown', 'keydown', 'wheel']) addEventListener(t, () => { moved = Date.now(); }, { passive: true });
+  setInterval(async () => {
+    await CLOUD.keep();
+    if (document.hidden || !CLOUD.isSignedIn()) return;
+    CLOUD.flush();
+    // (2.17.0) на комп’ютері сторінка відкрита годинами: дивимось раз на хвилину, а якщо людина відійшла — раз на 5 хвилин.
+    // Одна така перевірка — 6 коротких запитів до Google Drive
+    const now = Date.now(); if (wide() && !CLOUD.state().sending && now - looked > (now - moved < 6e5 ? 55e3 : 29e4)) lookNew();
+  }, 30000);
 }
 if (CLOUD && window.CSAuth && window.CSView) initCloud(); else if (OPEN) OPEN.ready();

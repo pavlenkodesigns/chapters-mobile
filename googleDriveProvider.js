@@ -165,6 +165,7 @@ function create(opts) {
     pc: lsGet(PCKEY) === '1' ? true : lsGet(PCKEY) === '0' ? false : null, pcDrive: lsGet(PDKEY) === '1',
     cleaning: 0,  // скільки надісланих раніше записів ще треба очистити від службових даних (2.13.0)
     sending: null,  // який запис із файлами надсилається просто зараз: { opid, id, sent, total } у байтах (2.13.1)
+    renewing: false,  // вхід закінчився, але саме продовжується сам, без людини: «Увійти» поки не просимо (2.17.0)
     rrev: 0 };  // rrev росте, коли змінився список записів з inbox/ від інших пристроїв: тоді екран оновлюється
   const subs = new Set();
   const snapshot = () => Object.assign({}, st);
@@ -200,12 +201,12 @@ function create(opts) {
     }));
   }
   const redirectUri = () => o.redirectUri || (o.loc.origin + o.loc.pathname.replace(/index\.html$/, ''));
-  function redirectLogin(prompt) {
-    const state = uuid(o.crypto); lsSet('cs_gd_state', state);
+  function authUrl(state, prompt) {
     const p = { client_id: o.clientId, redirect_uri: redirectUri(), response_type: 'token', scope: SCOPE, state, include_granted_scopes: 'true' };
     if (sess.email) p.login_hint = sess.email; if (prompt) p.prompt = prompt;
-    o.loc.assign('https://accounts.google.com/o/oauth2/v2/auth?' + qs(p));
+    return 'https://accounts.google.com/o/oauth2/v2/auth?' + qs(p);
   }
+  function redirectLogin(prompt) { const state = uuid(o.crypto); lsSet('cs_gd_state', state); o.loc.assign(authUrl(state, prompt)); }
   function takeRedirect() {
     const h = String(o.loc.hash || '').replace(/^#/, ''); if (!h) return;
     const p = new URLSearchParams(h); if (!p.has('access_token') && !p.has('error')) return;
@@ -216,36 +217,80 @@ function create(opts) {
     if (!String(p.get('scope') || '').includes('drive.file')) return setErr(new CloudError('scope'));
     setToken({ access_token: p.get('access_token'), expires_in: +p.get('expires_in') || 3600 }, 'redirect');
   }
-  function setToken(r, mode) { sess = Object.assign({}, sess, { token: r.access_token, exp: o.now() + (+r.expires_in || 3600) * 1000, mode: mode || sess.mode || 'popup' }); saveSess(); }
+  function setToken(r, mode) { refused = false; sess = Object.assign({}, sess, { token: r.access_token, exp: o.now() + (+r.expires_in || 3600) * 1000, mode: mode || sess.mode || 'popup' }); saveSess(); }
+
+  /* Продовження входу без вікон і натискань (2.17.0). Ключ Google діє годину. Новий беремо в невидимій рамці: якщо людина в цьому
+     браузері вже входила в Google, він одразу повертає ключ на нашу адресу, а open.js у рамці віддає його сюди. Працює там, де браузер
+     пускає в рамку файли cookie Google (Chrome, Edge та їхня рідня). У Safari і Firefox не пускає, там лишається кнопка «Увійти».
+     Google зважає на login_hint не завжди: якщо в браузері відкрито інший акаунт, він мовчки дає ключ від того. Тому кожен ключ,
+     отриманий без людини, перевіряємо (own): чужий не беремо, інакше записи пішли б у чужий Google Drive */
+  let refused = false;  // Google відповів, що без людини не вийде: до наступного входу більше не питаємо
+  const knownClient = () => !!o.clientId && !/ВСТАВ|YOUR|<.*>/i.test(o.clientId);
+  const canFrame = () => {
+    const nav = root.navigator || {}, ua = nav.userAgentData;
+    return !!(ua && (ua.brands || []).some(b => b.brand === 'Chromium') && !refused && nav.onLine !== false && sess.token && sess.email && o.doc && o.doc.body && knownClient());
+  };
+  const frameToken = () => new Promise((res, rej) => {
+    const f = o.doc.createElement('iframe'), state = uuid(o.crypto);
+    const end = (e, r) => { clearTimeout(t); root.removeEventListener('message', got); f.remove(); if (e) rej(e); else res(r); };
+    const got = m => {
+      if (m.source !== f.contentWindow || m.origin !== o.loc.origin || !m.data || typeof m.data.gd !== 'string') return;
+      const p = new URLSearchParams(m.data.gd); if (p.get('state') !== state) return;
+      if (!p.get('access_token')) { refused = true; return end(new CloudError('auth')); }
+      if (!String(p.get('scope') || '').includes('drive.file')) return end(new CloudError('scope'));
+      end(null, { access_token: p.get('access_token'), expires_in: p.get('expires_in') });
+    };
+    const t = setTimeout(() => end(new CloudError('closed')), 8000);
+    root.addEventListener('message', got);
+    f.hidden = true; f.tabIndex = -1; f.setAttribute('aria-hidden', 'true'); f.src = authUrl(state, 'none'); o.doc.body.append(f);
+  });
+  const popupToken = () => Promise.race([gisToken('none'), sleep(5000).then(() => { throw new CloudError('closed'); })]);
+  async function own(r) {
+    if (!sess.email) return r;
+    const j = await (await o.fetch(`${API}/about?` + qs({ fields: 'user(emailAddress)' }), { headers: { Authorization: 'Bearer ' + r.access_token } })).json();
+    const who = j && j.user && j.user.emailAddress;
+    if (!who || String(who).toLowerCase() !== String(sess.email).toLowerCase()) { if (who) refused = true; throw new CloudError('auth'); }
+    return r;
+  }
 
   let tokenP = null, lastSilent = 0;
-  async function ensureToken() {
-    if (sess.token && sess.exp - o.now() > 120000) return sess.token;
+  async function ensureToken(ahead) {
+    if (sess.token && sess.exp - o.now() > (ahead || 120000)) return sess.token;
     if (!sess.token) throw new CloudError('auth');
     if (tokenP) return tokenP;
     tokenP = (async () => {
-      const visible = !o.doc || !o.doc.hidden;
-      if (visible && o.now() - lastSilent > 60000 && o.clientId && !/ВСТАВ|YOUR|<.*>/i.test(o.clientId)) {
-        lastSilent = o.now();  // тиха спроба без вікон (prompt: 'none'); якщо не вдасться — покажемо штатний банер
-        try {
-          const r = await Promise.race([
-            gisToken('none'),
-            sleep(5000).then(() => { throw new CloudError('closed'); })
-          ]);
-          setToken(r, sess.mode || 'popup');
-          set({ status: 'ok', error: null });
-          return sess.token;
-        } catch (e) {}
+      const frame = canFrame(), visible = !o.doc || !o.doc.hidden;
+      if ((frame || visible) && o.now() - lastSilent > 60000 && knownClient()) {
+        lastSilent = o.now();  // тихі спроби, без людини (prompt: 'none'): рамка, потім віконце; якщо не вдасться — покажемо штатний банер
+        for (const way of [frame && frameToken, visible && !ahead && popupToken]) {
+          if (!way || !sess.token) continue;
+          try {
+            const r = await own(await way());
+            if (!sess.token) break;  // поки чекали, людина вийшла
+            setToken(r, sess.mode || 'popup');
+            set({ status: 'ok', error: null, renewing: false });
+            return sess.token;
+          } catch (e) {}
+        }
       }
-      set({ status: 'expired', error: { code: 'auth', msg: MSG.auth } });
+      if (sessionStatus() === 'ok') return sess.token;  // новий узяти не вдалося, але й старий ще діє
+      set(sess.token ? { status: 'expired', error: { code: 'auth', msg: MSG.auth }, renewing: false } : { renewing: false });
       throw new CloudError('auth');
     })().finally(() => { tokenP = null; });
     return tokenP;
   }
 
+  // Вкладку на комп’ютері тримають відкритою днями. Поки вона відкрита, ключ міняємо завчасно, за 5 хвилин до кінця: тоді ніщо в
+  // застосунку не чекає на вхід. Комп’ютер прокинувся або вкладка довго була схована — міняємо одразу. Де рамка не працює, нічого не робимо
+  async function keep() {
+    if (!canFrame() || sess.exp - o.now() > 300000) return;
+    const asked = st.status === 'expired';
+    try { await ensureToken(300000); if (asked && st.status === 'ok') await afterAuth(); } catch (e) {}
+  }
+
   async function signIn(a) {
     a = a || {};
-    if (!o.clientId || /ВСТАВ|YOUR|<.*>/i.test(o.clientId)) { const e = new CloudError('config'); setErr(e); throw e; }
+    if (!knownClient()) { const e = new CloudError('config'); setErr(e); throw e; }
     set({ status: 'signing_in', error: null });
     try {
       if (a.mode === 'redirect') { redirectLogin(a.prompt); return; }
@@ -1231,6 +1276,7 @@ function create(opts) {
   function flush() {
     if (flushing) return flushing;
     flushing = (async () => {
+      await keep();
       while (sessionStatus() === 'ok') {
         const q = (await allOps()).filter(x => x.state === 'queued');
         if (!q.length) break;
@@ -1470,21 +1516,19 @@ function create(opts) {
   async function init() {
     try { dirs = (await kvGet('dirs')) || {}; } catch (e) {}
     takeRedirect();
-    set({ status: sessionStatus(), email: sess.email || '' });
+    set({ status: sessionStatus(), email: sess.email || '', renewing: sessionStatus() === 'expired' && canFrame() });
     const ops = await allOps().catch(() => []), ids = new Set(ops.filter(x => !x.sentAt).map(x => x.opid));
     for (const x of ops) if (x.state === 'sending') { x.state = 'queued'; await saveUp(x).catch(() => {}); }  // застосунок закрили посеред відправки: продовжимо
     for (const id of Object.keys((await kvGet('up').catch(() => null)) || {})) if (!ids.has(id)) await setUp(id, null).catch(() => {});
     await countOps().catch(() => {});
-    if (o.clientId && !/ВСТАВ|YOUR|<.*>/i.test(o.clientId)) loadGis().catch(() => {});  // вхід у вікні має стартувати прямо з натискання, тож скрипт Google вантажимо заздалегідь
+    if (knownClient()) loadGis().catch(() => {});  // вхід у вікні має стартувати прямо з натискання, тож скрипт Google вантажимо заздалегідь
     if (st.status === 'ok') afterAuth().catch(() => {});
-    else if (st.status === 'expired' && o.clientId && !/ВСТАВ|YOUR|<.*>/i.test(o.clientId)) {
-      ensureToken().then(() => afterAuth()).catch(() => {});
-    }
+    else if (st.status === 'expired' && knownClient()) ensureToken().then(() => afterAuth()).catch(() => {});
     return snapshot();
   }
 
   return {
-    init, signIn, resume, signOut, refresh, flush, retryFailed, retryOp, dropOp, getQuota: () => st.quota, refreshQuota, MAX_FILE,
+    init, signIn, resume, signOut, keep, refresh, flush, retryFailed, retryOp, dropOp, getQuota: () => st.quota, refreshQuota, MAX_FILE,
     getDay, listMonth, listDates, search, searchArchive, listChapters, listLocalChapters, getChapterBuilds, saveLocalChapter, deleteLocalChapter, syncChapters: syncChaptersToDrive, getMedia, processedMedia, nearFile: id => near.get(id) || null, dropNear: id => { near.delete(id); }, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps, slimSent, cleanSent,
     linkFiles, linkAccess, putLink, putCard, dropCards, dropLink, getLinks, setLink, pcLinkFiles,
     // розділи, видалені на ПК чи на цьому телефоні (посилання на них треба закрити)

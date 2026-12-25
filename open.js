@@ -19,7 +19,13 @@ const path = u => { u = clamp(u) * 240; const i = Math.min(u | 0, 239); return l
 const STEP = (() => { const a = [0]; for (let j = 1; j < N; j++) { const r = N - j; a.push(a[j - 1] + (r < 8 ? 3.2 - r * .3 : 1)); } return a.map(x => x / a[N - 1]); })();
 // куди дивиться камера: від середини екрана до місця верхнього фото
 const eye = (u, p) => { const k = smooth(seg(u, .04, .7)); return [lerp(p.W / 2, p.X, k), lerp(p.H / 2, p.Y, k)]; };
-if (typeof document === 'undefined') worker(); else page();
+/* Продовження входу (2.17.0, googleDriveProvider.js, frameToken): у невидиму рамку Google повернув новий ключ. Віддаємо його сторінці,
+   яка просила (лише своїй адресі), а сам застосунок у рамці не запускаємо */
+function handed() {
+  if (window.parent === window || !/[#&]state=/.test(location.hash)) return false;
+  window.parent.postMessage({ gd: location.hash.slice(1) }, location.origin); window.stop(); return true;
+}
+if (typeof document === 'undefined') worker(); else if (!handed()) page();
 
 /* ================= окремий потік: тунель і лист зі своїх фото ================= */
 function worker() {
@@ -214,6 +220,9 @@ function page() {
   /* --- на що приземляємось: знак на екрані входу, фото (чи картка) верхнього запису, картка-зразок порожньої «Хронології» --- */
   function find() {
     const shown = e => e && e.getClientRects().length > 0 ? e : null, logo = shown($('#gate .hello-logo')); if (logo) return { kind: 'gate', el: logo, img: logo };
+    // широке вікно комп’ютера (2.17.0, wide.js): верхній запис його стрічки
+    const day_ = shown($('#w-feed .w-b:not([hidden]) .w-day')); if (day_) { const el = day_.querySelector('.w-stuff .w-shot, .w-stuff .w-pill, .w-stuff .w-word, .w-stuff > *'), img = el && el.querySelector('img'); return Object.assign({ head: day_.querySelector('.w-date .to'), early: [], top: day_.parentNode.dataset.d }, img ? { kind: 'photo', el, img } : { kind: 'card', el }); }
+    const none = shown($('#w-feed .ghost')); if (none) return { kind: 'empty', el: none };
     const sec = shown($('#timeline .tl-day')); if (!sec) { const g = shown($('#timeline .ghost')); return g ? { kind: 'empty', el: g } : { kind: 'page' }; }
     const card = sec.querySelector('.cen'), head = sec.querySelector('.tl-dh'), box = card && card.querySelector('.cbody > .cm:first-child, .cbody > .ccar:first-child'), img = box && box.querySelector('img');
     const early = [...doc.querySelectorAll('#timeline > .tl-year, #timeline > .tl-month')].filter(e => e.compareDocumentPosition(sec) & 4);  // рік і місяць над першим днем
