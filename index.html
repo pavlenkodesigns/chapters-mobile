@@ -1,7 +1,8 @@
 <!doctype html>
-<html lang="uk">
+<html lang="uk" class="fly">
 <head>
 <meta charset="utf-8">
+<meta name="color-scheme" content="dark">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https://*.workers.dev https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com/gsi/; frame-src 'self' https://accounts.google.com/gsi/; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="theme-color" content="#0b0b0d">
@@ -10,12 +11,29 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Rozdily">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=68">
-<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png?v=68">
-<link rel="stylesheet" href="styles.css?v=68">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=69">
+<!-- заставка iPhone: темне тло й буква R, поки сторінка не намальована (tests/tools/make_splash.js) -->
+<link rel="apple-touch-startup-image" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2)" href="icons/start-375x667@2.png">
+<link rel="apple-touch-startup-image" media="(device-width: 414px) and (device-height: 736px) and (-webkit-device-pixel-ratio: 3)" href="icons/start-414x736@3.png">
+<link rel="apple-touch-startup-image" media="(device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3)" href="icons/start-375x812@3.png">
+<link rel="apple-touch-startup-image" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2)" href="icons/start-414x896@2.png">
+<link rel="apple-touch-startup-image" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 3)" href="icons/start-414x896@3.png">
+<link rel="apple-touch-startup-image" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3)" href="icons/start-390x844@3.png">
+<link rel="apple-touch-startup-image" media="(device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3)" href="icons/start-428x926@3.png">
+<link rel="apple-touch-startup-image" media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3)" href="icons/start-393x852@3.png">
+<link rel="apple-touch-startup-image" media="(device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3)" href="icons/start-430x932@3.png">
+<link rel="apple-touch-startup-image" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3)" href="icons/start-402x874@3.png">
+<link rel="apple-touch-startup-image" media="(device-width: 420px) and (device-height: 912px) and (-webkit-device-pixel-ratio: 3)" href="icons/start-420x912@3.png">
+<link rel="apple-touch-startup-image" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3)" href="icons/start-440x956@3.png">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png?v=69">
+<link rel="stylesheet" href="styles.css?v=69">
 <title>Rozdily</title>
 </head>
 <body>
+<!-- анімація відкриття (2.16.0, open.js): темне тло й буква R з першої миті, далі політ крізь дні -->
+<div id="fly-bg" aria-hidden="true"></div>
+<img id="fly-r" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60.5' height='88' viewBox='0 0 68.8 100'%3E%3Cpath d='M9.8 90.2V9.8H35.1a22.1 22.1 0 0 1 0 44.2H9.8M32.83 56.16 59 90.2' fill='none' stroke='%23f5f5f7' stroke-width='19.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" width="60.5" height="88" alt="">
+<script src="open.js?v=69"></script>
 <header id="top">
   <h1 id="page-title">Rozdily</h1>
   <div class="top-actions">
@@ -312,11 +330,11 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="config.js"></script>
-<script src="clean-media.js?v=68"></script>
-<script src="googleDriveProvider.js?v=68"></script>
-<script src="auth.js?v=68"></script>
-<script src="preview-card.js?v=68"></script>
-<script src="cloudview.js?v=68"></script>
-<script src="app.js?v=68"></script>
+<script src="clean-media.js?v=69"></script>
+<script src="googleDriveProvider.js?v=69"></script>
+<script src="auth.js?v=69"></script>
+<script src="preview-card.js?v=69"></script>
+<script src="cloudview.js?v=69"></script>
+<script src="app.js?v=69"></script>
 </body>
 </html>

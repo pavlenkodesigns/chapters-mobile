@@ -825,7 +825,7 @@ function mount(a) {
     if (y !== tlLastY) { frag.append(h('div', { class: 'tl-year', text: String(y) })); tlLastY = y; tlLastM = null; }
     if (m !== tlLastM) { frag.append(h('div', { class: 'tl-month', text: MN[m - 1] })); tlLastM = m; }
     const dt = new Date(dateStr + 'T12:00');
-    const dayBox = h('section', { class: 'tl-day' },
+    const dayBox = h('section', { class: 'tl-day', 'data-day': dateStr },
       h('div', { class: 'tl-dh' },
         h('button', {
           class: 'tl-date-btn',
@@ -980,6 +980,7 @@ function mount(a) {
       const firstDocs = await Promise.all(firstSlice.map(item => cloud.getDay(item.date, { force: !!force }).catch(() => ({ date: item.date, entries: [] }))));
       // поки чекали на дані, Хронологію почали перемальовувати повністю: вона й покаже свіже
       if (gen !== tlGen || tlDrawing) return;
+      if (window.CSOpen) { await window.CSOpen.done; if (gen !== tlGen || tlDrawing) return; }  // анімація відкриття ще летить до верхнього запису: хай спершу стане на місце (2.16.0)
       const newSig = snapSig(freshDates, firstDocs);
       const mapped = firstDocs.map((d, idx) => ({ date: firstSlice[idx].date, entries: d.entries || [] }));
       saveTlSnap(freshDates, mapped);
@@ -1309,7 +1310,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '68';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '69';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))

@@ -3639,3 +3639,32 @@ body.sheet-open {
 @media (hover: hover) and (pointer: fine) {
   .ccar-btn { display: block; }
 }
+
+/* ---------- Анімація відкриття (2.16.0, open.js) ----------
+   Шари знизу вгору: сторінка → темне тло (9) → верхнє фото, що стає на місце (теж 9, але далі в розмітці) → шапка, меню, «+» (10–16)
+   → тунель із фото (70) → дата (71) → буква R (72) */
+#fly-bg, #fly-r { display: none; }
+.fly #fly-bg, .fly #fly-r { display: block; }
+#fly-bg { position: fixed; inset: 0 0 -90px; z-index: 9; background: var(--bg); will-change: opacity; }
+#fly-r { position: fixed; left: 50%; top: 50%; z-index: 72; width: 60.5px; height: 88px; margin: -44px 0 0 -29.4px; pointer-events: none; will-change: transform, opacity; }
+#fly-sky { position: fixed; left: 0; top: 0; z-index: 70; touch-action: none; }
+#fly-day { position: fixed; left: 0; right: 0; top: 0; z-index: 71; height: calc(106 * var(--u, 1px)); text-align: center; color: #fff; transform-origin: 50% 100%; opacity: 0; pointer-events: none; will-change: transform, opacity; }
+#fly-day::before { content: ""; position: absolute; z-index: -1; left: 50%; top: 50%; width: calc(330 * var(--u, 1px)); height: calc(206 * var(--u, 1px)); transform: translate(-50%, -50%); background: radial-gradient(closest-side, rgba(6, 6, 8, 0.76), rgba(6, 6, 8, 0.5) 52%, rgba(6, 6, 8, 0)); }
+#fly-day b { display: block; height: calc(76 * var(--u, 1px)); font-size: calc(94 * var(--u, 1px)); font-weight: 200; line-height: calc(76 * var(--u, 1px)); letter-spacing: -0.045em; font-variant-numeric: tabular-nums; }
+#fly-day span { display: block; font-size: calc(22 * var(--u, 1px)); font-weight: 600; line-height: calc(30 * var(--u, 1px)); }
+/* шапка й меню: до польоту сховані, у польоті без «скла» (розмиття тла дороге для відеокарти), після нього «скло» повертається плавно */
+.fly #top, .fly #bottom-nav, .fly .fab { visibility: hidden; }
+.fly-go #top, .fly-go #bottom-nav, .fly-go .fab { visibility: visible; }
+.fly #top, .fly #bottom-nav { -webkit-backdrop-filter: none; backdrop-filter: none; }
+.fly #top { background: rgba(11, 11, 13, 0.94); }
+.fly #bottom-nav { background: rgba(24, 24, 28, 0.95); }
+.flown #top, .flown #bottom-nav { transition: background-color 0.35s; }
+.fly-to { position: relative; z-index: 9; will-change: transform, opacity; }
+.fly .vplay { visibility: hidden; }
+.flown .vplay { animation: fly-in 0.22s ease-out both; }
+@keyframes fly-in { from { opacity: 0; } }
+/* запобіжник: якщо open.js не завантажився чи впав, за 7 секунд сторінка відкриється сама */
+.fly #fly-bg, .fly #fly-r { animation: fly-gone 0s linear 7s forwards; }
+.fly #top, .fly #bottom-nav, .fly .fab { animation: fly-back 0s linear 7s forwards; }
+@keyframes fly-gone { to { visibility: hidden; } }
+@keyframes fly-back { to { visibility: visible; } }

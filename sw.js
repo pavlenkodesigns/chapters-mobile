@@ -1,78 +1,81 @@
-const V = 'chapters-m-68';
+// Rozdily: застосунок відкривається з пам’яті телефона, не чекаючи інтернету (2.16.0).
+// Файли однієї версії лежать в одній коробці V, тому старі з новими не змішуються.
+// Нова версія тихо завантажується, поки застосунок відкритий, і з’являється після наступного відкриття.
+const V = 'chapters-m-69', Q = '?v=' + V.slice(11);
 
-const CORE_SHELL = [
+// без цих файлів застосунок не працює: або складаємо всі разом, або лишаємося на попередній версії
+const SHELL = [
   './',
-  './index.html',
-  './styles.css',
   './config.js',
-  './clean-media.js',
-  './googleDriveProvider.js',
-  './auth.js',
-  './preview-card.js',
-  './cloudview.js',
-  './app.js',
-  './chapter-view.html',
-  './chapter-page.css',
-  './chapter-page.js',
-  './manifest.webmanifest'
+  ...['styles.css', 'open.js', 'clean-media.js', 'googleDriveProvider.js', 'auth.js', 'preview-card.js', 'cloudview.js', 'app.js',
+    'chapter-view.html', 'chapter-page.css', 'chapter-page.js'].map((f) => './' + f + Q)
 ];
-
-const OPT_SHELL = [
-  './icons/apple-touch-icon.png',
-  './icons/favicon-32.png',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
+const EXTRA = [
+  './manifest.webmanifest',
+  './icons/icon-192.png' + Q,
+  './icons/apple-touch-icon.png' + Q,
+  './icons/favicon-32.png' + Q,
   './start-sample.jpg'
 ];
+const PHOTOS = './fly-days-1.webp';  // готові фото для анімації відкриття: великий файл, тож зі старої коробки переносимо, а не качаємо знову
+
+// сайт мовчить 20 секунд — вважаємо, що інтернету немає: завислий запит не дав би увімкнутися новій версії
+async function net(what) {
+  const stop = new AbortController(), t = setTimeout(() => stop.abort(), 20000);
+  try { return await fetch(what, { cache: 'no-cache', signal: stop.signal }); } finally { clearTimeout(t); }
+}
+
+async function fill() {
+  const box = await caches.open(V);
+  const got = await Promise.all(SHELL.map(async (f) => {
+    const r = await net(f);
+    if (!r.ok) throw new Error(f + ' ' + r.status);
+    return [f, r];
+  }));
+  // сайт ще роздає сторінку іншої версії: нічого не складаємо, спробуємо наступного разу
+  if (!(await got[0][1].clone().text()).includes('app.js' + Q)) throw new Error('інша версія');
+  await Promise.all(got.map(([f, r]) => box.put(f, r)));
+  await Promise.allSettled([
+    ...EXTRA.map(async (f) => { const r = await net(f); if (r.ok) await box.put(f, r); }),
+    (async () => { const r = (await caches.match(PHOTOS)) || (await fetch(PHOTOS)); if (r.ok) await box.put(PHOTOS, r); })()
+  ]);
+}
 
 self.addEventListener('install', (event) => {
-  event.waitUntil((async () => {
-    const cache = await caches.open(V);
-    await cache.addAll(CORE_SHELL);
-    await Promise.allSettled(
-      OPT_SHELL.map((url) =>
-        fetch(url, { cache: 'no-cache' }).then((res) => {
-          if (res.ok) return cache.put(url, res);
-        })
-      )
-    );
-    await self.skipWaiting();
-  })());
+  event.waitUntil(fill().then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(
-      keys.filter((k) => k !== V).map((k) => caches.delete(k))
-    );
+    await Promise.all(keys.filter((k) => k.startsWith('chapters-m-') && k !== V).map((k) => caches.delete(k)));
     await self.clients.claim();
   })());
 });
 
+let refill = null;
 self.addEventListener('fetch', (event) => {
-  const req = event.request;
-  if (req.method !== 'GET') return;
-
-  const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return;
+  const req = event.request, url = new URL(req.url), root = new URL('./', self.location.href).pathname;
+  if (req.method !== 'GET' || url.origin !== self.location.origin) return;
+  const home = req.mode === 'navigate' && (url.pathname === root || url.pathname === root + 'index.html');
 
   event.respondWith((async () => {
-    const cache = await caches.open(V);
+    let box = null;
     try {
-      const fresh = await fetch(req, { cache: 'no-cache' });
-      if (fresh && fresh.ok) {
-        cache.put(req, fresh.clone());
-      }
+      box = await caches.open(V);
+      const hit = await box.match(home ? './' : req);  // свої файли впізнаємо разом із позначкою ?v=
+      if (hit) return hit;
+    } catch {}
+    // решта (політика, перевірка зв’язку, розділ за посиланням) і все, чого в коробці немає, — з інтернету
+    try {
+      const fresh = await net(req);
+      // телефон почистив свою пам’ять: складаємо коробку знову
+      if (home && fresh.ok && !refill) refill = fill().catch(() => {}).then(() => { refill = null; });
       return fresh;
     } catch {
-      const cached = await cache.match(req, { ignoreSearch: true });
-      if (cached) return cached;
-      if (req.mode === 'navigate') {
-        const fallback = await cache.match('./index.html');
-        if (fallback) return fallback;
-      }
-      return Response.error();
+      const old = box && ((await box.match(req, { ignoreSearch: true })) || (req.mode === 'navigate' && (await box.match('./'))));
+      return old || Response.error();
     }
   })());
+  if (home) event.waitUntil((async () => { await new Promise((r) => setTimeout(r, 1500)); await refill; })());
 });

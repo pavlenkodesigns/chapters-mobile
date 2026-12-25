@@ -1,6 +1,6 @@
 'use strict';
 /* Rozdily (мобільний; до 24.12.2026 — Chapters): повноцінний клієнт архіву + надійна черга відправки (Google Drive та Telegram). */
-const VERSION = '2.15.0';
+const VERSION = '2.16.0';
 const CFG = window.CHAPTERS_CONFIG || {};
 const GW = String(CFG.gateway || '').replace(/\/+$/, '');
 const TG_MAX_FILE = 50 * 1024 * 1024;
@@ -1190,6 +1190,13 @@ function pmHint() { $('#pmhint').textContent = $('#pmode').value === 'original' 
 $('#pmode').value = ls.get('lf_pmode', 'original'); pmHint();
 $('#pmode').onchange = e => { ls.set('lf_pmode', e.target.value); pmHint(); drawTray(); };
 $('#ver').textContent = 'Rozdily · версія ' + VERSION;
+// дотик до номера версії показує, як минуло останнє відкриття: так видно, чи встигає телефон за анімацією (2.16.0)
+$('#ver').onclick = () => {
+  const r = window.CSOpen && window.CSOpen.report(); if (!r || !r.how) return;
+  const s = ms => (ms / 1000).toFixed(2).replace('.', ',') + ' с';
+  toast('Останнє відкриття: ' + [{ fly: 'політ', soft: 'без польоту', calm: 'без руху', quiet: 'одразу' }[r.how], r.wait && 'старт ' + s(r.wait), r.page && 'сторінка ' + s(r.page), r.gpu && 'відеокарта ' + s(r.gpu),
+    r.frames && `кадрів ${r.frames}, повільних ${r.slow || 0}`, r.own && 'своїх фото ' + r.own, r.why].filter(Boolean).join(' · '));
+};
 
 /* ---------- запуск ---------- */
 const today = isoDay(new Date()); $('#day').value = today; $('#day').max = today; updDayLabel();
@@ -1207,7 +1214,19 @@ addEventListener('online', () => { ping(); flush(); render(); });
 addEventListener('offline', () => { ping(); render(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { ping(); flush(); } });
 setInterval(() => { if (!document.hidden) flush(); }, 30000);
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+// застосунок відкривається з пам’яті телефона, а нова версія тихо завантажується під час роботи й з’являється після наступного відкриття (2.16.0)
+if ('serviceWorker' in navigator) {
+  const mark = (/[?&]v=(\d+)/.exec((document.currentScript || {}).src) || [])[1]; let asked = Date.now();
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    const look = () => { asked = Date.now(); reg.update().catch(() => {}); };
+    setTimeout(look, 5000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - asked > 36e5) look(); });
+  }).catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', async () => {
+    if (!mark || !window.caches || !(await caches.keys()).some(k => /^chapters-m-\d+$/.test(k) && +k.slice(11) > +mark)) return;
+    $('#ver').textContent = `Rozdily · версія ${VERSION}. Новіша вже в телефоні: закрий застосунок повністю й відкрий знову.`;
+  });
+}
 
 /* ---------- допомога: значок на початковому екрані, як зібрати розділ, написати нам (2.15.0) ---------- */
 function el(tag, props, ...kids) {
@@ -1254,7 +1273,7 @@ function drawTip(any) {
   box.hidden = !show;
   if (!show || box.firstChild) return;
   box.append(
-    el('img', { src: 'icons/icon-192.png?v=68', width: '46', height: '46', alt: '' }),
+    el('img', { src: 'icons/icon-192.png?v=69', width: '46', height: '46', alt: '' }),
     el('div', {}, el('b', { text: 'Rozdily завжди під рукою' }), el('p', { text: 'Додай значок на початковий екран, щоб відкривати одним дотиком.' }),
       el('button', { class: 'chip', type: 'button', text: 'Показати як', onclick: addIcon })),
     el('button', { class: 'tip-x', type: 'button', 'aria-label': 'Закрити підказку', text: '✕', onclick: () => { ls.set('lf_tip_icon', 1); drawTip(tipFor); } }));
@@ -1271,6 +1290,8 @@ if (CFG.support) {  // куди пише людина: пошта (mailto:…) �
 
 /* ---------- Google Drive і головні екрани ---------- */
 let cloudViewRef = null;
+const OPEN = window.CSOpen || null;  // анімація відкриття (open.js)
+if (!OPEN) document.documentElement.classList.remove('fly');
 function initCloud() {
   $('#cloudset').hidden = false;
   $('#dest-wrap').hidden = false;
@@ -1285,7 +1306,7 @@ function initCloud() {
     searchRoot: $('#search-view'),
     openComposer: d => openComposer('note', d),
     onOpenDay: () => showNav('arch'),
-    onTimeline: any => drawTip(any)
+    onTimeline: any => { drawTip(any); if (OPEN) OPEN.ready(); }
   });
   let prev = '', prevPending = -1, prevRrev = -1;
   const apply = s => {
@@ -1297,13 +1318,16 @@ function initCloud() {
     document.body.classList.toggle('hello', hello);
     if (out && !hello && prev !== s.status) cloudViewRef.drawChapters().catch(() => {});
     if (out) drawTip(false);
+    if (OPEN && s.status === 'signed_out' && prev !== 'signed_out' && !CLOUD.hasSession()) OPEN.forget();  // вийшли з Google: своїх фото для анімації в телефоні не лишаємо
     $('#gate').hidden = !out;
     $('#cbar').hidden = out;
     $('#arch-modes').hidden = out;
     if (out) { $('#timeline').hidden = true; $('#archive').hidden = true; }
     if (!out && (prev === '' || prev === 'signed_out' || prev === 'signing_in')) {
       cloudViewRef.show();
+      if (OPEN) OPEN.soon();
     }
+    if (OPEN && s.status === 'ok' && prev !== 'ok') OPEN.own(CLOUD);
     if (prev !== s.status) { refreshBanner(); ping(); }
     prev = s.status;
     $('#dest').value = ls.get('lf_dest', 'drive');
@@ -1324,6 +1348,7 @@ function initCloud() {
     if (((prevPending !== -1 && prevPending !== s.pending) || (prevRrev !== -1 && prevRrev !== s.rrev)) && cloudViewRef) (cloudViewRef.syncQuiet ? cloudViewRef.syncQuiet() : cloudViewRef.refresh());
     prevPending = s.pending; prevRrev = s.rrev || 0;
     render();
+    if (OPEN && out) OPEN.ready();  // екран входу вже на місці: анімація відкриття може приземлятися
   };
   CLOUD.onChange(apply);
   if (!CLOUD.hasSession() && !/access_token=/.test(location.hash)) apply(CLOUD.state());  // нова людина одразу бачить екран входу
@@ -1347,4 +1372,4 @@ function initCloud() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden && CLOUD.isSignedIn()) { CLOUD.flush(); CLOUD.refresh().then(() => cloudViewRef && (cloudViewRef.syncQuiet ? cloudViewRef.syncQuiet() : cloudViewRef.refresh())).catch(() => {}); } });
   setInterval(() => { if (!document.hidden && CLOUD.isSignedIn()) CLOUD.flush(); }, 30000);
 }
-if (CLOUD && window.CSAuth && window.CSView) initCloud();
+if (CLOUD && window.CSAuth && window.CSView) initCloud(); else if (OPEN) OPEN.ready();
