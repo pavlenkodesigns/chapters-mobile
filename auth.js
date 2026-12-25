@@ -21,6 +21,7 @@ function gLogo() {
   return s;
 }
 const hm = t => t ? new Date(t).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' }) : '';
+const mb = b => (b / 1e6 < 10 ? (b / 1e6).toFixed(1).replace('.', ',') : Math.round(b / 1e6));  // мегабайти для рядка «Надсилаю»
 
 function mount(a) {
   const cloud = a.cloud, cfgOk = !!(window.CHAPTERS_CONFIG && window.CHAPTERS_CONFIG.googleClientId && !/ВСТАВ|YOUR|</i.test(window.CHAPTERS_CONFIG.googleClientId));
@@ -48,7 +49,14 @@ function mount(a) {
     if (!s.online) b.append(h('div', { class: 'bmsg' }, h('span', { text: 'Немає зв’язку, показую збережене.' })));
     else if (s.folder === 'missing') b.append(h('div', { class: 'bmsg', role: 'alert' }, h('span', { text: 'Папку Rozdily у Google Drive не знайдено.' })));
     else if (s.error && s.status === 'ok' && s.error.code !== 'offline') b.append(h('div', { class: 'bmsg', role: 'alert' }, h('span', { text: s.error.msg })));
-    if (s.pending) b.append(h('div', { class: 'bmsg' }, h('span', { text: `У черзі: ${s.pending}` }), s.online && s.status === 'ok' ? h('button', { class: 'link', type: 'button', text: 'Надіслати зараз', onclick: () => cloud.flush() }) : null));
+    // великі файли йдуть хвилинами: показуємо, скільки вже в Google Drive (2.13.1). На iPhone у фоні відправка стає на паузу
+    const q = s.sending && s.sending.total > 4e6 ? s.sending : null;
+    if (q) {
+      const p = Math.floor(q.sent / q.total * 100);
+      b.append(h('div', { class: 'bmsg bsend' }, h('span', { text: `Надсилаю в Google Drive: ${p}%` }), h('span', { class: 'bnum', text: `${mb(q.sent)} з ${mb(q.total)} МБ` }),
+        h('progress', { class: 'bprog', max: '100', value: String(p), 'aria-label': 'Надіслано' }),
+        h('span', { class: 'bhint', text: 'Не закривайте й не згортайте Rozdily, поки не буде 100%.' + (s.pending > 1 ? ` У\u00a0черзі\u00a0ще:\u00a0${s.pending - 1}.` : '') })));
+    } else if (s.pending) b.append(h('div', { class: 'bmsg' }, h('span', { text: `У черзі: ${s.pending}` }), s.online && s.status === 'ok' ? h('button', { class: 'link', type: 'button', text: 'Надіслати зараз', onclick: () => cloud.flush() }) : null));
     if (s.failed) b.append(h('div', { class: 'bmsg', role: 'alert' }, h('span', { text: `Не вдалося надіслати: ${s.failed}` }), h('button', { class: 'link', type: 'button', text: 'Повторити', onclick: () => cloud.retryFailed() })));
   }
 

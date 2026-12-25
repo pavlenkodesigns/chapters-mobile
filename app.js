@@ -1,6 +1,6 @@
 'use strict';
 /* Rozdily (мобільний; до 24.12.2026 — Chapters): повноцінний клієнт архіву + надійна черга відправки (Google Drive та Telegram). */
-const VERSION = '2.13.0';
+const VERSION = '2.13.1';
 const CFG = window.CHAPTERS_CONFIG || {};
 const GW = String(CFG.gateway || '').replace(/\/+$/, '');
 const TG_MAX_FILE = 50 * 1024 * 1024;
@@ -1081,7 +1081,10 @@ function tgStatus(e) {
   return { icon: '✓', text: 'Успішно збережено в Telegram', kind: 'done' };
 }
 function driveStatus(x) {
-  if (x.state === 'sending') return { icon: '↻', text: 'Надсилається…', kind: 'sending' };
+  if (x.state === 'sending') {
+    const q = CLOUD ? CLOUD.state().sending : null, p = q && q.opid === x.opid && q.total > 4e6 ? ` ${Math.floor(q.sent / q.total * 100)}%` : '';  // (2.13.1)
+    return { icon: '↻', text: 'Надсилається…' + p, kind: 'sending' };
+  }
   if (x.state === 'failed') return { icon: '⚠️', text: 'Помилка відправки', kind: 'fail' };
   if (x.state === 'queued') {
     const cs = CLOUD ? CLOUD.state() : { status: 'signed_out', online: false };

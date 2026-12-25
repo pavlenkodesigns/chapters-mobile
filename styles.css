@@ -379,6 +379,40 @@ input[type="checkbox"] {
   padding-top: 0;
   border-top: 0;
 }
+/* хід відправки великих файлів (2.13.1) */
+.bsend {
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+.bnum {
+  color: var(--t2);
+  font-variant-numeric: tabular-nums;
+}
+.bprog {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 0 0 100%;
+  height: 4px;
+  border: 0;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--line-strong);
+}
+.bprog::-webkit-progress-bar {
+  background: var(--line-strong);
+}
+.bprog::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 2px;
+}
+.bprog::-moz-progress-bar {
+  background: var(--accent);
+}
+.bhint {
+  flex: 0 0 100%;
+  font-size: 12px;
+  color: var(--t2);
+}
 
 /* ---------- Google Sign-in Gate ---------- */
 .gate {

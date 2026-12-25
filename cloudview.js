@@ -114,6 +114,14 @@ function mount(a) {
   let V = { y: T.getFullYear(), m: T.getMonth() + 1 }, sel = today, urls = [], focusId = null;
 
   const keep = u => { urls.push(u); return u; };
+  // великий файл іде хвилинами: біля запису видно, скільки вже в Google Drive (2.13.1). Картку заради цифри не перемальовуємо: у ній може грати відео
+  const sentPct = (pending, id) => {
+    const q = pending === 'sending' && cloud.state ? cloud.state().sending : null;
+    return q && q.id === id && q.total > 4e6 ? ` ${Math.floor(q.sent / q.total * 100)}%` : '';
+  };
+  if (cloud.onChange) cloud.onChange(() => document.querySelectorAll('.cmeta[data-snd]').forEach(el => {
+    const t = el.getAttribute('data-txt') + sentPct('sending', el.getAttribute('data-snd')); if (el.textContent !== t) el.textContent = t;
+  }));
   const closeAllMenus = except => {
     document.querySelectorAll('.more-menu').forEach(m => { if (m !== except) m.hidden = true; });
   };
@@ -716,7 +724,7 @@ function mount(a) {
       }
     }, dotsSvg);
     const topRow = h('div', { class: 'cen-top' },
-      h('div', { class: 'cmeta', text: meta }),
+      h('div', { class: 'cmeta', text: meta + sentPct(e.pending, e.id), 'data-snd': e.pending === 'sending' ? e.id : null, 'data-txt': e.pending === 'sending' ? meta : null }),
       h('div', { class: 'more-wrap' }, moreBtn, menu)
     );
     el.append(topRow, body, act);
@@ -1218,7 +1226,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '63';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '64';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
