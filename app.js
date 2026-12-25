@@ -1,6 +1,6 @@
 'use strict';
 /* Rozdily (мобільний; до 24.12.2026 — Chapters): повноцінний клієнт архіву + надійна черга відправки (Google Drive та Telegram). */
-const VERSION = '2.14.0';
+const VERSION = '2.15.0';
 const CFG = window.CHAPTERS_CONFIG || {};
 const GW = String(CFG.gateway || '').replace(/\/+$/, '');
 const TG_MAX_FILE = 50 * 1024 * 1024;
@@ -16,8 +16,11 @@ const ls = {
   del(k) { try { localStorage.removeItem(k); } catch (e) {} },
 };
 const token = () => ls.get('lf_token', '');
-const sz = b => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' ГБ' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' МБ' : Math.max(1, Math.round(b / 1e3)) + ' КБ');
+const sz = b => (b >= 1e9 ? (b / 1e9).toFixed(1).replace('.', ',') + ' ГБ' : b >= 1e6 ? (b / 1e6).toFixed(1).replace('.', ',') + ' МБ' : Math.max(1, Math.round(b / 1e3)) + ' КБ');
+// місце в Google Drive рахуємо, як сам Google (1 ГБ = 1024 МБ): безкоштовні «15 ГБ» мають бути саме 15
+const gib = b => { const g = b / 2 ** 30, t = g >= 1000, v = t ? g / 1024 : g; return g < 0.1 ? 'менше 0,1 ГБ' : String(v >= 100 ? Math.round(v) : Math.round(v * 10) / 10).replace('.', ',') + (t ? ' ТБ' : ' ГБ'); };
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isAndroid = /Android/.test(navigator.userAgent);
 const standalone = window.navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
 
 /* ---------- Google Drive ---------- */
@@ -73,13 +76,13 @@ function refreshBanner() {
     if (!CLOUD) return banner('');
     const cs = CLOUD.state();
     if (cs.status === 'signed_out') return banner('');
-    if (cs.status === 'expired') return banner('Сесія Google Drive завершилась. Повторно авторизуйтесь, щоб синхронізувати записи.', () => CLOUD.resume().catch(() => showNav('arch')), 'Продовжити');
-    if (cs.folder === 'missing') return banner('Немає доступу до папки Rozdily у Google Drive. ' + (cs.pc ? 'Перевірте синхронізацію на ПК.' : 'Вийдіть із Google і увійдіть знову.'), () => showNav('settings'), 'Налаштування');
+    if (cs.status === 'expired') return banner('Google просить увійти ще раз. Записи на місці, нові підуть після входу.', () => CLOUD.resume().catch(() => showNav('arch')), 'Увійти');
+    if (cs.folder === 'missing') return banner('Немає доступу до папки Rozdily у Google Drive. ' + (cs.pc ? 'Перевір синхронізацію на комп’ютері.' : 'Вийди з Google і увійди знову.'), () => showNav('settings'), 'Налаштування');
     if (!cs.online || !navigator.onLine) return banner('Немає інтернету. Показую збережену копію; нові записи підуть після відновлення зв’язку.');
     return banner('');
   }
   if (!GW || GW.includes('ВАШ-')) return banner('Не вказано адресу Worker у config.js.');
-  if (isIOS && !standalone) return banner('Додайте застосунок на екран «Додому», щоб підключити Telegram.');
+  if (isIOS && !standalone) return banner('Додай Rozdily на початковий екран, щоб підключити Telegram.');
   if (!token()) return banner('Telegram не підключено.', () => showNav('settings'), 'Налаштувати');
   banner('');
 }
@@ -220,13 +223,13 @@ const queuePoster = f => (posterQ = posterQ.catch(() => null).then(() => videoPo
 function fileLimitError(it) {
   const f = it.file, name = f.name || 'без назви';
   if (dest() === 'drive') {
-    if (f.size > DRIVE_MAX_FILE) return `Файл «${name}» (${sz(f.size)}) перевищує ліміт Google Drive Sync (200 МБ).`;
+    if (f.size > DRIVE_MAX_FILE) return `Файл «${name}» (${sz(f.size)}) завеликий: поки що можна до 200 МБ.`;
     const q = CLOUD && CLOUD.getQuota ? CLOUD.getQuota() : null;
     if (q && q.limit != null && q.available != null && f.size > q.available) return `У Google Drive недостатньо місця для «${name}» (потрібно ${sz(f.size)}, доступно ${sz(q.available)}).`;
     return '';
   }
   const compressible = it.kind === 'image' && ls.get('lf_pmode', 'original') === 'compressed' && extOf(f.name, f.type) !== 'gif';
-  if (f.size > TG_MAX_FILE && !compressible) return `Файл «${name}» (${sz(f.size)}) перевищує ліміт Telegram (50 МБ). Оберіть Google Drive у налаштуваннях.`;
+  if (f.size > TG_MAX_FILE && !compressible) return `Файл «${name}» (${sz(f.size)}) перевищує ліміт Telegram (50 МБ). Обери Google Drive у налаштуваннях.`;
   return '';
 }
 
@@ -692,7 +695,7 @@ async function toggleRec() {
     mr.start();
     rec = { mr, t0: Date.now(), t: setInterval(() => { const x = Math.floor((Date.now() - rec.t0) / 1000); $('#rlab').textContent = `Зупинити ${Math.floor(x / 60)}:${pad(x % 60)}`; }, 500) };
     $('#brec').classList.add('on'); if ($('#bmic')) $('#bmic').classList.add('on'); $('#rlab').textContent = 'Зупинити 0:00';
-  } catch (e) { toast('Немає доступу до мікрофона. Дозвольте його в налаштуваннях.'); }
+  } catch (e) { toast('Немає доступу до мікрофона. Дозволь його в налаштуваннях телефона.'); }
 }
 $('#brec').onclick = toggleRec;
 
@@ -835,7 +838,7 @@ async function toggleCircleRec() {
     if ($('#bcircle')) $('#bcircle').classList.add('on');
     $('#crlab').textContent = 'Зупинити 0:00';
   } catch (e) {
-    toast('Немає доступу до камери чи мікрофона. Дозвольте їх у налаштуваннях.');
+    toast('Немає доступу до камери чи мікрофона. Дозволь їх у налаштуваннях телефона.');
     if ($('#circle-box')) $('#circle-box').hidden = true;
   }
 }
@@ -940,10 +943,10 @@ async function filePart(it, caption, date, mode, i) {
 const dayToast = (day, base, plain) => toast(day !== isoDay(new Date()) ? `Додано в ${longDay(day)}.${base ? ' ' + base : ''}` : plain);
 async function save() {
   const text = $('#txt').value.trim(), files = tray.slice();
-  if (!text && !files.length) { toast('Додайте текст або файл.'); return; }
+  if (!text && !files.length) { toast('Додай текст або файл.'); return; }
   if (($('#day').value || '') > isoDay(new Date())) { toast(FUTURE_MSG); return; }
   if (dest() === 'drive') return saveDrive(text, files);
-  if (!token()) { toast('Спочатку підключіть Telegram у Налаштуваннях.'); showNav('settings'); closeComposer(); return; }
+  if (!token()) { toast('Спочатку підключи Telegram у Налаштуваннях.'); showNav('settings'); closeComposer(); return; }
   for (const it of files) { const err = fileLimitError(it); if (err) { toast(err); return; } }
   $('#send').disabled = true;
   try {
@@ -960,7 +963,7 @@ async function save() {
     resetComposerState(files);
     if (date) toast(`Додано в ${longDay(day)}.`);
     await render(); flush();
-  } catch (x) { toast('Не вдалося зберегти запис. Спробуйте ще раз.'); }
+  } catch (x) { toast('Не вдалося зберегти запис. Спробуй ще раз.'); }
   finally { $('#send').disabled = false; }
 }
 function resetComposerState(files) {
@@ -996,8 +999,8 @@ async function saveDrive(text, files) {
     await CLOUD.saveEntry({ date: day, text, files: files.map(x => x.file), type, posters });
     resetComposerState(files);
     const cs = CLOUD.state();
-    if (cs.status === 'signed_out') dayToast(day, 'Поки на пристрої: увійдіть у Google Drive, щоб надіслати.', 'Збережено на пристрої. Увійдіть у Google Drive, щоб надіслати.');
-    else if (cs.status === 'expired') dayToast(day, 'Поки на пристрої: сесія Google завершилась — увійдіть знову.', 'Збережено на пристрої. Сесія Google завершилась — увійдіть знову.');
+    if (cs.status === 'signed_out') dayToast(day, 'Поки на пристрої: увійди в Google, щоб надіслати.', 'Збережено на пристрої. Увійди в Google, щоб надіслати.');
+    else if (cs.status === 'expired') dayToast(day, 'Поки на пристрої: Google просить увійти ще раз.', 'Збережено на пристрої. Google просить увійти ще раз.');
     else if (!navigator.onLine || !cs.online) dayToast(day, 'Піде в Google Drive, щойно буде мережа.', 'Збережено на пристрої. Піде в Google Drive, щойно буде мережа.');
     else dayToast(day, '', 'Збережено в архів.');
     refreshBanner();
@@ -1032,7 +1035,7 @@ async function sendPart(p) {
   if (r.ok && j.ok) { p.status = 'done'; p.blob = null; p.error = ''; return 'ok'; }
   if (r.status === 401 && j.code === 'auth') { ls.del('lf_token'); p.status = 'wait'; p.error = 'Сесія Telegram завершилась.'; return 'auth'; }
   if (r.status === 413) { p.status = 'fail'; p.error = j.error || 'Файл перевищує ліміт Telegram (50 МБ).'; return 'fail'; }
-  if ([400, 411, 415, 422].includes(r.status)) { p.status = 'fail'; p.error = j.error || 'Сервер не прийняв дані. Перевірте запис і повторіть.'; return 'fail'; }
+  if ([400, 411, 415, 422].includes(r.status)) { p.status = 'fail'; p.error = j.error || 'Сервер не прийняв дані. Перевір запис і повтори.'; return 'fail'; }
   if (r.status === 409 || r.status === 429 || r.status >= 500) { p.status = 'wait'; p.error = j.error || 'Сервер тимчасово недоступний. Повторимо автоматично.'; return 'retry'; }
   p.status = 'fail'; p.error = j.error || `Помилка відправки (${r.status}).`; return 'fail';
 }
@@ -1095,11 +1098,14 @@ function driveStatus(x) {
 }
 async function render() {
   const tgAll = (await dbAll()).map(e => ({ src: 'tg', created: e.created, raw: e }));
-  const gdOps = CLOUD ? (await CLOUD.listOps().catch(() => [])).filter(x => x.op && x.op.op === 'add').map(x => ({ src: 'gd', created: x.created, raw: x })) : [];
+  // надіслані записи лишаються в списку, поки їх не забере програма на комп’ютері; якщо її немає, показуємо лише те, що ще не пішло (2.15.0)
+  const pc = !!(CLOUD && CLOUD.state().pc);
+  const gdOps = CLOUD ? (await CLOUD.listOps().catch(() => [])).filter(x => x.op && x.op.op === 'add' && (pc || x.state !== 'sent')).map(x => ({ src: 'gd', created: x.created, raw: x })) : [];
   const all = tgAll.concat(gdOps).sort((a, b) => b.created - a.created);
   const box = $('#list'); if (!box) return;
   box.textContent = '';
-  if (!all.length) { const d = document.createElement('div'); d.className = 'empty'; d.textContent = 'Черга порожня.'; box.append(d); $('#retry').hidden = true; return; }
+  $('#listw').hidden = !all.length;  // порожньої черги не показуємо (2.15.0)
+  if (!all.length) { $('#retry').hidden = true; return; }
   let waiting = false;
   for (const item of all) {
     const isTg = item.src === 'tg';
@@ -1140,6 +1146,8 @@ $('#retry').onclick = () => { ping(); flush(); if (CLOUD && CLOUD.isSignedIn()) 
 let pairId = '';
 function drawPair() {
   const box = $('#pair'); if (!box) return;
+  // Новій людині Telegram не показуємо: код підключення все одно приходить лише власникові бота (2.15.0)
+  $('#tgset').hidden = !(token() || dest() === 'telegram');
   box.textContent = '';
   const p = (t, cls) => { const e = document.createElement('p'); e.className = cls || 'hint'; e.textContent = t; return e; };
   const btn = (t, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.textContent = t; b.onclick = fn; return b; };
@@ -1153,7 +1161,7 @@ function drawPair() {
     }));
     return;
   }
-  if (isIOS && !standalone) { box.append(p('Підключайте Telegram після додавання застосунку на екран «Додому».')); return; }
+  if (isIOS && !standalone) { box.append(p('Підключай Telegram після того, як додаси Rozdily на початковий екран.')); return; }
   if (!pairId) {
     box.append(p('Бот надішле шестизначний код у Telegram (дійсний 5 хвилин).'));
     box.append(btn('Отримати код', async () => {
@@ -1166,7 +1174,7 @@ function drawPair() {
     }));
     return;
   }
-  box.append(p('Введіть код із Telegram.'));
+  box.append(p('Введи код із Telegram.'));
   const inp = document.createElement('input'); inp.type = 'text'; inp.inputMode = 'numeric'; inp.maxLength = 6; inp.autocomplete = 'one-time-code'; inp.placeholder = '······'; box.append(inp);
   box.append(btn('Підтвердити', async () => {
     try {
@@ -1201,6 +1209,66 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { pi
 setInterval(() => { if (!document.hidden) flush(); }, 30000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
+/* ---------- допомога: значок на початковому екрані, як зібрати розділ, написати нам (2.15.0) ---------- */
+function el(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) { if (k === 'text') e.textContent = v; else if (k === 'class') e.className = v; else if (k.startsWith('on')) e[k] = v; else e.setAttribute(k, v); }
+  e.append(...kids.filter(x => x != null)); return e;
+}
+function helpSheet(title, make) {
+  const old = $('#help-sheet'); if (old) old.remove();
+  const close = () => wrap.remove(), box = el('div', {});
+  const wrap = el('div', { id: 'help-sheet', class: 'sheet', role: 'dialog', 'aria-label': title }, el('div', { class: 'panel' },
+    el('div', { class: 'sheet-handle' }), el('div', { class: 'ph' }, el('b', { text: title }), el('button', { class: 'link', type: 'button', text: 'Готово', onclick: close })), box));
+  wrap.onclick = ev => { if (ev.target === wrap) close(); };
+  make(box, close); document.body.append(wrap);
+}
+// Значок потрібен лише в браузері телефона. Android уміє поставити його сам (installEvt), на iPhone людина робить це через «Поширити»
+let installEvt = null, tipFor = false;
+const canIcon = () => !standalone && (isIOS || isAndroid) && !(window.CSAuth && CSAuth.inApp && CSAuth.inApp());
+addEventListener('beforeinstallprompt', e => { if (!canIcon()) return; e.preventDefault(); installEvt = e; });
+addEventListener('appinstalled', () => { installEvt = null; ls.set('lf_tip_icon', 1); drawTip(tipFor); });
+async function addIcon() {
+  if (installEvt) {
+    const e = installEvt; installEvt = null;  // Chrome дозволяє скористатися подією один раз
+    try { e.prompt(); await e.userChoice; } catch (x) {}
+    return;
+  }
+  const steps = isIOS ? [
+    ['Натисни «Поширити»', 'Це квадрат зі стрілкою вгору. Не видно його? Спершу натисни «⋯» унизу.'],
+    ['Обери «На Початковий екран»', 'Немає в списку? Прогорни його нижче.'],
+    ['Натисни «Додати»', 'Значок Rozdily з’явиться поруч з іншими застосунками.'],
+    ['Відкрий Rozdily зі значка', 'Увійди ще раз через Google: записи вже там.']
+  ] : [
+    ['Відкрий меню браузера', 'Три крапки вгорі праворуч.'],
+    ['Обери «Установити й створити ярлик»', 'У деяких телефонах це «Додати на головний екран».'],
+    ['Натисни «Установити»', 'Значок Rozdily з’явиться поруч з іншими застосунками.']
+  ];
+  helpSheet('Rozdily на екрані телефона', box => {
+    box.append(el('ol', { class: 'guide-steps' }, ...steps.map(([t, d], i) => el('li', {}, el('i', { text: String(i + 1), 'aria-hidden': 'true' }), el('div', {}, el('b', { text: t }), el('small', { text: d }))))));
+  });
+}
+function drawTip(any) {
+  tipFor = any;
+  const box = $('#tip'), show = any && canIcon() && !ls.get('lf_tip_icon', 0);
+  box.hidden = !show;
+  if (!show || box.firstChild) return;
+  box.append(
+    el('img', { src: 'icons/icon-192.png?v=68', width: '46', height: '46', alt: '' }),
+    el('div', {}, el('b', { text: 'Rozdily завжди під рукою' }), el('p', { text: 'Додай значок на початковий екран, щоб відкривати одним дотиком.' }),
+      el('button', { class: 'chip', type: 'button', text: 'Показати як', onclick: addIcon })),
+    el('button', { class: 'tip-x', type: 'button', 'aria-label': 'Закрити підказку', text: '✕', onclick: () => { ls.set('lf_tip_icon', 1); drawTip(tipFor); } }));
+}
+$('#help-icon').hidden = !canIcon();
+$('#help-icon').onclick = addIcon;
+$('#help-chapter').onclick = () => helpSheet('Як зібрати розділ', async (box, close) => {
+  if (cloudViewRef) box.append(await cloudViewRef.guide(() => { close(); showNav('chapters'); }));
+});
+if (CFG.support) {  // куди пише людина: пошта (mailto:…) або Telegram
+  const w = $('#help-write'); w.href = CFG.support; w.hidden = false;
+  if (/^mailto:/.test(CFG.support)) w.removeAttribute('target');  // лист відкриває пошта телефона, нова порожня сторінка ні до чого
+}
+
 /* ---------- Google Drive і головні екрани ---------- */
 let cloudViewRef = null;
 function initCloud() {
@@ -1216,11 +1284,19 @@ function initCloud() {
     chaptersRoot: $('#chapters-view'),
     searchRoot: $('#search-view'),
     openComposer: d => openComposer('note', d),
-    onOpenDay: () => showNav('arch')
+    onOpenDay: () => showNav('arch'),
+    onTimeline: any => drawTip(any)
   });
   let prev = '', prevPending = -1, prevRrev = -1;
   const apply = s => {
-    const out = s.status === 'signed_out' || s.status === 'signing_in';
+    // повторний вхід (сесія Google закінчилась) — не новий: людина лишається там, де була (2.15.0)
+    const out = s.status === 'signed_out' || (s.status === 'signing_in' && !CLOUD.hasSession());
+    // нова людина бачить лише екран входу: без шапки, меню та «+». Якщо в телефоні чекають записи чи підключено Telegram, меню лишаємо
+    const hello = out && dest() === 'drive' && !token() && !s.pending && !s.failed;
+    if (hello && !document.body.classList.contains('hello')) showNav('arch');
+    document.body.classList.toggle('hello', hello);
+    if (out && !hello && prev !== s.status) cloudViewRef.drawChapters().catch(() => {});
+    if (out) drawTip(false);
     $('#gate').hidden = !out;
     $('#cbar').hidden = out;
     $('#arch-modes').hidden = out;
@@ -1231,11 +1307,12 @@ function initCloud() {
     if (prev !== s.status) { refreshBanner(); ping(); }
     prev = s.status;
     $('#dest').value = ls.get('lf_dest', 'drive');
-    $('#cloudline').textContent = s.status === 'ok' ? `Підключено: ${s.email || 'Google Drive'}` : s.status === 'expired' ? 'Сесія завершилась — увійдіть у розділі «Архів».' : 'Не підключено. Увійдіть у розділі «Архів».';
+    $('#cloudline').textContent = s.status === 'ok' ? (s.email || 'Підключено') : s.status === 'signing_in' ? 'Входимо…' : s.status === 'expired' ? 'Google просить увійти ще раз. Увійди у вкладці «Архів».' : 'Не підключено. Увійди у вкладці «Архів».';
     const q = s.quota;
     if (q && q.limit != null && q.usage != null) {
       $('#quotaline').hidden = false;
-      $('#quotaline').textContent = `Простір Google Drive: зайнято ${sz(q.usage)} з ${sz(q.limit)} · вільно ${sz(q.available)}`;
+      $('#quotatext').textContent = `Зайнято ${gib(q.usage)} з ${gib(q.limit)}`;
+      $('#quotafill').style.width = Math.max(1, Math.min(100, q.usage / q.limit * 100)) + '%';
     } else {
       $('#quotaline').hidden = true;
     }
@@ -1249,8 +1326,9 @@ function initCloud() {
     render();
   };
   CLOUD.onChange(apply);
+  if (!CLOUD.hasSession() && !/access_token=/.test(location.hash)) apply(CLOUD.state());  // нова людина одразу бачить екран входу
   const doManualSync = async () => {
-    if (!CLOUD.isSignedIn()) { toast('Спочатку увійдіть у Google Drive.'); showNav('arch'); return; }
+    if (!CLOUD.isSignedIn()) { toast('Спочатку увійди в Google.'); showNav('arch'); return; }
     toast('Синхронізую…');
     try {
       await CLOUD.flush();
@@ -1261,7 +1339,7 @@ function initCloud() {
   };
   $('#sync-top').onclick = doManualSync;
   $('#sync-now').onclick = doManualSync;
-  $('#dest').onchange = e => { ls.set('lf_dest', e.target.value); refreshBanner(); ping(); drawTray(); toast(e.target.value === 'drive' ? 'Нові записи йдуть у Google Drive.' : 'Нові записи йдуть у Telegram.'); };
+  $('#dest').onchange = e => { ls.set('lf_dest', e.target.value); drawPair(); refreshBanner(); ping(); drawTray(); toast(e.target.value === 'drive' ? 'Нові записи йдуть у Google Drive.' : 'Нові записи йдуть у Telegram.'); };
   $('#crev').onclick = () => { if (confirm('Вийти й відкликати доступ до Google Drive?')) CLOUD.signOut({ revoke: true }); };
   CLOUD.init().then(apply).catch(() => { try { apply(CLOUD.state()); } catch (e) {} });
   addEventListener('online', () => { CLOUD.setOnline(true); CLOUD.flush(); CLOUD.refresh().then(() => cloudViewRef && (cloudViewRef.syncQuiet ? cloudViewRef.syncQuiet() : cloudViewRef.refresh())).catch(() => {}); });

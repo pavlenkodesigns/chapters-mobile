@@ -1,7 +1,7 @@
 {
   "name": "Rozdily",
   "short_name": "Rozdily",
-  "description": "Швидкі записи в особистий архів Rozdily",
+  "description": "Твоє життя, розділ за розділом",
   "lang": "uk",
   "start_url": "./",
   "scope": "./",

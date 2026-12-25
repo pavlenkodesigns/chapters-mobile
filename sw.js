@@ -1,4 +1,4 @@
-const V = 'chapters-m-67';
+const V = 'chapters-m-68';
 
 const CORE_SHELL = [
   './',
@@ -21,7 +21,8 @@ const OPT_SHELL = [
   './icons/apple-touch-icon.png',
   './icons/favicon-32.png',
   './icons/icon-192.png',
-  './icons/icon-512.png'
+  './icons/icon-512.png',
+  './start-sample.jpg'
 ];
 
 self.addEventListener('install', (event) => {

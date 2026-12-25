@@ -191,7 +191,7 @@ function mount(a) {
      узяти його ніде, але це не помилка: показуємо, що відео готується, і самі перевіряємо, чи вже можна його дивитися.
      step — як часто перевіряємо, max — скільки чекаємо, soon — скільки часу після запису вважаємо, що копію ще роблять */
   const VW = Object.assign({ step: 6000, max: 600000, soon: 6 * 3600e3 }, (window.CHAPTERS_CONFIG || {}).videoWait);
-  const VW_TEXT = 'Відео готується, зачекайте трохи.';
+  const VW_TEXT = 'Відео готується, зачекай трохи.';
   const nap = ms => new Promise(r => setTimeout(r, ms));
   const beingMade = e => Date.now() - Math.max(e.sentAt || 0, Date.parse(e.updated_at || '') || 0) < VW.soon;
   // файл, який щойно додали на цьому телефоні: поки застосунок відкритий, він ще тут, тож грає одразу
@@ -304,7 +304,7 @@ function mount(a) {
           playBtn.textContent = ''; playBtn.append(svgIcon(PLAY_D, 16));
         }
       } catch (err) {
-        timeEl.textContent = m.transit ? 'Спробуйте ще раз' : e.pending ? 'Очікує відправки' : 'Аудіо недоступне';
+        timeEl.textContent = m.transit ? 'Спробуй ще раз' : e.pending ? 'Очікує відправки' : 'Аудіо недоступне';
       }
     };
 
@@ -620,8 +620,8 @@ function mount(a) {
               if (vv.dataset.held || off) { state = 'ready'; playIcon(); return; }
               start(vv);
             } catch (err) {
-              if (v === vv) fail(err && err.late ? 'Відео ще готується. Спробуйте за кілька хвилин.'
-                : err && err.code === 'offline' ? 'Немає зв’язку. Торкніться ще раз, коли з’явиться інтернет.' : 'Не вдалося завантажити відео. Торкніться ще раз.');
+              if (v === vv) fail(err && err.late ? 'Відео ще готується. Спробуй за кілька хвилин.'
+                : err && err.code === 'offline' ? 'Немає зв’язку. Торкнися ще раз, коли з’явиться інтернет.' : 'Не вдалося завантажити відео. Торкнися ще раз.');
             }
           };
         } else if (beingMade(e)) {
@@ -637,7 +637,7 @@ function mount(a) {
               if (!wrap.isConnected) return;
               if (pm && vidPick(pm)) { const now = Object.assign({}, m); CLOUD_KEYS.forEach(k => { if (pm[k]) now[k] = pm[k]; }); wrap.replaceWith(mediaEl(now, e, compactMulti)); return; }
             }
-            badge.remove(); say('Відео ще готується. Загляньте сюди трохи пізніше.');
+            badge.remove(); say('Відео ще готується. Зазирни сюди трохи пізніше.');
           })();
         } else {
           loadPoster.then(pUrl => {
@@ -664,7 +664,7 @@ function mount(a) {
         wrap.append(h('img', { alt: m.title || '', src: m.poster, onclick: () => openLightbox(m.poster, capText, orig) }));
       } else if (m.transit) {
         // такий самий запис, але від старої версії, без маленької копії: оригінал качаємо лише на дотик, щоб не тягнути мегабайти
-        const btn = h('button', { class: 'cnote cphoto', type: 'button', text: 'Фото · натисніть, щоб відкрити' });
+        const btn = h('button', { class: 'cnote cphoto', type: 'button', text: 'Фото · натисни, щоб відкрити' });
         btn.onclick = () => {
           if (btn.disabled) return;
           btn.disabled = true; btn.textContent = 'Фото · завантажую…';
@@ -830,7 +830,7 @@ function mount(a) {
         h('button', {
           class: 'tl-date-btn',
           type: 'button',
-          text: dt.toLocaleDateString('uk-UA', { day: 'numeric', month: 'long', weekday: 'short' }),
+          text: dt.toLocaleDateString('uk-UA', { day: 'numeric', month: 'long', weekday: 'short' }).replace(/^./, c => c.toUpperCase()),
           onclick: () => openDayMode(dateStr)
         })
       )
@@ -901,9 +901,22 @@ function mount(a) {
     }
   }
 
+  // порожня Хронологія: що тут буде і з чого почати (2.15.0)
+  const startBlock = () => h('div', { class: 'start' },
+    h('div', { class: 'ghost', 'aria-hidden': 'true' }, h('span'), h('div', {}, h('em'), h('s'), h('s'))),
+    h('h2', { text: 'Тут буде твоя хронологія' }),
+    h('p', { text: 'Усе, що ти збережеш, стане на свій день. Почни із сьогодні або зі старого фото.' }),
+    h('button', { class: 'primary', type: 'button', text: 'Додати перший запис', onclick: () => a.openComposer() }));
+  // чи є на екрані записи: якщо все видалено, теж показуємо початок. Застосунку кажемо, чи є що показувати (підказка про значок)
+  function tlShown() {
+    const any = !!a.timeline.querySelector('.tl-day');
+    if (!any && tlLoaded && tlCursor >= tlDates.length && !a.timeline.querySelector('.start, .empty')) a.timeline.append(startBlock());
+    if (a.onTimeline) a.onTimeline(mode === 'timeline' && any);
+  }
   async function drawTimeline(force) {
     const gen = ++tlGen; tlDrawing++;
     try { await drawTimelineNow(force, gen); } finally { tlDrawing--; }
+    if (gen === tlGen) tlShown();
   }
   async function drawTimelineNow(force, gen) {
     if (tlObs) { tlObs.disconnect(); tlObs = null; }
@@ -936,7 +949,7 @@ function mount(a) {
     tlDates = ld.dates || [];
     if (!tlDates.length) {
       tlLoaded = true; tlDirty = false; tlSig = '';
-      a.timeline.append(h('p', { class: 'empty', text: ld.error ? ld.error.msg : 'В архіві ще немає записів. Натисніть «+», щоб додати перший спогад.' }));
+      a.timeline.append(ld.error ? h('p', { class: 'empty', text: ld.error.code === 'auth' ? 'Записи з’являться тут після входу.' : ld.error.msg }) : startBlock());
       return;
     }
     const firstSlice = tlDates.slice(0, TL_BATCH);
@@ -985,6 +998,7 @@ function mount(a) {
         tlSig = newSig;
         tlDirty = false;
         mountSentinel();
+        tlShown();
       }
     } finally {
       quietBusy = false;
@@ -1049,8 +1063,9 @@ function mount(a) {
     a.timeline.hidden = m !== 'timeline';
     a.archive.hidden = m !== 'day';
     if (m === 'timeline') {
-      if (!tlLoaded || tlDirty) drawTimeline(false);
+      if (!tlLoaded || tlDirty) drawTimeline(false); else tlShown();
     } else {
+      if (a.onTimeline) a.onTimeline(false);
       drawCal();
       drawDay();
     }
@@ -1064,7 +1079,7 @@ function mount(a) {
   a.modes.querySelectorAll('button').forEach(b => { b.onclick = () => setMode(b.dataset.m); });
 
   /* ---------- 3. ПОШУК ---------- */
-  const q = h('input', { type: 'search', placeholder: 'Текст, назва, дата (напр. 2025-03 або березень)', enterkeyhint: 'search', 'aria-label': 'Пошук по архіву' });
+  const q = h('input', { type: 'search', placeholder: 'Слово, місяць або рік', enterkeyhint: 'search', 'aria-label': 'Пошук по архіву' });
   const res = h('div', { class: 'cres' });
   a.searchRoot.textContent = '';
   a.searchRoot.append(h('div', { class: 'csearch' }, q), res);
@@ -1072,7 +1087,7 @@ function mount(a) {
   let st = 0;
   async function doSearch() {
     const text = q.value.trim(), id = ++st; res.textContent = '';
-    if (!text) { res.append(h('p', { class: 'empty', text: 'Введіть слово, фразу, рік або місяць для пошуку по вашому архіву.' })); return; }
+    if (!text) { res.append(h('div', { class: 'find' }, h('p', { text: 'Знайди будь-який день за словом, місяцем або роком.' }), h('small', { text: 'Наприклад: море, липень, 2026' }))); return; }
     res.append(h('p', { class: 'empty', text: 'Шукаю…' }));
     const r = await cloud.searchArchive(text); if (id !== st) return;
     res.textContent = '';
@@ -1227,19 +1242,19 @@ function mount(a) {
     if (pcDrive() && !(b && b.rev === ch.full.rev && b.state === 'done')) return null;
     // (2.9.0) скільки файлів цей телефон ще не надіслав у Google Drive: поки вони в дорозі, комп’ютеру нема з чого збирати
     const pend = cloud.state ? Number(cloud.state().pending) || 0 : 0;
-    const sending = { cls: 'wait', text: `Повна версія: телефон ще надсилає файли (${pend})`, note: 'Не закривайте Rozdily на цьому телефоні, доки файли не надішлються. Далі комп’ютер збере повну версію сам.' };
+    const sending = { cls: 'wait', text: `Повна версія: телефон ще надсилає файли (${pend})`, note: 'Не закривай Rozdily на цьому телефоні, доки файли не надішлються. Далі комп’ютер збере повну версію сам.' };
     if (b && b.rev === ch.full.rev) {
       if (b.state === 'done') return { cls: 'ok', final: true, text: `Повна версія готова · ${chFmtSize(b.size || 0)}`,
         note: 'Лежить на комп’ютері, у папці Chapters поруч із програмою.' + (b.missing ? ` Не знайдено на комп’ютері файлів: ${b.missing}.` : '') };
-      if (b.state === 'building') return { cls: 'busy', text: 'Повна версія: комп’ютер збирає…', note: 'Не вимикайте комп’ютер, поки збирання не закінчиться.' };
+      if (b.state === 'building') return { cls: 'busy', text: 'Повна версія: комп’ютер збирає…', note: 'Не вимикай комп’ютер, поки збирання не закінчиться.' };
       if (b.state === 'waiting') return pend ? sending : { cls: 'wait', text: 'Повна версія: комп’ютер отримує файли з телефона',
-        note: 'За кілька хвилин він збере повну версію сам — нічого робити не треба. Якщо файли додавали з іншого телефона, відкрийте Rozdily на ньому.' };
+        note: 'За кілька хвилин він збере повну версію сам — нічого робити не треба. Якщо файли додавали з іншого телефона, відкрий Rozdily на ньому.' };
       if (b.state === 'error') {
         const msg = String(b.msg || '').trim();
         return { cls: 'err', final: true, retry: true, text: 'Повну версію не вдалося зібрати', note: msg ? msg.charAt(0).toUpperCase() + msg.slice(1) : '' };
       }
     }
-    if (ch.syncState && ch.syncState !== 'synced') return { cls: 'wait', text: 'Повна версія: чекає синхронізації з Google Drive', note: 'Розділ ще не потрапив у Google Drive. Перевірте інтернет.' };
+    if (ch.syncState && ch.syncState !== 'synced') return { cls: 'wait', text: 'Повна версія: чекає синхронізації з Google Drive', note: 'Розділ ще не потрапив у Google Drive. Перевір інтернет.' };
     if (pend) return sending;
     return { cls: 'wait', text: 'Повна версія: чекає, поки увімкнеться комп’ютер',
       note: `${chOrigText(ch.full.videos || 0)} Коли на комп’ютері буде відкрита програма Rozdily, вона сама збере повну версію.` };
@@ -1270,7 +1285,7 @@ function mount(a) {
   function createExportProgress() {
     const barFill = h('div', { class: 'ch-export-fill' });
     const lbl = h('p', { class: 'ch-export-lbl', text: 'Підготовка експорту…' });
-    const sub = h('small', { class: 'ch-export-sub', text: 'Будь ласка, не закривайте сторінку' });
+    const sub = h('small', { class: 'ch-export-sub', text: 'Будь ласка, не закривай сторінку' });
     const el = h('div', { class: 'ch-export-overlay' },
       h('div', { class: 'ch-export-card' },
         h('b', { text: 'Експорт розділу' }),
@@ -1294,7 +1309,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '67';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '68';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
@@ -1820,7 +1835,7 @@ function mount(a) {
       try { const r = await fetch(linkBase() + 'seal/' + encodeURIComponent(id), { cache: 'no-store', credentials: 'omit' }); if (r.ok) c = String((await r.json()).code || ''); } catch (_) {}
     }
     if (/^[cC][A-Za-z0-9_-]{24,280}$/.test(c)) return c;
-    throw new Error(navigator.onLine === false ? 'Немає зв’язку з інтернетом. Спробуйте, коли з’явиться зв’язок.' : 'Сторінка для посилань зараз не відповідає. Спробуйте трохи пізніше.');
+    throw new Error(navigator.onLine === false ? 'Немає зв’язку з інтернетом. Спробуй, коли з’явиться зв’язок.' : 'Сторінка для посилань зараз не відповідає. Спробуй трохи пізніше.');
   }
   const LINK_NO_VIDEO = 'Відео поки недоступне за посиланням';
   const toastMsg = t => { if (typeof window.toast === 'function') window.toast(t); };
@@ -1996,7 +2011,7 @@ function mount(a) {
     const isNew = !cur || cur.id !== fid;
     if (isNew) {
       const f2 = await cloud.linkAccess([fid], true);
-      if (f2.length) throw new Error('Google не відкрив доступ до сторінки розділу. Спробуйте ще раз.');
+      if (f2.length) throw new Error('Google не відкрив доступ до сторінки розділу. Спробуй ще раз.');
     }
     // код для адреси (2.14.0). Помічник не відповів: нового посилання немає (сторінку прибираємо), а наявне оновлюємо й без коду —
     // надіслана раніше адреса працює, код допишеться наступного разу
@@ -2028,7 +2043,7 @@ function mount(a) {
       const failed = await cloud.linkAccess((cur.files || []).filter(id => !keep.has(id)), false);
       if (failed.length) {
         await cloud.setLink(chId, Object.assign({}, cur, { id: null, card: null, files: failed, closing: true }));
-        throw new Error('Не вдалося закрити доступ до всіх файлів розділу. Спробуйте ще раз, коли буде зв’язок.');
+        throw new Error('Не вдалося закрити доступ до всіх файлів розділу. Спробуй ще раз, коли буде зв’язок.');
       }
       await cloud.setLink(chId, null);
       return true;
@@ -2062,11 +2077,11 @@ function mount(a) {
     })().finally(() => { linkCheckP = null; });
     return linkCheckP;
   }
-  const linkErr = e => e && e.code === 'offline' ? 'Немає зв’язку з інтернетом. Спробуйте, коли з’явиться зв’язок.'
-    : e && e.code === 'auth' ? 'Вхід у Google закінчився. Увійдіть знову у вкладці «Налаштування» й спробуйте ще раз.'
+  const linkErr = e => e && e.code === 'offline' ? 'Немає зв’язку з інтернетом. Спробуй, коли з’явиться зв’язок.'
+    : e && e.code === 'auth' ? 'Google просить увійти ще раз. Увійди у вкладці «Архів» і спробуй знову.'
     : e && e.code === 'full' ? 'У Google Drive закінчилося місце.'
-    : e && e.code === 'rate' ? 'Google тимчасово обмежив запити. Спробуйте за хвилину.'
-    : (e && e.message) || 'Щось пішло не так. Спробуйте ще раз.';
+    : e && e.code === 'rate' ? 'Google тимчасово обмежив запити. Спробуй за хвилину.'
+    : (e && e.message) || 'Щось пішло не так. Спробуй ще раз.';
 
   // «Поділитися»: головне — посилання; файл — додатково («Завантажити файл»). Без адреси помічника (linkBase) — одразу файл
   const CARD_WAIT = 20000;  // довше картинку превʼю не чекаємо: посилання працює й без неї
@@ -2109,7 +2124,7 @@ function mount(a) {
     wrap.onclick = ev => { if (ev.target === wrap) close(); };
     const paint = (msg, err) => {
       const on = !!(cur && cur.id), url = on ? linkUrl(cur) : '', lost = on && !url && !wait;  // lost — код так і не дали
-      st.textContent = msg || (wait ? (noCode() ? 'Готую адресу посилання…' : 'Готую картинку для повідомлення…') : lost ? 'Не вдалося отримати адресу посилання. Перевірте інтернет і відкрийте це вікно ще раз.'
+      st.textContent = msg || (wait ? (noCode() ? 'Готую адресу посилання…' : 'Готую картинку для повідомлення…') : lost ? 'Не вдалося отримати адресу посилання. Перевір інтернет і відкрий це вікно ще раз.'
         : on ? 'Посилання відкрите' : loaded ? 'Посилання ще не створено' : 'Перевіряю…');
       st.className = 'ch-share-st' + (err || lost ? ' bad' : on && !wait ? ' on' : '');
       urlEl.hidden = !url || wait; urlEl.textContent = url;
@@ -2118,8 +2133,8 @@ function mount(a) {
       copyBtn.hidden = !url; copyBtn.disabled = busy || wait;
       fileBtn.disabled = busy;
       shutBtn.hidden = !on; shutBtn.disabled = busy;
-      note.textContent = !cloud.isSignedIn() ? 'Щоб створити посилання, увійдіть у Google у вкладці «Налаштування».'
-        : lost ? 'Посилання, які ви вже надіслали, працюють.'
+      note.textContent = !cloud.isSignedIn() ? 'Щоб створити посилання, увійди в Google у вкладці «Архів».'
+        : lost ? 'Посилання, які вже надіслано, працюють.'
         : on && cur.missing ? `${cur.missing} ${chPlural(cur.missing, ['файл', 'файли', 'файлів'])} ще не в Google Drive (їх надсилає телефон або обробляє комп’ютер): посилання оновиться само, коли вони там з’являться.`
         : on ? 'Розділ відкривається в браузері так само, як тут. Його бачить кожен, у кого є посилання.'
         : 'Розділ відкриється в браузері так само, як тут: без входу і без застосунку. Його побачить кожен, у кого є посилання.';
@@ -2131,7 +2146,7 @@ function mount(a) {
     const copyLink = async url => {
       try { await navigator.clipboard.writeText(url); toastMsg('Посилання скопійовано'); return; } catch (_) {}
       try { const r = document.createRange(); r.selectNodeContents(urlEl); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } catch (_) {}
-      toastMsg('Виділіть посилання й скопіюйте його');
+      toastMsg('Виділи посилання й скопіюй його');
     };
     const sendLink = async url => {
       if (navigator.share) {
@@ -2151,7 +2166,7 @@ function mount(a) {
         await refresh();
         if (!cur && r && r.id) cur = { id: r.id, code: r.code, missing: r.missing, card: r.card };
         busy = false; bar.hidden = true;
-        paint(r && r.failed ? `Посилання готове, але до ${r.failed} ${chPlural(r.failed, ['файлу', 'файлів', 'файлів'])} не вдалося відкрити доступ — спробую ще раз пізніше.` : 'Посилання готове. Натисніть «Надіслати посилання».');
+        paint(r && r.failed ? `Посилання готове, але до ${r.failed} ${chPlural(r.failed, ['файлу', 'файлів', 'файлів'])} не вдалося відкрити доступ — спробую ще раз пізніше.` : 'Посилання готове. Натисни «Надіслати посилання».');
         markLinkSeen(ch.id);
       } catch (e) {
         busy = false; bar.hidden = true;
@@ -2161,7 +2176,7 @@ function mount(a) {
     copyBtn.onclick = () => { if (cur && cur.id) copyLink(linkUrl(cur)); };
     fileBtn.onclick = () => { wrap.remove(); shareChapter(ch); };
     shutBtn.onclick = async () => {
-      if (!confirm('Закрити доступ за посиланням? Розділ перестане відкриватися в усіх, кому ви надіслали посилання. Сам розділ і записи залишаться.')) return;
+      if (!confirm('Закрити доступ за посиланням? Розділ перестане відкриватися в усіх, у кого є посилання. Сам розділ і записи залишаться.')) return;
       busy = true; paint('Закриваю доступ…');
       try {
         await closeLink(ch.id);
@@ -2205,7 +2220,7 @@ function mount(a) {
       fr.style.visibility = '';
     }).catch(() => {
       fr.remove();
-      box.append(h('p', { class: 'ch-frame-err', text: 'Не вдалося відкрити розділ. Перевірте інтернет і спробуйте ще раз.' }));
+      box.append(h('p', { class: 'ch-frame-err', text: 'Не вдалося відкрити розділ. Перевір інтернет і спробуй ще раз.' }));
     });
     return box;
   }
@@ -2389,7 +2404,7 @@ function mount(a) {
       } else if (state.step === 2) {
         const c = countSelectedItems();
         topRight.textContent = c.total ? String(c.total) : '';
-        footMeta.textContent = c.total ? `Обрано: ${c.total} (${c.mediaCnt} медіа, ${c.textCnt} текст)` : 'Оберіть хоча б 1 матеріал';
+        footMeta.textContent = c.total ? `Обрано: ${c.total} (${c.mediaCnt} медіа, ${c.textCnt} текст)` : 'Обери хоча б 1 матеріал';
         nextBtn.textContent = 'Далі';
         nextBtn.disabled = state.loadingRange || c.total === 0;
         nextBtn.onclick = () => {
@@ -2397,7 +2412,7 @@ function mount(a) {
           state.step = 3; renderStep();
         };
       } else if (state.step === 3) {
-        footMeta.textContent = state.coverPath && state.style.cover !== 'minimal' ? 'Налаштуйте обкладинку й тему' : 'Додайте назву й оберіть тему';
+        footMeta.textContent = state.coverPath && state.style.cover !== 'minimal' ? 'Налаштуй обкладинку й тему' : 'Додай назву й обери тему';
         nextBtn.textContent = 'Попередній перегляд';
         nextBtn.disabled = !state.title.trim();
         nextBtn.onclick = () => { if (!state.title.trim()) return; state.step = 4; renderStep(); };
@@ -2440,7 +2455,7 @@ function mount(a) {
 
     const renderStep1 = () => {
       const box = h('div', { class: 'ch-wiz-pane' });
-      box.append(h('h2', { class: 'ch-wiz-h', text: 'Оберіть період' }), h('p', { class: 'ch-wiz-sub', text: 'Вкажіть діапазон дат, з якого зібрати вашу історію.' }));
+      box.append(h('h2', { class: 'ch-wiz-h', text: 'Обери період' }), h('p', { class: 'ch-wiz-sub', text: 'З яких днів зібрати розділ?' }));
       const presets = [
         { label: '7 днів', fn: () => [addDays(today, -6), today] },
         { label: '30 днів', fn: () => [addDays(today, -29), today] },
@@ -2470,9 +2485,9 @@ function mount(a) {
 
     const renderStep2 = () => {
       const box = h('div', { class: 'ch-wiz-pane' });
-      box.append(h('h2', { class: 'ch-wiz-h', text: 'Дні та матеріали' }), h('p', { class: 'ch-wiz-sub', text: 'Натискайте на фото, відео чи підписи, щоб миттєво виключити зайве.' }));
+      box.append(h('h2', { class: 'ch-wiz-h', text: 'Дні та матеріали' }), h('p', { class: 'ch-wiz-sub', text: 'Натисни на фото, відео чи підпис, щоб прибрати зайве.' }));
       if (state.loadingRange) { box.append(h('div', { class: 'ch-wiz-load' }, h('span', { class: 'spinner' }), h('span', { text: 'Завантажую матеріали періоду…' }))); body.append(box); return; }
-      if (!state.daysData.length) { box.append(h('p', { class: 'empty', text: 'У вибраному періоді немає записів. Поверніться назад і оберіть інші дати.' })); body.append(box); return; }
+      if (!state.daysData.length) { box.append(h('p', { class: 'empty', text: 'У вибраному періоді немає записів. Повернися назад і обери інші дати.' })); body.append(box); return; }
 
       const fRow = h('div', { class: 'ch-wiz-filters' });
       [['all', 'Усі'], ['image', 'Фото'], ['video', 'Відео'], ['text', 'Текст']].forEach(([k, lbl]) => {
@@ -2586,15 +2601,15 @@ function mount(a) {
       const photos = selectedPhotos();
       const cov = state.style.cover !== 'minimal' ? photos.find(p => p.path === state.coverPath) : null;
       // про обкладинку пишемо, лише коли вона є на екрані (2.10.4)
-      box.append(h('h2', { class: 'ch-wiz-h', text: 'Назва та оформлення' }), h('p', { class: 'ch-wiz-sub', text: cov ? 'Потягніть обкладинку пальцем, щоб налаштувати композицію кадру.'
-        : photos.length ? 'Дайте розділу назву й оберіть тему.' : 'Дайте розділу назву й оберіть тему. У ньому немає фото, тож він буде без обкладинки.' }));
+      box.append(h('h2', { class: 'ch-wiz-h', text: 'Назва та оформлення' }), h('p', { class: 'ch-wiz-sub', text: cov ? 'Потягни обкладинку пальцем, щоб вибрати, що на ній видно.'
+        : photos.length ? 'Дай розділу назву й обери тему.' : 'Дай розділу назву й обери тему. У ньому немає фото, тож він буде без обкладинки.' }));
 
       if (cov) {
         const stage = h('div', { class: 'ch-wiz-cov-stage' });
         const img = h('img', { alt: '' });
-        const hint = h('div', { class: 'ch-wiz-cov-hint', text: 'Потягніть фото пальцем' });
+        const hint = h('div', { class: 'ch-wiz-cov-hint', text: 'Потягни фото пальцем' });
         img.style.objectPosition = formatFocus(state.coverFocus);
-        coverBlob(cov, true).then(b => { img.src = keep(URL.createObjectURL(b)); }).catch(() => { hint.textContent = 'Фото не завантажилося. Перевірте інтернет'; });
+        coverBlob(cov, true).then(b => { img.src = keep(URL.createObjectURL(b)); }).catch(() => { hint.textContent = 'Фото не завантажилося. Перевір інтернет'; });
         stage.append(img, hint);
 
         let drag = null;
@@ -2672,7 +2687,7 @@ function mount(a) {
       if (nv) body.append(h('div', { class: 'ch-full ch-full-wiz wait' },
         h('b', { class: 'ch-full-t', text: 'Повна версія збереться на комп’ютері' }),
         h('small', { class: 'ch-full-n', text: `${chOrigText(nv)} Коли на комп’ютері буде відкрита програма Rozdily, вона сама збере повну версію з оригіналами. Тут, у списку розділів, буде видно, коли вона готова.`
-          + (cloud.state && Number(cloud.state().pending) > 0 ? ` Спершу цей телефон надішле свої нові файли (${Number(cloud.state().pending)}): не закривайте Rozdily, доки вони не надішлються.` : '') })));
+          + (cloud.state && Number(cloud.state().pending) > 0 ? ` Спершу цей телефон надішле свої нові файли (${Number(cloud.state().pending)}): не закривай Rozdily, доки вони не надішлються.` : '') })));
       body.classList.add('ch-wiz-body-frame');  // попередній перегляд — сторінка глави на всю висоту, гортається сама
       body.append(h('div', { class: 'ch-wiz-preview-wrap' }, buildChapterReader(draft)));
     };
@@ -2698,23 +2713,36 @@ function mount(a) {
     await done.catch(() => {});
     drawChapters();
   }
-  let chFullTimer = 0;
+  /* Поки немає жодного розділу: приклад і чотири кроки (2.15.0, макет «Понятный старт 25.12.2026»). Перший крок зроблено, щойно в
+     архіві є записи; до того кнопка веде не в порожній майстер, а до першого запису. Те саме показує «Як зібрати розділ» у
+     Налаштуваннях: done — що зробити перед дією (закрити вікно) */
+  const GUIDE = [['Додавай записи', 'Фото, відео, голос, кілька слів'], ['Обери період', 'Тиждень, місяць або свої дати'],
+    ['Обери вигляд', 'Обкладинка, назва й тема'], ['Поділися посиланням', 'Близькі відкриють розділ без входу']];
+  const hasEntries = async () => tlDates.length > 0 || cloud.listDates().then(r => (r.dates || []).length > 0).catch(() => false);  // Хронологія вже намальована — питати Google не треба
+  function guide(has, title, done) {
+    const go = async () => { const any = await hasEntries(); if (done) done(); if (any) editOrCreateChapter(null); else a.openComposer(); };
+    return h('div', { class: 'guide' },
+      h('div', { class: 'guide-pic' }, h('img', { src: 'start-sample.jpg', width: '1200', height: '630', alt: 'Приклад розділу: «Тиждень у Карпатах»' }), h('span', { text: 'Приклад' })),
+      title ? h('h2', { text: title }) : null,
+      h('ol', { class: 'guide-steps' }, GUIDE.map(([t, d], i) => h('li', { class: has && !i ? 'done' : '' }, h('i', { 'aria-hidden': 'true', text: has && !i ? '✓' : String(i + 1) }), h('div', {}, h('b', { text: t }), h('small', { text: d }))))),
+      h('button', { class: 'primary', type: 'button', text: has ? 'Створити розділ' : 'Додати перший запис', onclick: go }));
+  }
+  let chFullTimer = 0, chGen = 0;
   async function drawChapters() {
     clearTimeout(chFullTimer);
-    a.chaptersRoot.textContent = '';
+    const gen = ++chGen;
     const [cloudList, localList, builds] = await Promise.all([cloud.listChapters(), cloud.listLocalChapters(),
       cloud.getChapterBuilds ? cloud.getChapterBuilds() : Promise.resolve({})]);
-    const all = cloudList.concat(localList);
+    const all = cloudList.concat(localList), has = all.length ? true : await hasEntries();
+    if (gen !== chGen) return;  // список уже малюють заново
+    a.chaptersRoot.textContent = '';
+    if (!all.length) { a.chaptersRoot.append(guide(has, 'Збери свій перший розділ')); return; }
     a.chaptersRoot.append(
       h('div', { class: 'ch-top' },
-        h('p', { text: all.length ? `Розділів у бібліотеці: ${all.length}` : 'Збирайте вибрані періоди життя в окремі історії.' }),
+        h('p', { text: `Розділів у бібліотеці: ${all.length}` }),
         h('button', { class: 'ch-create-btn', type: 'button', text: 'Створити', onclick: () => editOrCreateChapter(null) })
       )
     );
-    if (!all.length) {
-      a.chaptersRoot.append(h('p', { class: 'empty', text: 'Поки немає жодного розділу. Натисніть «Створити», щоб зібрати розділ за обраний період із вашого архіву.' }));
-      return;
-    }
     const grid = h('div', { class: 'ch-grid' });
     const fulls = [];
     all.forEach(ch => {
@@ -2845,7 +2873,9 @@ function mount(a) {
       await drawChapters();
     },
     openDay: openDayMode,
-    drawChapters
+    drawChapters,
+    // «Як зібрати розділ» у Налаштуваннях (2.15.0)
+    guide: async done => guide(await hasEntries(), '', done)
   };
 }
 window.CSView = { mount };

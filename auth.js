@@ -23,23 +23,65 @@ function gLogo() {
 const hm = t => t ? new Date(t).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' }) : '';
 const mb = b => (b / 1e6 < 10 ? (b / 1e6).toFixed(1).replace('.', ',') : Math.round(b / 1e6));  // мегабайти для рядка «Надсилаю»
 
+// Застосунок відкрили у вікні всередині іншого (посилання з Telegram, Instagram…): повертає його назву, 'other' або ''.
+// Ознаки — з відкритої бібліотеки inapp-spy; Telegram у назві браузера себе не видає, лише цими об’єктами
+function inApp() {
+  if (navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches)) return '';
+  const u = navigator.userAgent;
+  if ('TelegramWebview' in window || 'TelegramWebviewProxy' in window || 'TelegramWebviewProxyProto' in window) return 'Telegram';
+  for (const [r, n] of [[/\bInstagram/, 'Instagram'], [/\bBarcelona/, 'Threads'], [/\bFB[\w_]+\/|\bFBAN|FB_IAB|\bFacebook/, 'Facebook'], [/musical_ly|Bytedance/i, 'TikTok'], [/\b(WAiOS|WA4A)\//, 'WhatsApp']]) if (r.test(u)) return n;
+  return /(iPhone|iPod|iPad)(?!.*Safari\/)/.test(u) || /Android.*wv\)/.test(u) ? 'other' : '';
+}
+
 function mount(a) {
   const cloud = a.cloud, cfgOk = !!(window.CHAPTERS_CONFIG && window.CHAPTERS_CONFIG.googleClientId && !/ВСТАВ|YOUR|</i.test(window.CHAPTERS_CONFIG.googleClientId));
 
+  /* Перший екран нової людини (2.15.0, макет «Понятный старт 25.12.2026»): що це за застосунок і одна кнопка. Нижнє меню та «+»
+     з’являються після входу (клас hello на body, app.js). Будуємо один раз, далі міняємо лише напис на кнопці й повідомлення */
+  const WHY = [
+    ['<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>', 'Зберігай моменти', 'Фото, відео, голос або кілька слів'],
+    ['<rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/>', 'Повертайся до будь-якого дня', 'Усе саме складається за датами'],
+    ['<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>', 'Збирай розділи й ділися', 'Відпустка, місяць або цілий рік']
+  ];
+  const ic = p => { const t = document.createElement('template'); t.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`; return t.content.firstChild; };
+  const app = inApp();
+  let el = null;
+  function buildGate() {
+    const e = { lab: h('span'), err: h('p', { class: 'gerr', role: 'alert', hidden: true }), off: h('p', { class: 'gnote', hidden: true, text: 'Немає інтернету: для входу потрібен зв’язок.' }) };
+    e.btn = h('button', { class: 'gbtn', type: 'button', onclick: () => cloud.signIn().catch(() => {}) }, gLogo(), e.lab);
+    e.other = h('button', { class: 'glink', type: 'button', hidden: true, text: 'Не відкривається? Спробувати інакше', onclick: () => cloud.signIn({ mode: 'redirect' }).catch(() => {}) });
+    // вікно всередині Telegram, Instagram тощо: Google там увійти не дає, тож спершу пропонуємо звичайний браузер
+    let out = null;
+    if (app) {
+      const where = /iPhone|iPad|iPod/.test(navigator.userAgent) ? 'Safari' : 'Chrome', url = location.origin + location.pathname.replace(/index\.html$/, '');
+      const copy = h('button', { class: 'gbtn', type: 'button', text: 'Скопіювати адресу' });
+      copy.onclick = async () => {
+        try { await navigator.clipboard.writeText(url); copy.textContent = `Скопійовано. Встав її в ${where}`; }
+        catch (x) { adr.hidden = false; const r = document.createRange(); r.selectNodeContents(adr); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+      };
+      const adr = h('p', { class: 'hello-url', hidden: true, text: url });
+      out = h('div', { class: 'hello-out' }, h('p', { text: `Це вікно відкрите всередині ${app === 'other' ? 'іншого застосунку' : app}, і Google може не дати тут увійти. Відкрий Rozdily у ${where}.` }), copy, adr);
+      e.btn.classList.add('second');
+    }
+    a.gate.textContent = '';
+    a.gate.append(h('div', { class: app ? 'hello-box hello-in' : 'hello-box' },
+      h('img', { class: 'hello-logo', src: 'icons/icon-192.png?v=68', width: '84', height: '84', alt: '' }),
+      h('h2', { text: 'Rozdily' }),
+      h('p', { class: 'hello-tag', text: 'Твоє життя, розділ за розділом' }),
+      h('ul', { class: 'hello-why' }, WHY.map(([p, t, d]) => h('li', {}, ic(p), h('div', {}, h('b', { text: t }), h('small', { text: d }))))),
+      h('div', { class: 'hello-foot' }, out, e.err, e.btn, e.other, e.off,
+        h('p', { class: 'gnote', text: 'Усе зберігається у твоєму Google Drive. Інших твоїх файлів Rozdily не бачить.' }),
+        h('p', { class: 'gfoot' }, h('a', { href: 'privacy.html', text: 'Політика конфіденційності' })))));
+    return e;
+  }
   function drawGate(s) {
-    const busy = s.status === 'signing_in', g = a.gate; g.textContent = '';
-    const btn = h('button', { class: 'gbtn', type: 'button', disabled: busy || !cfgOk, onclick: () => cloud.signIn().catch(() => {}) }, gLogo(), h('span', { text: busy ? 'Входимо…' : 'Увійти через Google' }));
-    g.append(h('div', { class: 'gcard' },
-      h('h2', { text: 'Архів у Google Drive' }),
-      h('p', { class: 'glead', text: 'Увійди через Google — і можна починати. Записи, фото й відео зберігатимуться у твоєму Google Drive, у папці «Rozdily».' }),
-      h('p', { class: 'gnote', text: 'Застосунок бачить лише ті файли в папці «Rozdily», які створив сам, а решту твого Drive не відкриває.' }),
-      btn,
-      !cfgOk ? h('p', { class: 'gerr', role: 'alert', text: 'Не вказано Google Client ID. Відкрий config.js і встав його.' }) : null,
-      s.error && !busy ? h('p', { class: 'gerr', role: 'alert', text: s.error.msg }) : null,
-      s.error && (s.error.code === 'popup' || s.error.code === 'closed' || s.error.code === 'gis') && cfgOk ? h('button', { class: 'glink', type: 'button', text: 'Не відкривається? Спробувати інакше', onclick: () => cloud.signIn({ mode: 'redirect' }).catch(() => {}) }) : null,
-      !s.online ? h('p', { class: 'gnote', text: 'Немає інтернету: для входу потрібен зв’язок.' }) : null,
-      h('p', { class: 'gfoot' }, h('a', { href: 'privacy.html', text: 'Політика конфіденційності' }))
-    ));
+    if (!el) el = buildGate();
+    const busy = s.status === 'signing_in', err = !cfgOk ? 'Не вказано Google Client ID. Відкрий config.js і встав його.' : s.error && !busy ? s.error.msg : '';
+    el.btn.disabled = busy || !cfgOk;
+    el.lab.textContent = busy ? 'Входимо…' : 'Увійти через Google';
+    el.err.textContent = err; el.err.hidden = !err;
+    el.other.hidden = !(cfgOk && !busy && s.error && /^(popup|closed|gis)$/.test(s.error.code));
+    el.off.hidden = !!s.online;
   }
 
   function drawBar(s) {
@@ -55,7 +97,7 @@ function mount(a) {
       const p = Math.floor(q.sent / q.total * 100);
       b.append(h('div', { class: 'bmsg bsend' }, h('span', { text: `Надсилаю в Google Drive: ${p}%` }), h('span', { class: 'bnum', text: `${mb(q.sent)} з ${mb(q.total)} МБ` }),
         h('progress', { class: 'bprog', max: '100', value: String(p), 'aria-label': 'Надіслано' }),
-        h('span', { class: 'bhint', text: 'Не закривайте й не згортайте Rozdily, поки не буде 100%.' + (s.pending > 1 ? ` У\u00a0черзі\u00a0ще:\u00a0${s.pending - 1}.` : '') })));
+        h('span', { class: 'bhint', text: 'Не закривай і не згортай Rozdily, поки не буде 100%.' + (s.pending > 1 ? ` У\u00a0черзі\u00a0ще:\u00a0${s.pending - 1}.` : '') })));
     } else if (s.pending) b.append(h('div', { class: 'bmsg' }, h('span', { text: `У черзі: ${s.pending}` }), s.online && s.status === 'ok' ? h('button', { class: 'link', type: 'button', text: 'Надіслати зараз', onclick: () => cloud.flush() }) : null));
     if (s.failed) b.append(h('div', { class: 'bmsg', role: 'alert' }, h('span', { text: `Не вдалося надіслати: ${s.failed}` }), h('button', { class: 'link', type: 'button', text: 'Повторити', onclick: () => cloud.retryFailed() })));
   }
@@ -63,5 +105,5 @@ function mount(a) {
   const draw = s => { drawGate(s); drawBar(s); };
   cloud.onChange(draw); draw(cloud.state());
 }
-window.CSAuth = { mount };
+window.CSAuth = { mount, inApp };
 })();

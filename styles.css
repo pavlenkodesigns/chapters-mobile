@@ -414,30 +414,174 @@ input[type="checkbox"] {
   color: var(--t2);
 }
 
-/* ---------- Google Sign-in Gate ---------- */
-.gate {
-  padding-top: 7vh;
+/* ---------- Перший екран: вхід через Google (2.15.0) ---------- */
+/* hello — людина ще не ввійшла: без шапки, нижнього меню та «+» (app.js) */
+body.hello {
+  min-height: 0;
+  padding-bottom: 0;
 }
-.gcard {
-  background: var(--s1);
-  border: 0.5px solid var(--line);
-  border-radius: var(--r-xl);
-  padding: 32px 24px;
+body.hello #top,
+body.hello #bottom-nav,
+body.hello .fab,
+body.hello #banner {
+  display: none;
+}
+body.hello main {
+  max-width: 440px;
+  padding: 0;
+}
+.hello-box {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   text-align: center;
+  padding: 24px 12px 12px;
 }
-.gcard h2 {
-  font-size: 24px;
+body.hello .hello-box {
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: calc(env(safe-area-inset-top) + clamp(20px, 8.5vh, 76px)) 28px calc(env(safe-area-inset-bottom) + 20px);
+}
+.hello-logo {
+  display: block;
+  width: 84px;
+  height: 84px;
+}
+.hello-box h2 {
+  margin: 14px 0 4px;
+  font-size: 34px;
+  line-height: 1.15;
   font-weight: 700;
   color: var(--t);
   text-transform: none;
-  letter-spacing: -0.02em;
-  margin: 0 0 12px;
+  letter-spacing: -0.03em;
 }
-.glead {
-  margin: 0 0 10px;
+.hello-tag {
+  margin: 0;
+  font-size: 17px;
+  color: var(--t2);
+}
+.hello-why {
+  list-style: none;
+  width: 100%;
+  margin: clamp(22px, 5.4vh, 46px) 0 28px;
+  padding: 0;
+  display: grid;
+  gap: clamp(16px, 2.8vh, 24px);
+  text-align: left;
+}
+.hello-why li {
+  display: grid;
+  grid-template-columns: 34px 1fr;
+  gap: 12px;
+  align-items: start;
+}
+.hello-why svg {
+  margin-top: 2px;
+  justify-self: center;
+}
+.hello-why b,
+.guide-steps b {
+  display: block;
+  font-size: 16px;
+  line-height: 1.35;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.hello-why small,
+.guide-steps small {
+  display: block;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--t2);
+}
+.hello-foot {
+  width: 100%;
+  margin-top: auto;
+}
+.hello-foot .gerr {
+  margin: 0 0 14px;
+}
+.hello-foot .gnote {
+  margin: 14px 0 8px;
+  text-wrap: balance;
+}
+.hello-foot .gfoot {
+  margin: 0;
+}
+.hello-foot .gfoot a {
+  display: inline-block;
+  padding: 8px;
+  text-underline-offset: 3px;
+}
+/* невисоке вікно (Safari з панелями, малі телефони): кнопка входу має бути видна без гортання */
+@media (max-height: 700px) {
+  body.hello .hello-box {
+    padding-top: calc(env(safe-area-inset-top) + clamp(16px, 5.4vh, 38px));
+    padding-bottom: calc(env(safe-area-inset-bottom) + 14px);
+  }
+  .hello-logo {
+    width: 72px;
+    height: 72px;
+  }
+  .hello-box h2 {
+    margin-top: 10px;
+    font-size: 30px;
+  }
+  .hello-why {
+    margin-bottom: 18px;
+  }
+}
+@media (max-height: 600px) {
+  .hello-logo {
+    width: 56px;
+    height: 56px;
+  }
+  .hello-box h2 {
+    margin: 8px 0 2px;
+    font-size: 27px;
+  }
+  .hello-tag {
+    font-size: 16px;
+  }
+  .hello-why {
+    margin: 18px 0;
+    gap: 12px;
+  }
+}
+/* усередині іншого застосунку внизу на дві речі більше (пояснення й друга кнопка), тож верх компактний завжди, коли тісно */
+@media (max-height: 780px) {
+  .hello-in .hello-logo {
+    width: 56px;
+    height: 56px;
+  }
+  .hello-in h2 {
+    margin: 8px 0 2px;
+    font-size: 27px;
+  }
+  .hello-in .hello-why {
+    margin: 18px 0;
+    gap: 12px;
+  }
+}
+/* вікно всередині Telegram, Instagram…: спершу — відкрити у звичайному браузері */
+.hello-out p {
+  margin: 0 0 14px;
   font-size: 15px;
+  line-height: 1.45;
+  text-wrap: balance;
+}
+.hello-out .hello-url {
+  margin: 12px 0 0;
+  -webkit-user-select: all;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.gbtn.second {
+  margin-top: 10px;
+  background: var(--s2);
   color: var(--t);
-  line-height: 1.5;
 }
 .gnote {
   margin: 0 0 22px;
@@ -514,6 +658,266 @@ input[type="checkbox"] {
   color: var(--t);
 }
 
+/* ---------- Порожні екрани нової людини (2.15.0) ---------- */
+.start {
+  text-align: center;
+}
+.start h2,
+.guide h2 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.22;
+  font-weight: 700;
+  color: var(--t);
+  text-transform: none;
+  letter-spacing: -0.02em;
+}
+.start p {
+  margin: 10px auto 22px;
+  max-width: 330px;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--t2);
+  text-wrap: balance;
+}
+.start .primary {
+  max-width: 340px;
+  margin: 0 auto;
+}
+/* натяк на майбутні записи: день, фото, підпис */
+.ghost {
+  margin-bottom: 18px;
+  -webkit-mask-image: linear-gradient(#000 20%, transparent);
+  mask-image: linear-gradient(#000 20%, transparent);
+}
+.ghost > span {
+  display: block;
+  width: 104px;
+  height: 12px;
+  margin: 6px auto 16px;
+  border-radius: 6px;
+  background: var(--s2);
+}
+.ghost > div {
+  padding: 14px;
+  background: var(--s1);
+  border: 0.5px solid var(--line);
+  border-radius: var(--r-lg);
+}
+.ghost em {
+  display: block;
+  height: clamp(84px, 15vh, 128px);
+  border-radius: 14px;
+  background: var(--s2);
+}
+.ghost s {
+  display: block;
+  height: 11px;
+  margin-top: 13px;
+  border-radius: 6px;
+  background: var(--s2);
+}
+.ghost s:last-child {
+  width: 62%;
+}
+
+/* підказка про значок на екрані: лише в браузері, після першого запису */
+.tip {
+  position: relative;
+  display: grid;
+  grid-template-columns: 46px 1fr;
+  gap: 14px;
+  margin-bottom: 18px;
+  padding: 16px 44px 16px 16px;
+  background: var(--s1);
+  border: 0.5px solid var(--line-strong);
+  border-radius: var(--r-lg);
+}
+.tip b {
+  display: block;
+  font-size: 16px;
+  line-height: 1.3;
+  font-weight: 600;
+}
+.tip p {
+  margin: 3px 0 12px;
+  font-size: 14px;
+  line-height: 1.42;
+  color: var(--t2);
+  text-wrap: balance;
+}
+.tip-x {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 44px;
+  height: 44px;
+  background: none;
+  border: 0;
+  color: var(--t2);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+/* приклад розділу й чотири кроки */
+.guide-pic {
+  position: relative;
+  overflow: hidden;
+  border: 0.5px solid var(--line-strong);
+  border-radius: var(--r-lg);
+}
+.guide-pic img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.guide-pic span {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: rgba(11, 11, 13, 0.62);
+  font-size: 12px;
+  font-weight: 600;
+}
+.guide h2 {
+  margin: 20px 2px 0;
+}
+.guide-steps {
+  list-style: none;
+  margin: 16px 2px 20px;
+  padding: 0;
+  display: grid;
+  gap: 13px;
+}
+.guide-steps li {
+  display: grid;
+  grid-template-columns: 30px 1fr;
+  gap: 13px;
+  align-items: start;
+}
+.guide-steps i {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin-top: 3px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  font-size: 14px;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 1;
+}
+.guide-steps .done i {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--accent-ink);
+}
+.guide .primary {
+  margin-top: 0;
+}
+
+/* пошук, поки нічого не ввели */
+.find {
+  padding: 30px 16px;
+  text-align: center;
+}
+.find p {
+  margin: 0 auto 6px;
+  max-width: 300px;
+  font-size: 16px;
+  line-height: 1.5;
+  text-wrap: balance;
+}
+.find small {
+  font-size: 15px;
+  color: var(--t2);
+}
+
+/* налаштування: сховище й допомога */
+.acc {
+  display: block;
+  font-size: 17px;
+  line-height: 1.3;
+  font-weight: 600;
+}
+.acc-line {
+  margin-top: 2px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.quota {
+  margin-top: 14px;
+}
+.quota .hint {
+  margin-top: 6px;
+  font-size: 14px;
+}
+.quota-bar {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--s3);
+}
+.quota-bar i {
+  display: block;
+  width: 1%;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+}
+.set-rows {
+  padding-bottom: 4px;
+}
+.set-rows h2 {
+  margin-bottom: 4px;
+}
+.set-row {
+  display: grid;
+  grid-template-columns: 24px 1fr 10px;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  min-height: 50px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-top: 0.5px solid var(--line);
+  color: var(--t);
+  font-size: 16px;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+/* перший видимий рядок без лінії над ним (значок ховається, якщо він уже є) */
+.set-rows h2 + .set-row,
+.set-rows h2 + .set-row[hidden] + .set-row {
+  border-top: 0;
+}
+.set-row svg {
+  color: var(--t2);
+}
+.set-row::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-top: 1.8px solid var(--t2);
+  border-right: 1.8px solid var(--t2);
+  transform: rotate(45deg);
+}
+.set-row:active {
+  opacity: 0.6;
+}
+.set-out {
+  margin: 0;
+  text-align: center;
+}
+#help-sheet .panel {
+  max-width: 480px;
+}
+
 /* ---------- Timeline ---------- */
 .tl-year {
   font-size: 26px;
@@ -556,7 +960,6 @@ input[type="checkbox"] {
   color: var(--t);
   font-size: 15px;
   font-weight: 600;
-  text-transform: capitalize;
   letter-spacing: -0.01em;
   cursor: pointer;
   transition: opacity 0.15s ease, transform 0.12s ease;
