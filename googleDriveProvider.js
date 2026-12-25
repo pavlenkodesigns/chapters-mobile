@@ -141,6 +141,17 @@ function create(opts) {
   const allOps = () => Promise.all([kvGet('up'), tx('ops', 'readonly', s => s.getAll())])
     .then(([up, a]) => (a || []).map(x => withUp(x, up && up[x.opid])).sort((x, y) => x.created - y.created));
 
+  /* --- щойно додані відео й голосові (2.13.2) ---
+     Після відправки телефон їх у базі не тримає, а програма на комп’ютері забирає відео й ще хвилину-дві робить легку копію.
+     Поки застосунок відкритий, показуємо їх просто з файлу, який дала людина: грають одразу, і качати нічого не треба.
+     Лише для показу на цьому телефоні: у Google Drive, у файл розділу й за посиланням іде очищений файл */
+  const near = new Map(), NEAR_MAX = 500e6;
+  function keepNear(mid, file) {
+    near.set(mid, file);
+    let sum = 0;
+    for (const [id, f] of [...near].reverse()) { sum += f.size || 0; if (sum > NEAR_MAX && id !== mid) near.delete(id); }
+  }
+
   /* --- сесія й стан --- */
   const SKEY = 'cs_gd';
   const lsGet = k => { try { return o.ls.getItem(k); } catch (e) { return null; } };
@@ -271,7 +282,7 @@ function create(opts) {
   async function signOut(a) {
     a = a || {};
     if (a.revoke && sess.token) { try { await o.fetch('https://oauth2.googleapis.com/revoke?' + qs({ token: sess.token }), { method: 'POST' }); } catch (e) {} }
-    sess = {}; saveSess(); lsDel('cs_gd_state'); lsDel(PCKEY); lsDel(PDKEY); dirs = {}; rootP = null; rIdxP = null; rGen++;
+    sess = {}; saveSess(); lsDel('cs_gd_state'); lsDel(PCKEY); lsDel(PDKEY); dirs = {}; rootP = null; rIdxP = null; rGen++; near.clear();
     await Promise.all([tx('docs', 'readwrite', s => s.clear()), tx('blobs', 'readwrite', s => s.clear()), tx('kv', 'readwrite', s => s.clear())]).catch(() => {});
     rIdxP = null;  // ще раз: поки чистили базу, хтось міг прочитати старий список
     set({ status: 'signed_out', email: '', error: null, folder: 'unknown', syncedAt: 0, quota: null, pc: null, pcDrive: false, cleaning: 0, sending: null });
@@ -512,7 +523,7 @@ function create(opts) {
   function fromAdd(x) {
     const p = x.op, sent = id => (p.media || []).find(m => m.id === id) || {};
     return { id: p.id, date: p.date, time: p.time, kind: p.kind, text: p.kind === 'note' || p.kind === 'post' ? p.text || '' : '', caption: p.caption || '', style: p.style === 'note' ? 'note' : '', links: [], private: !!p.private,
-      updated_at: p.updated_at, hasOriginalOnDesktop: false, cloudPreviewOnly: false, pending: x.state,
+      updated_at: p.updated_at, sentAt: x.sentAt || 0, hasOriginalOnDesktop: false, cloudPreviewOnly: false, pending: x.state,
       media: (x.files || []).map(f => ({ id: f.mid, name: f.name, kind: f.kind, size: f.size, title: f.title || '', blob: cleanBlob(f), thumb: null, view: null, full: null,
         // копії в телефоні вже немає (або в телефоні лише зменшена копія фото), а сам файл лежить у Google Drive (transit/):
         // звідти його й відкриваємо, поки ПК не обробив запис
@@ -884,8 +895,16 @@ function create(opts) {
     if (dropped) syncChaptersToDrive().catch(() => {});  // список у Drive — без видалених глав
     return Array.from(byId.values()).sort((x, y) => (y.created || 0) - (x.created || 0));
   }
+  /* (2.13.2) Файлів, які телефон ще не надіслав, у сам розділ не кладемо: вони лежать у записі, і розділ бере їх звідти (chBare, chFresh).
+     Інакше відео займало б місце в телефоні двічі, а очищений файл, складений із кусків, Safari ще й зберіг би в кілька разів більшим
+     (див. clean-media.js). Маленька копія фото (small) важить мало, вона лишається */
+  const leanChapter = ch => Object.assign({}, ch, { days: (ch.days || []).map(d => Object.assign({}, d, {
+    entries: (d.entries || []).map(e => Object.assign({}, e, { media: (e.media || []).map(m => {
+      if (!m.blob || m.small) return m;
+      const c = Object.assign({}, m); delete c.blob; return c;
+    }) })) })) });
   async function saveLocalChapter(ch) {
-    const rec = Object.assign({}, ch, { updated: o.now(), source: 'local', syncState: 'pending', syncError: '' });
+    const rec = Object.assign(leanChapter(ch), { updated: o.now(), source: 'local', syncState: 'pending', syncError: '' });
     await tx('chapters', 'readwrite', s => s.put(rec));
     if (sessionStatus() === 'ok' && st.online) {
       if (chSyncP) await chSyncP.catch(() => {});  // відправка, що вже йде, могла взяти список ще без цієї глави
@@ -1173,6 +1192,7 @@ function create(opts) {
     });
     op.media = files.map((f, n) => Object.assign({ id: f.mid, name: f.name, size: f.size, sha: f.sha, transit: 'transit/' + f.transitName }, prepared[n].poster ? { poster: prepared[n].poster } : {},
       prepared[n].geo ? { geo: prepared[n].geo } : {}, f.cl ? { cl: f.cl } : {}));
+    for (const f of files) if (f.kind === 'video' || f.kind === 'audio') keepNear(f.mid, f.blob);
     const x = await enqueue(op, files);
     return [x.op.id];
   }
@@ -1183,7 +1203,7 @@ function create(opts) {
     if ('private' in patch) op.private = !!patch.private;
     return enqueue(op, []);
   }
-  async function deleteEntry(entry) { return enqueue(base(entry, { op: 'delete', device: await dev() }), []); }
+  async function deleteEntry(entry) { (entry.media || []).forEach(m => near.delete(m.id)); return enqueue(base(entry, { op: 'delete', device: await dev() }), []); }
   async function moveEntry(entry, to) { return enqueue(base(entry, { op: 'move', to, device: await dev() }), [], { snap: Object.assign({}, entry, { media: (entry.media || []).map(m => Object.assign({}, m, { blob: null })) }) }); }
 
   // запис, який чекав відправки ще зі старої версії (до 2.13.0): чистимо файл перед самою відправкою
@@ -1465,7 +1485,7 @@ function create(opts) {
 
   return {
     init, signIn, resume, signOut, refresh, flush, retryFailed, retryOp, dropOp, getQuota: () => st.quota, refreshQuota, MAX_FILE,
-    getDay, listMonth, listDates, search, searchArchive, listChapters, listLocalChapters, getChapterBuilds, saveLocalChapter, deleteLocalChapter, syncChapters: syncChaptersToDrive, getMedia, processedMedia, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps, slimSent, cleanSent,
+    getDay, listMonth, listDates, search, searchArchive, listChapters, listLocalChapters, getChapterBuilds, saveLocalChapter, deleteLocalChapter, syncChapters: syncChaptersToDrive, getMedia, processedMedia, nearFile: id => near.get(id) || null, dropNear: id => { near.delete(id); }, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps, slimSent, cleanSent,
     linkFiles, linkAccess, putLink, putCard, dropCards, dropLink, getLinks, setLink, pcLinkFiles,
     // розділи, видалені на ПК чи на цьому телефоні (посилання на них треба закрити)
     deletedChapters: async () => { const gone = await deletedChapterIds(); Object.keys(myDeleted()).forEach(id => gone.add(id)); return gone; },

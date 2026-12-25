@@ -87,6 +87,10 @@ const addDays = (ds, delta) => { const d = new Date(ds + 'T12:00'); d.setDate(d.
 const MN = ['Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень', 'Липень', 'Серпень', 'Вересень', 'Жовтень', 'Листопад', 'Грудень'];
 const escHtml = s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// скільки разів застосунок згортали: відео, якого довго чекали, саме після повернення не вмикаємо (2.13.2)
+let hides = 0;
+document.addEventListener('visibilitychange', () => { if (document.hidden) hides++; });
+
 function mount(a) {
   const cloud = a.cloud, T = new Date(), today = isoDay(T);
   // чи підключалась уже програма на ПК до цього Drive. Хто поки працює тільки з телефона, тому написи про комп’ютер не показуємо
@@ -183,6 +187,30 @@ function mount(a) {
   const isVidPath = p => /\.(mp4|mov|webm|m4v|ogv)(\?|$)/i.test(p || '');
   // відео грає легка версія, якщо вона є (2.10.3): коли оригінали в Google Drive, там лежить і оригінал довгого відео — він у кілька разів більший
   const vidPick = pm => pm.lite || pm.full || (isVidPath(pm.view) ? pm.view : '');
+  /* Відео, якого ще немає (2.13.2). Програма на комп’ютері забирає надіслане відео з transit/ і хвилину-дві робить легку копію. У цей час
+     узяти його ніде, але це не помилка: показуємо, що відео готується, і самі перевіряємо, чи вже можна його дивитися.
+     step — як часто перевіряємо, max — скільки чекаємо, soon — скільки часу після запису вважаємо, що копію ще роблять */
+  const VW = Object.assign({ step: 6000, max: 600000, soon: 6 * 3600e3 }, (window.CHAPTERS_CONFIG || {}).videoWait);
+  const VW_TEXT = 'Відео готується, зачекайте трохи.';
+  const nap = ms => new Promise(r => setTimeout(r, ms));
+  const beingMade = e => Date.now() - Math.max(e.sentAt || 0, Date.parse(e.updated_at || '') || 0) < VW.soon;
+  // файл, який щойно додали на цьому телефоні: поки застосунок відкритий, він ще тут, тож грає одразу
+  const nearOf = m => (cloud.nearFile && m && m.id && cloud.nearFile(m.id)) || null;
+  // чи людина це місце зараз не бачить: прогорнула далі або закрила розділ. Убік — за серединою кадру: у стрічці кадрів сусідній трохи заходить на екран
+  const unseen = el => { const w = el.ownerDocument.defaultView, r = el.getBoundingClientRect(), x = (r.left + r.right) / 2; return !w || r.bottom < 0 || r.top > w.innerHeight || x < 0 || x > w.innerWidth; };
+  // get() — узяти відео. Файлу ще немає — чекаємо й пробуємо знову, поки картка на екрані (alive). onWait — показати, що відео готується.
+  // fresh — копію ще можуть робити. Запис старий, і комп’ютер його не брав (err.taken) — чекати нічого: файлу справді немає
+  async function untilReady(get, fresh, alive, onWait) {
+    const until = Date.now() + VW.max;
+    for (;;) {
+      try { return await get(); }
+      catch (err) {
+        if (!err || err.code !== 'notfound' || !(err.taken || fresh) || !alive()) throw err;
+        if (Date.now() >= until) throw Object.assign(err, { late: true });
+        onWait(); await nap(VW.step);
+      }
+    }
+  }
   /* Голосове (2.9.0): спершу копія, яку ПК зробив для будь-якого пристрою (m.voice — AAC .m4a), потім сам файл.
      Старі голосові Google Drive віддає як «невідомий файл»: тип ставимо за назвою, інакше iPhone їх не грає (у файлі глави — «error») */
   const AUD_T = { m4a: 'audio/mp4', mp4: 'audio/mp4', m4b: 'audio/mp4', aac: 'audio/aac', mp3: 'audio/mpeg', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', webm: 'audio/webm', weba: 'audio/webm', wav: 'audio/wav', flac: 'audio/flac', amr: 'audio/amr' };
@@ -193,6 +221,7 @@ function mount(a) {
   async function audioBlob(m, e, topt) {
     if (m.blob) return m.blob;
     if (m.voice) { try { return audioTyped(await cloud.getMedia(m.voice), m.voice); } catch (_) {} }
+    const here = nearOf(m); if (here) return audioTyped(here, m.name);
     const p = m.full || m.view;
     if (p) return audioTyped(await cloud.getMedia(p), p);
     if (m.transit && e) return audioTyped(await transitMedia(m, e, audPick, topt), m.name || m.transit);
@@ -206,7 +235,7 @@ function mount(a) {
       if (!err || err.code !== 'notfound' || !cloud.processedMedia) throw err;
       const pm = await cloud.processedMedia(e.date, e.id, m.id).catch(() => null);
       const p = pm && pick(pm);
-      if (!p) throw err;
+      if (!p) { err.taken = !!pm; throw err; }  // комп’ютер запис уже взяв, а копії ще немає
       return cloud.getMedia(p, opt);
     }
   }
@@ -481,7 +510,8 @@ function mount(a) {
       const thumbPath = (!compactMulti && isImg(m.view) ? m.view : '') || m.thumb || (isImg(m.view) ? m.view : '');
       // обкладинка, яку зробив сам телефон, коли людина додала відео (data:…): поки ПК не зробив свою
       const posterUrl = !thumbPath && isPoster(m.poster) ? m.poster : '';
-      if (thumbPath || vidSrcPath) {
+      const canPlay = !!(vidSrcPath || nearOf(m));
+      if (thumbPath || canPlay) {
         // обкладинки немає зовсім: просте сіре поле. Порожня картинка без адреси на iPhone може не показатися зовсім
         const ph = thumbPath ? h('img', { alt: m.title || '', class: 'ph', loading: 'lazy' }) : posterUrl ? h('img', { alt: m.title || '', src: posterUrl }) : h('div', { class: 'vph' });
         wrap.append(ph);
@@ -492,14 +522,21 @@ function mount(a) {
               return u;
             }).catch(() => '')
           : Promise.resolve(posterUrl);
-        if (vidSrcPath) {
+        const badge = h('span', { class: 'vplay', 'aria-label': 'Відтворити відео' }, svgIcon(PLAY_D, 26));
+        const say = (text, cls) => { const n = wrap.querySelector('.cnote'); if (n) n.remove(); if (text) wrap.append(h('div', { class: 'cnote' + (cls || ''), text })); };
+        // відео ще готується: замість ▶ крутиться коло, внизу кадру — пояснення
+        const waitLook = () => {
+          if (badge.classList.contains('wait')) return;
+          badge.classList.add('wait'); badge.setAttribute('aria-label', 'Відео готується'); badge.replaceChildren(h('span', { class: 'spinner' }));
+          say(VW_TEXT, ' vwait');
+        };
+        if (canPlay) {
           // Відео з хмари вантажимо лише після дотику: легка версія важить десятки МБ, а день може мати кілька відео.
           // Обкладинка — звичайна картинка поверх плеєра; прибираємо її самі, щойно відео справді заграло.
           // Вбудовану обкладинку плеєра (poster) не ставимо: на iPhone вона інколи лишається поверх відео, яке вже грає.
-          const badge = h('span', { class: 'vplay', 'aria-label': 'Відтворити відео' }, svgIcon(PLAY_D, 26));
           wrap.classList.add('vpost'); wrap.append(badge);
           let v = null, state = 'idle'; // idle → loading → ready (iPhone чекає ще одного дотику) → shown
-          const playIcon = () => { badge.classList.remove('loading'); badge.replaceChildren(svgIcon(PLAY_D, 26)); };
+          const playIcon = () => { badge.classList.remove('loading', 'wait'); badge.setAttribute('aria-label', 'Відтворити відео'); badge.replaceChildren(svgIcon(PLAY_D, 26)); };
           const reveal = vv => {
             if (v !== vv || state === 'shown') return;
             state = 'shown';
@@ -512,8 +549,7 @@ function mount(a) {
             if (v) { v.remove(); v = null; }
             state = 'idle';
             wrap.classList.remove('vload');
-            playIcon();
-            if (text) wrap.append(h('div', { class: 'cnote', text }));
+            playIcon(); say(text);
           };
           const start = vv => {
             let p = null;
@@ -533,8 +569,9 @@ function mount(a) {
               return;
             }
             if (state !== 'idle') return;
-            state = 'loading';
-            const note = wrap.querySelector('.cnote'); if (note) note.remove();
+            const here = nearOf(m);  // відео ще в цьому телефоні: нічого не качаємо
+            if (!here && !vidSrcPath) { wrap.replaceWith(mediaEl(m, e, compactMulti)); return; }  // було лише тут, а телефон його вже прибрав
+            state = 'loading'; say('');
             // Плеєр одразу ставимо на сторінку під обкладинку і запускаємо ще під час дотику:
             // тоді iPhone дозволить грати зі звуком, коли відео завантажиться
             const vv = v = h('video', { class: 'cv-video' });
@@ -551,27 +588,57 @@ function mount(a) {
               else reveal(vv);
             });
             vv.addEventListener('timeupdate', () => { if (vv.currentTime > 0.3 && !vv.paused) reveal(vv); });
-            vv.addEventListener('error', () => { if (v === vv && vv.getAttribute('src') && state !== 'shown') fail('Не вдалося відтворити відео на цьому пристрої.'); });
+            vv.addEventListener('error', () => {
+              if (v !== vv || !vv.getAttribute('src') || state === 'shown') return;
+              if (!here) { fail('Не вдалося відтворити відео на цьому пристрої.'); return; }
+              // телефон уже прибрав цей файл або не вміє його грати: беремо відео з Google Drive
+              cloud.dropNear(m.id); const el = mediaEl(m, e, compactMulti); wrap.replaceWith(el); if (el.onclick) el.click();
+            });
             wrap.classList.add('vload');
             wrap.prepend(vv);
             try { const p0 = vv.play(); if (p0 && p0.catch) p0.catch(() => {}); } catch (err) {}
             const lbl = h('b', { text: '0%' });
-            badge.replaceChildren(lbl); badge.classList.add('loading');
+            const hid = hides; let waited = false;
+            const pctLook = () => { badge.classList.remove('wait'); badge.classList.add('loading'); badge.replaceChildren(lbl); };
+            if (!here) pctLook();
             try {
               const vOpt = { noCache: true, onProgress: (got, total) => {
+                if (badge.classList.contains('wait')) { say(''); pctLook(); }
                 lbl.textContent = total ? Math.min(99, Math.floor(got / total * 100)) + '%' : (got / 1048576).toFixed(0) + ' МБ';
               } };
-              let b = vidSrcPath === m.transit ? await transitMedia(m, e, vidPick, vOpt) : await cloud.getMedia(vidSrcPath, vOpt);
+              let b = here || (vidSrcPath !== m.transit ? await cloud.getMedia(vidSrcPath, vOpt)
+                // запис ще в черзі (pending), а файлу в transit/ вже немає — отже, його забрав комп’ютер, хоч би скільки часу минуло
+                : await untilReady(() => transitMedia(m, e, vidPick, vOpt), !!e.pending || beingMade(e), () => v === vv && wrap.isConnected, () => { waited = true; waitLook(); }));
               if (v !== vv) return;
+              say('');
               if (!wrap.isConnected) { fail(''); return; } // запис уже закрили: не вмикаємо відео, якого не видно
-              if (!/^video\//i.test(b.type || '')) b = new Blob([b], { type: /\.mov(\?|$)/i.test(vidSrcPath) ? 'video/quicktime' : 'video/mp4' });
+              if (!/^video\//i.test(b.type || '')) b = new Blob([b], { type: /\.mov(\?|$)/i.test(here ? m.name : vidSrcPath) ? 'video/quicktime' : 'video/mp4' });
+              // поки вантажилось, увімкнули інше відео або, поки воно готувалося, картку прогорнули чи застосунок згорнули: саме не вмикається, чекає дотику
+              const off = waited && (hides !== hid || unseen(wrap));
+              if (off) vv.pause();  // play() із самого дотику ще діє: без паузи відео заграло б, щойно отримає файл
               vv.src = keep(URL.createObjectURL(b));
-              if (vv.dataset.held) { state = 'ready'; playIcon(); return; } // поки вантажилось, увімкнули інше відео
+              if (vv.dataset.held || off) { state = 'ready'; playIcon(); return; }
               start(vv);
             } catch (err) {
-              if (v === vv) fail('Не вдалося завантажити відео. Торкніться ще раз.');
+              if (v === vv) fail(err && err.late ? 'Відео ще готується. Спробуйте за кілька хвилин.'
+                : err && err.code === 'offline' ? 'Немає зв’язку. Торкніться ще раз, коли з’явиться інтернет.' : 'Не вдалося завантажити відео. Торкніться ще раз.');
             }
           };
+        } else if (beingMade(e)) {
+          // комп’ютер уже забрав відео й робить легку копію: щойно вона буде в Google Drive, картка сама стане звичайним відео
+          wrap.classList.add('vpost'); wrap.append(badge); waitLook();
+          (async () => {
+            const until = Date.now() + VW.max;
+            while (Date.now() < until) {
+              await nap(VW.step);
+              if (!wrap.isConnected) return;  // картку перемалювали або закрили
+              if (document.hidden) continue;
+              const pm = await cloud.processedMedia(e.date, e.id, m.id).catch(() => null);
+              if (!wrap.isConnected) return;
+              if (pm && vidPick(pm)) { const now = Object.assign({}, m); CLOUD_KEYS.forEach(k => { if (pm[k]) now[k] = pm[k]; }); wrap.replaceWith(mediaEl(now, e, compactMulti)); return; }
+            }
+            badge.remove(); say('Відео ще готується. Загляньте сюди трохи пізніше.');
+          })();
         } else {
           loadPoster.then(pUrl => {
             if (!pUrl) { ph.replaceWith(h('div', { class: 'cnote', text: 'Превʼю відео недоступне' })); return; }
@@ -775,7 +842,8 @@ function mount(a) {
 
   function snapSig(dates, dayDocs) {
     const dPart = (dates || []).slice(0, 30).map(x => `${x.date}:${x.count}`).join(',');
-    const ePart = (dayDocs || []).map(d => (d.entries || []).map(e => `${e.id}:${e.updated_at || ''}:${e.pending || ''}`).join(';')).join('|');
+    const has = m => (m.lite || m.full || m.transit ? 1 : 0) + (m.view || m.thumb ? 2 : 0) + (m.voice ? 4 : 0);  // (2.13.2) які копії файлу вже є
+    const ePart = (dayDocs || []).map(d => (d.entries || []).map(e => `${e.id}:${e.updated_at || ''}:${e.pending || ''}:${(e.media || []).map(has).join('')}`).join(';')).join('|');
     return `${dPart}#${ePart}`;
   }
 
@@ -1226,7 +1294,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '64';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '65';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
@@ -1631,10 +1699,11 @@ function mount(a) {
       video(m, e) {
         const pv = m.thumb || (isImgPath(m.view) ? m.view : '');
         // розмір кадру (--r) додає сама розмітка відео (chVideo) — із запису, тож місце під відео одразу як у файлі глави
-        if (m.blob || m.full || m.lite || isVidPath(m.view) || m.transit) return { a: reg('vid', m, e) + (!pv && isPoster(m.poster) ? ` poster="${m.poster}"` : '') };
-        // самого відео в Google Drive немає (оригінал довгого відео — лише на ПК): показуємо обкладинку
-        if (pv) return { a: reg('vthumb', m, e), fix: fix(m), thumb: true, note: 'Відео (оригінал на ПК)' };
-        if (isPoster(m.poster)) return { a: ` src="${m.poster}"`, fix: fix(m), thumb: true, note: 'Відео (оригінал на ПК)' };
+        if (m.blob || m.full || m.lite || isVidPath(m.view) || m.transit || nearOf(m)) return { a: reg('vid', m, e) + (!pv && isPoster(m.poster) ? ` poster="${m.poster}"` : '') };
+        // самого відео в Google Drive немає (оригінал довгого відео — лише на ПК) або легка копія ще робиться: показуємо обкладинку
+        const note = beingMade(e) ? 'Відео ще готується' : 'Відео (оригінал на ПК)';
+        if (pv) return { a: reg('vthumb', m, e), fix: fix(m), thumb: true, note };
+        if (isPoster(m.poster)) return { a: ` src="${m.poster}"`, fix: fix(m), thumb: true, note };
         return null;
       },
       audio: (m, e) => (m.blob || m.voice || m.full || m.view || m.transit) ? { a: reg('aud', m, e) } : null
@@ -1672,6 +1741,7 @@ function mount(a) {
           const c = await window.CSCircleCache.get(m.name).catch(() => null);
           if (c) return c;
         }
+        const here = nearOf(m); if (here) return videoTyped(here, m.name);
         const p = m.lite || m.full || (isVidPath(m.view) ? m.view : '');  // довге відео — легкою версією (2.10.3), як і за посиланням
         let b = p ? await cloud.getMedia(p, { noCache: true }) : m.transit ? await transitMedia(m, e, vidPick, { noCache: true }) : null;
         if (b && !/^video\//i.test(b.type || '')) b = new Blob([b], { type: /\.mov(\?|$)/i.test(p || m.name || '') ? 'video/quicktime' : 'video/mp4' });
@@ -1689,7 +1759,10 @@ function mount(a) {
       if (role === 'src' && el.getAttribute('src')) return Promise.resolve();
       const key = i + ':' + role;
       if (!jobs.has(key)) {
-        const p = later(() => blobOf(it, role), want === 'full').then(b => {
+        const get = () => later(() => blobOf(it, role), want === 'full');
+        // (2.13.2) відео щойно забрав комп’ютер, легкої копії ще немає: коло на кадрі крутиться, доки вона не з’явиться. Між спробами черга вільна для фото
+        const hid = hides; let waited = false;
+        const p = (role === 'src' && it.k === 'vid' ? untilReady(get, beingMade(it.e || {}), () => el.isConnected && !!doc.defaultView, () => { waited = true; }) : get()).then(b => {
           if (!el.isConnected) return;
           const u = win.URL.createObjectURL(b);  // адреса живе, поки відкрита сторінка глави
           if (role === 'bg') el.style.backgroundImage = `url('${u}')`;
@@ -1698,6 +1771,7 @@ function mount(a) {
           // голосове: довжину беремо з самого файлу, щоб її було видно ще до того, як його ввімкнули
           const ap = it.k === 'aud' && el.closest('.ap');
           if (ap && !ap.dataset.d) chAudioDur(b).then(d => { if (d && !ap.dataset.d) { ap.dataset.d = String(d); el.dispatchEvent(new win.Event('durationchange')); } });
+          if (waited && (hides !== hid || unseen(el))) throw new Error('later');  // поки чекали, сторінку прогорнули: саме не вмикається, ▶ запустить його одразу
         });
         p.catch(() => {
           jobs.delete(key);
@@ -1780,11 +1854,11 @@ function mount(a) {
   // (2.10.4) transit, sent — файл уже в Google Drive, хоч розділ створили, поки телефон його ще надсилав; копії в телефоні й обкладинки відео:
   // у розділі, який прийшов з іншого телефона, їх немає — у списку розділів картинок не зберігаємо, вони є в самих записах
   const CLOUD_KEYS = ['thumb', 'view', 'full', 'lite', 'voice', 'transit', 'sent', 'w', 'h'];
-  async function chFresh(ch) {
+  async function chFresh(ch, bareOnly) {  // bareOnly — перечитуємо лише дні, де чогось бракує
     const days = (ch.days || []).map(d => ({ date: d.date, entries: (d.entries || []).map(e => Object.assign({}, e, { media: (e.media || []).map(m => Object.assign({}, m)) })) }));
     await chPool(days, 4, async d => {
-      if (!d.entries.some(e => e.id && e.media.length)) return;
-      let fresh = null; try { fresh = await cloud.getDay(d.date); } catch (_) { return; }
+      if (!d.entries.some(e => e.id && (bareOnly ? e.media.some(chBare) : e.media.length))) return;
+      let fresh = null; try { fresh = await cloud.getDay(d.date, { force: !!bareOnly }); } catch (_) { return; }  // бракує — читаємо день заново, а не з пам’яті телефона
       const byId = new Map(((fresh && fresh.entries) || []).map(e => [e.id, e]));
       for (const e of d.entries) {
         const fe = e.id && byId.get(e.id);
@@ -1802,8 +1876,13 @@ function mount(a) {
     return Object.assign({}, ch, { days });
   }
   // розділ для перегляду й для файлу (2.10.4): якщо в ньому бракує файлів чи обкладинок відео, беремо їх із записів; усе на місці — записів не перечитуємо
-  const chBare = m => m.id && !m.blob && !m.view && !m.thumb && (m.kind === 'audio' ? !m.voice && !m.full && !m.transit : !isPoster(m.poster) && !(m.kind === 'image' && m.transit));
-  const chWhole = async ch => (ch.days || []).some(d => (d.entries || []).some(e => (e.media || []).some(chBare))) ? chFresh(ch) : ch;
+  // (2.13.2) бракує й тоді, коли розділ створили, поки телефон ще надсилав файл або комп’ютер ще робив легку копію відео
+  const chBare = m => {
+    if (!m.id || m.blob) return false;
+    if (m.kind === 'video') return !(vidPick(m) || m.transit) || !(m.view || m.thumb || isPoster(m.poster));
+    return !m.view && !m.thumb && !m.transit && (m.kind !== 'audio' || (!m.voice && !m.full));
+  };
+  const chWhole = async ch => (ch.days || []).some(d => (d.entries || []).some(e => (e.media || []).some(chBare))) ? chFresh(ch, true) : ch;
   const linkSig = s => { let x = 0x811c9dc5; for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 0x01000193) >>> 0; } return x.toString(36) + '.' + s.length.toString(36); };
   // файли, потрібні іншим посиланням — іншим розділам телефона й посиланням із програми на ПК (2.10.1): їх не закриваємо
   const linkOthers = async (links, chId) => {

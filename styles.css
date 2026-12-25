@@ -2769,6 +2769,26 @@ body.sheet-open {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+/* відео готується: комп’ютер ще робить легку копію (2.13.2) */
+.vplay.wait .spinner {
+  width: 26px;
+  height: 26px;
+  border: 2.5px solid rgba(255, 255, 255, 0.28);
+  border-top-color: #fff;
+}
+.cm > .cnote.vwait {
+  position: absolute;
+  z-index: 3;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  margin: 0;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  text-align: center;
+}
 .cm-grid .vplay {
   width: 44px;
   height: 44px;
