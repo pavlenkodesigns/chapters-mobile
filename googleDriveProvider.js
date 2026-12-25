@@ -3,6 +3,7 @@
    і надсилає нові записи та зміни в inbox/ (оригінали фото й файлів у transit/). У days/, search/ і calendar.json телефон НІКОЛИ не пише:
    їх збирає лише ПК, тож гонок запису немає. Записи з inbox/, яких ПК ще не зібрав, телефон теж читає (2.5.0): так їх видно
    на будь-якому пристрої. Доступ: scope drive.file. Без власного сервера.
+   Перед відправкою фото й відео очищаються від службових даних (2.13.0, clean-media.js), а місце зйомки їде окремо, у самому записі (geo).
    Підключення: window.GoogleDriveProvider.create({clientId, redirectUri}) -> об’єкт провайдера (див. return у кінці). */
 (function (root) {
 'use strict';
@@ -98,7 +99,8 @@ async function sha256Blob(blob, cr) {
 /* ---------- провайдер ---------- */
 function create(opts) {
   const o = Object.assign({ fetch: root.fetch && root.fetch.bind(root), idb: root.indexedDB, ls: root.localStorage, loc: root.location,
-    hist: root.history, doc: root.document, crypto: root.crypto, now: () => Date.now(), redirectUri: '' }, opts || {});
+    hist: root.history, doc: root.document, crypto: root.crypto, now: () => Date.now(), redirectUri: '',
+    cleaner: root.CleanMedia, cleanDelay: 5000 }, opts || {});
 
   /* --- IndexedDB: kv, docs (кеш JSON), blobs (кеш превʼю), ops (черга й надіслане) --- */
   let dbp;
@@ -131,6 +133,7 @@ function create(opts) {
   const PDKEY = 'cs_pcd';  // (2.10.2) програма на ПК зберігає оригінали в Google Drive (manifest.json, originals: 'drive'): '1' так
   const st = { status: 'signed_out', email: '', online: true, error: null, folder: 'unknown', syncedAt: 0, pending: 0, failed: 0, busy: false, quota: null,
     pc: lsGet(PCKEY) === '1' ? true : lsGet(PCKEY) === '0' ? false : null, pcDrive: lsGet(PDKEY) === '1',
+    cleaning: 0,  // скільки надісланих раніше записів ще треба очистити від службових даних (2.13.0)
     rrev: 0 };  // rrev росте, коли змінився список записів з inbox/ від інших пристроїв: тоді екран оновлюється
   const subs = new Set();
   const snapshot = () => Object.assign({}, st);
@@ -251,7 +254,7 @@ function create(opts) {
     sess = {}; saveSess(); lsDel('cs_gd_state'); lsDel(PCKEY); lsDel(PDKEY); dirs = {}; rootP = null; rIdxP = null; rGen++;
     await Promise.all([tx('docs', 'readwrite', s => s.clear()), tx('blobs', 'readwrite', s => s.clear()), tx('kv', 'readwrite', s => s.clear())]).catch(() => {});
     rIdxP = null;  // ще раз: поки чистили базу, хтось міг прочитати старий список
-    set({ status: 'signed_out', email: '', error: null, folder: 'unknown', syncedAt: 0, quota: null, pc: null, pcDrive: false });
+    set({ status: 'signed_out', email: '', error: null, folder: 'unknown', syncedAt: 0, quota: null, pc: null, pcDrive: false, cleaning: 0 });
   }
 
   /* --- HTTP до Drive: токен, повтори, зрозумілі помилки --- */
@@ -408,80 +411,87 @@ function create(opts) {
     throw await httpErr(p);
   }
   // extra — ще якісь відомості про файл для Google Drive (опис сторінки розділу за посиланням, 2.11.0)
-  async function upload(dirParts, name, blob, mime, stateObj, saveState, extra) {
-    return viaDirs(async () => {
-      if (blob.size <= SIMPLE_MAX) {
-        const dir = await dirId(dirParts, true), old = await child(dir, name, false);
-        const method = old ? 'PATCH' : 'POST', url = old ? `${UP}/${old.id}` : UP, meta = Object.assign(old ? { name } : { name, parents: [dir] }, extra);
-        const bd = 'cs' + uuid(o.crypto).replace(/-/g, '');
-        const body = new Blob([`--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${bd}\r\nContent-Type: ${mime}\r\n\r\n`, blob, `\r\n--${bd}--`]);
-        return gfetch(url + '?uploadType=multipart&fields=id', { method, headers: { 'Content-Type': 'multipart/related; boundary=' + bd }, body });
+  const upload = (dirParts, name, blob, mime, stateObj, saveState, extra) => viaDirs(() => send(async () => {
+    const dir = await dirId(dirParts, true), old = await child(dir, name, false);
+    return { method: old ? 'PATCH' : 'POST', url: old ? `${UP}/${old.id}` : UP, meta: Object.assign(old ? { name } : { name, parents: [dir] }, extra) };
+  }, blob, mime, stateObj, saveState));
+  // новий вміст того самого файлу (2.13.0): номер, а з ним і посилання, лишається. Файлу вже немає — помилка notfound, нового не створюємо
+  const replaceFile = (id, name, blob, mime) => send(async () => ({ method: 'PATCH', url: `${UP}/${id}`, meta: { name } }), blob, mime);
+  // target() → куди вантажимо: { method, url, meta }
+  async function send(target, blob, mime, stateObj, saveState) {
+    if (blob.size <= SIMPLE_MAX) {
+      const { method, url, meta } = await target();
+      const bd = 'cs' + uuid(o.crypto).replace(/-/g, '');
+      const body = new Blob([`--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${bd}\r\nContent-Type: ${mime}\r\n\r\n`, blob, `\r\n--${bd}--`]);
+      return gfetch(url + '?uploadType=multipart&fields=id', { method, headers: { 'Content-Type': 'multipart/related; boundary=' + bd }, body });
+    }
+    const stObj = stateObj || {};
+    const persist = saveState || (() => Promise.resolve());
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let offset = 0;
+      if (stObj.uploadUrl) {
+        const pr = await probeResumable(stObj.uploadUrl, blob.size);
+        if (pr.done) { stObj.uploadUrl = null; stObj.offset = blob.size; await persist(); return pr.res; }
+        if (pr.expired) { stObj.uploadUrl = null; stObj.offset = 0; await persist(); }
+        else { offset = pr.offset; stObj.offset = offset; await persist(); }
       }
-      const stObj = stateObj || {};
-      const persist = saveState || (() => Promise.resolve());
-      for (let attempt = 0; attempt < 2; attempt++) {
-        let offset = 0;
-        if (stObj.uploadUrl) {
-          const pr = await probeResumable(stObj.uploadUrl, blob.size);
-          if (pr.done) { stObj.uploadUrl = null; stObj.offset = blob.size; await persist(); return pr.res; }
-          if (pr.expired) { stObj.uploadUrl = null; stObj.offset = 0; await persist(); }
-          else { offset = pr.offset; stObj.offset = offset; await persist(); }
-        }
-        if (!stObj.uploadUrl) {
-          const dir = await dirId(dirParts, true), old = await child(dir, name, false);
-          const method = old ? 'PATCH' : 'POST', url = old ? `${UP}/${old.id}` : UP, meta = Object.assign(old ? { name } : { name, parents: [dir] }, extra);
-          const r = await gfetch(url + '?uploadType=resumable&fields=id', { method, headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': mime, 'X-Upload-Content-Length': String(blob.size) }, body: JSON.stringify(meta) });
-          const loc = r.headers.get('Location'); if (!loc) throw new CloudError('error', 'Google не повернув адресу завантаження.');
-          stObj.uploadUrl = loc; stObj.offset = 0; await persist();
-        }
-        let restart = false;
-        while (offset < blob.size) {
-          const chunk = blob.slice(offset, Math.min(offset + CHUNK_SIZE, blob.size));
-          const end = offset + chunk.size - 1;
-          let p;
-          try {
-            p = await o.fetch(stObj.uploadUrl, {
-              method: 'PUT',
-              headers: { 'Content-Type': mime, 'Content-Range': `bytes ${offset}-${end}/${blob.size}` },
-              body: chunk
-            });
-          } catch (e) { set({ online: false }); throw new CloudError('offline'); }
-          if (!st.online) set({ online: true });
-          if (p.status === 308) {
-            let next = parseRangeEnd(p.headers && p.headers.get('Range'));
-            if (next === null) {
-              const pr = await probeResumable(stObj.uploadUrl, blob.size);
-              if (pr.done) { stObj.uploadUrl = null; stObj.offset = blob.size; await persist(); return pr.res; }
-              if (pr.expired) { stObj.uploadUrl = null; stObj.offset = 0; await persist(); restart = true; break; }
-              next = pr.offset;
-            }
-            if (next <= offset) throw new CloudError('rate', 'Сервер не підтвердив прийом фрагмента.');
-            offset = next;
-            stObj.offset = offset; await persist(); continue;
-          }
-          if (p.ok) { stObj.uploadUrl = null; stObj.offset = blob.size; await persist(); return p; }
-          if (p.status === 404 || p.status === 410) {
-            stObj.uploadUrl = null; stObj.offset = 0; await persist(); restart = true; break;
-          }
-          throw await httpErr(p);
-        }
-        if (!restart) break;
+      if (!stObj.uploadUrl) {
+        const { method, url, meta } = await target();
+        const r = await gfetch(url + '?uploadType=resumable&fields=id', { method, headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': mime, 'X-Upload-Content-Length': String(blob.size) }, body: JSON.stringify(meta) });
+        const loc = r.headers.get('Location'); if (!loc) throw new CloudError('error', 'Google не повернув адресу завантаження.');
+        stObj.uploadUrl = loc; stObj.offset = 0; await persist();
       }
-      throw new CloudError('error', 'Не вдалося завершити завантаження файлу.');
-    });
+      let restart = false;
+      while (offset < blob.size) {
+        const chunk = blob.slice(offset, Math.min(offset + CHUNK_SIZE, blob.size));
+        const end = offset + chunk.size - 1;
+        let p;
+        try {
+          p = await o.fetch(stObj.uploadUrl, {
+            method: 'PUT',
+            headers: { 'Content-Type': mime, 'Content-Range': `bytes ${offset}-${end}/${blob.size}` },
+            body: chunk
+          });
+        } catch (e) { set({ online: false }); throw new CloudError('offline'); }
+        if (!st.online) set({ online: true });
+        if (p.status === 308) {
+          let next = parseRangeEnd(p.headers && p.headers.get('Range'));
+          if (next === null) {
+            const pr = await probeResumable(stObj.uploadUrl, blob.size);
+            if (pr.done) { stObj.uploadUrl = null; stObj.offset = blob.size; await persist(); return pr.res; }
+            if (pr.expired) { stObj.uploadUrl = null; stObj.offset = 0; await persist(); restart = true; break; }
+            next = pr.offset;
+          }
+          if (next <= offset) throw new CloudError('rate', 'Сервер не підтвердив прийом фрагмента.');
+          offset = next;
+          stObj.offset = offset; await persist(); continue;
+        }
+        if (p.ok) { stObj.uploadUrl = null; stObj.offset = blob.size; await persist(); return p; }
+        if (p.status === 404 || p.status === 410) {
+          stObj.uploadUrl = null; stObj.offset = 0; await persist(); restart = true; break;
+        }
+        throw await httpErr(p);
+      }
+      if (!restart) break;
+    }
+    throw new CloudError('error', 'Не вдалося завершити завантаження файлу.');
   }
 
   /* --- нормалізація записів --- */
   function normRemote(e) {
     return { id: e.id, date: e.date, time: e.time || '00:00:00', kind: e.kind, text: e.text || '', caption: e.caption || '', style: e.style === 'note' ? 'note' : '', links: e.links || [], private: !!e.private,
       updated_at: e.updated_at, hasOriginalOnDesktop: !!e.hasOriginalOnDesktop, cloudPreviewOnly: !!e.cloudPreviewOnly, pending: null,
-      media: (e.media || []).map(m => Object.assign({}, m)) };
+      // місце зйомки (geo) — лише в самому записі в Google Drive: на екрани, а з ними й у розділи та посилання, не передаємо
+      media: (e.media || []).map(m => { const c = Object.assign({}, m); delete c.geo; return c; }) };
   }
+  /* (2.13.0) У базі телефона лежить сам файл, як його дала людина, і поруч — parts: що з нього лишити. Чистий файл складаємо щоразу, коли
+     він потрібен (відправка, показ, розділ). Складений файл у базу не кладемо: Safari зберіг би його зіпсованим (див. clean-media.js) */
+  const cleanBlob = f => f.blob && f.parts && o.cleaner ? o.cleaner.build(f.blob, f.parts) : f.blob || null;
   function fromAdd(x) {
     const p = x.op, sent = id => (p.media || []).find(m => m.id === id) || {};
     return { id: p.id, date: p.date, time: p.time, kind: p.kind, text: p.kind === 'note' || p.kind === 'post' ? p.text || '' : '', caption: p.caption || '', style: p.style === 'note' ? 'note' : '', links: [], private: !!p.private,
       updated_at: p.updated_at, hasOriginalOnDesktop: false, cloudPreviewOnly: false, pending: x.state,
-      media: (x.files || []).map(f => ({ id: f.mid, name: f.name, kind: f.kind, size: f.size, title: f.title || '', blob: f.blob || null, thumb: null, view: null, full: null,
+      media: (x.files || []).map(f => ({ id: f.mid, name: f.name, kind: f.kind, size: f.size, title: f.title || '', blob: cleanBlob(f), thumb: null, view: null, full: null,
         // копії в телефоні вже немає (або в телефоні лише зменшена копія фото), а сам файл лежить у Google Drive (transit/):
         // звідти його й відкриваємо, поки ПК не обробив запис
         transit: (!f.blob || f.small) && f.done && f.transitName ? 'transit/' + f.transitName : null,
@@ -532,6 +542,7 @@ function create(opts) {
         const x = { id: m.id, name: s(m.name, 300), size: Math.max(0, +m.size || 0), title: s(m.title, 200) };
         if (typeof m.transit === 'string' && /^transit\/[^/\\]+$/.test(m.transit)) x.transit = m.transit;
         if (okPoster(m.poster)) x.poster = m.poster;
+        if (m.cl) x.cl = 1;  // файл уже без службових даних (2.13.0)
         return x;
       });
     }
@@ -1077,7 +1088,7 @@ function create(opts) {
       set({ busy: true });
       try { const r = await readJson('calendar.json', { force: true }); await refreshAcks();
         const rinfo = await refreshRemote().catch(() => null); if (rinfo) await ackProcessed(rinfo).catch(() => {});
-        pcSince().catch(() => {}); refreshQuota().catch(() => {}); syncChaptersToDrive().catch(() => {}); slimSent(); set({ syncedAt: o.now(), error: null, folder: 'ok' }); return r.data; }
+        pcSince().catch(() => {}); refreshQuota().catch(() => {}); syncChaptersToDrive().catch(() => {}); slimSent(); cleanSent(); set({ syncedAt: o.now(), error: null, folder: 'ok' }); return r.data; }
       catch (e) { setErr(e); throw e; } finally { set({ busy: false }); refreshing = null; }
     })();
     return refreshing;
@@ -1089,13 +1100,25 @@ function create(opts) {
     const bmp = await createImageBitmap(file), c = o.doc.createElement('canvas'); c.width = bmp.width; c.height = bmp.height; c.getContext('2d').drawImage(bmp, 0, 0);
     return new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('toBlob')), 'image/jpeg', 0.92));
   }
+  // (2.13.0) прибрати з файлу місце зйомки, модель телефона й решту службових даних. Картинку і звук не змінюємо, документи не чіпаємо.
+  // cl: 1 — файл чистий, 2 — розібрати не вдалося, лишився як є (запис важливіший), 0 — такі файли не чистимо
+  async function cleanOf(blob, kind) {
+    if (!o.cleaner || kind === 'file') return { blob, parts: null, geo: null, date: '', changed: false, cl: 0 };
+    const c = await o.cleaner.clean(blob); return Object.assign(c, { cl: c.ok ? 1 : 2 });
+  }
   async function prep(file, i, stamp) {
-    let blob = file, name = String(file.name || '').trim(), type = file.type || '';
-    if (['.heic', '.heif'].includes(extOf(name)) || /hei[cf]/i.test(type)) { try { blob = await toJpeg(file); name = (name.replace(/\.[^.]+$/, '') || 'photo') + '.jpg'; type = 'image/jpeg'; } catch (e) {} }
+    let name = String(file.name || '').trim(), type = file.type || '';
+    const c = await cleanOf(file, classify(name, type)); let blob = file, parts = c.parts, out = c.blob, cl = c.cl;  // out — що піде в Google Drive
+    if (['.heic', '.heif'].includes(extOf(name)) || /hei[cf]/i.test(type)) {
+      try {
+        const j = await toJpeg(file); blob = out = c.date ? await o.cleaner.dated(j, c.date) : j; parts = null; cl = 1;  // дату зйомки переносимо у новий файл
+        name = (name.replace(/\.[^.]+$/, '') || 'photo') + '.jpg'; type = 'image/jpeg';
+      } catch (e) {}
+    }
     const kind = classify(name, type);
     if (!name || /^(image|photo|video|blob|file|audio)\.\w+$/i.test(name)) name = `${kind === 'image' ? 'photo' : kind}_${stamp.replace(/:/g, '-')}_${i}${extOf(name) || (kind === 'image' ? '.jpg' : '')}`;
-    if (blob.size > MAX_FILE) throw new CloudError('toobig', `Файл «${name}» завеликий (максимум 200 МБ).`);
-    return { blob, name, kind, mime: type || 'application/octet-stream', size: blob.size, sha: await sha256Blob(blob, o.crypto) };
+    if (out.size > MAX_FILE) throw new CloudError('toobig', `Файл «${name}» завеликий (максимум 200 МБ).`);
+    return { blob, parts, name, kind, mime: type || 'application/octet-stream', size: out.size, sha: await sha256Blob(out, o.crypto), geo: c.geo, cl };
   }
   async function enqueue(op, files, extra) {
     const x = Object.assign({ opid: op.opid, op, state: 'queued', created: o.now(), tries: 0, files: files || [], error: '' }, extra || {});
@@ -1108,6 +1131,7 @@ function create(opts) {
        Показується одним цілим: фото й відео, під ними текст, під ним голосове.
      Позначка style потрібна, щоб відрізнити нову замітку з довгим підписом від старих записів: у них тип вгадуємо за довжиною підпису.
      posters — Map(File → data:image/…): обкладинки відео, які зробив телефон. Вони йдуть разом із записом в inbox/ (ПК це поле пропускає).
+     Файли йдуть уже без службових даних (prep), а місце зйомки — полем geo в самому записі: його бачить лише власник архіву (2.13.0).
      Дата з файлу (useFileDate) прибрана в 2.6.0: запис іде в день, обраний у вікні */
   async function saveEntry(a) {
     const posterOf = f => { const u = a.posters && typeof a.posters.get === 'function' ? a.posters.get(f) : null; return typeof u === 'string' && u.length <= 300000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(u) ? u : null; };
@@ -1123,9 +1147,10 @@ function create(opts) {
       : mk(a.date, { kind: prepared[0].kind, caption: text, style: 'note' });
     const files = prepared.map((p, n) => {
       const mid = asPost ? `${op.id}-${n + 1}` : op.id, tn = `${mid}${extOf(p.name)}`;
-      return { mid, name: p.name, kind: p.kind, mime: p.mime, size: p.size, sha: p.sha, blob: p.blob, transitName: tn, done: false };
+      return { mid, name: p.name, kind: p.kind, mime: p.mime, size: p.size, sha: p.sha, blob: p.blob, parts: p.parts, transitName: tn, done: false, cl: p.cl };
     });
-    op.media = files.map((f, n) => Object.assign({ id: f.mid, name: f.name, size: f.size, sha: f.sha, transit: 'transit/' + f.transitName }, prepared[n].poster ? { poster: prepared[n].poster } : {}));
+    op.media = files.map((f, n) => Object.assign({ id: f.mid, name: f.name, size: f.size, sha: f.sha, transit: 'transit/' + f.transitName }, prepared[n].poster ? { poster: prepared[n].poster } : {},
+      prepared[n].geo ? { geo: prepared[n].geo } : {}, f.cl ? { cl: f.cl } : {}));
     const x = await enqueue(op, files);
     return [x.op.id];
   }
@@ -1138,6 +1163,17 @@ function create(opts) {
   }
   async function deleteEntry(entry) { return enqueue(base(entry, { op: 'delete', device: await dev() }), []); }
   async function moveEntry(entry, to) { return enqueue(base(entry, { op: 'move', to, device: await dev() }), [], { snap: Object.assign({}, entry, { media: (entry.media || []).map(m => Object.assign({}, m, { blob: null })) }) }); }
+
+  // запис, який чекав відправки ще зі старої версії (до 2.13.0): чистимо файл перед самою відправкою
+  async function cleanQueued(x, f) {
+    const m = (x.op.media || []).find(z => z.id === f.mid);
+    if (!o.cleaner || f.cl != null || !m || !f.blob) return;
+    const c = await cleanOf(f.blob, f.kind); f.cl = c.cl;
+    if (c.changed) { Object.assign(f, { parts: c.parts, size: c.blob.size, sha: await sha256Blob(c.blob, o.crypto), uploadUrl: null, offset: 0 }); Object.assign(m, { size: f.size, sha: f.sha }); }
+    if (c.geo) m.geo = c.geo;
+    if (c.cl) m.cl = c.cl;
+    await putOp(x);
+  }
 
   /* --- відправка черги: спершу файли в transit/, потім сама дія в inbox/ (ПК не побачить дію без файлів) --- */
   let flushing = null;
@@ -1152,12 +1188,13 @@ function create(opts) {
           x.state = 'sending'; x.error = ''; await putOp(x); await countOps();
           try {
             for (const f of x.files) if (!f.done) {
-              await upload(['transit'], f.transitName, f.blob, f.mime || 'application/octet-stream', f, () => putOp(x));
+              await cleanQueued(x, f);
+              await upload(['transit'], f.transitName, cleanBlob(f), f.mime || 'application/octet-stream', f, () => putOp(x));
               f.done = true; f.uploadUrl = null; await putOp(x);
             }
             await addPreviews(x).catch(() => {});
             await upload(['inbox'], x.opid + '.json', new Blob([JSON.stringify(x.op)], { type: 'application/json' }), 'application/json');
-            x.state = 'sent'; x.sentAt = o.now(); x.error = ''; x.files.forEach(f => { if (f.kind !== 'image') f.blob = null; }); await putOp(x);
+            x.state = 'sent'; x.sentAt = o.now(); x.error = ''; x.files.forEach(f => { if (f.kind !== 'image') { f.blob = null; f.parts = null; } }); await putOp(x);
           } catch (e) {
             if (['offline', 'rate', 'auth'].includes(e.code)) {
               x.state = 'queued'; x.error = e.message; await putOp(x); setErr(e); stop = true; break;
@@ -1174,7 +1211,7 @@ function create(opts) {
         if (stop) break;
       }
       await countOps();
-    })().finally(() => { flushing = null; slimSent(); });
+    })().finally(() => { flushing = null; slimSent(); cleanSent(); });
     return flushing;
   }
 
@@ -1256,11 +1293,108 @@ function create(opts) {
         let small = null;
         try { small = await shrinkImage(f.blob); } catch (e) {}
         // копія має бути помітно меншою, інакше лишаємо оригінал і більше не пробуємо
-        await swapBlob(x.opid, f.mid, small && small.size && small.size < f.blob.size * 0.8 ? { blob: small, small: true } : { slimTried: true });
+        await swapBlob(x.opid, f.mid, small && small.size && small.size < f.blob.size * 0.8 ? { blob: small, small: true, parts: null } : { slimTried: true });
         await new Promise(r => setTimeout(r, 40));  // коротка пауза: якщо фото накопичилось багато, застосунок не підгальмовує
       }
     })().catch(() => {}).finally(() => { slimming = null; });
     return slimming;
+  }
+  /* --- фото й відео, надіслані до 2.13.0: один раз замінюємо їх у Google Drive чистими ---
+     Стосується записів, які ще не забрав ПК: їхні файли лежать у transit/, і саме їх відкриває посилання на розділ.
+     Номер файлу лишається, тож надіслані посилання працюють далі; попередню версію файлу одразу видаляємо.
+     Свої записи й записи з інших пристроїв, по одному, тихо. Немає зв’язку — продовжимо наступного разу. Не вийшло з іншої причини —
+     ще дві спроби, і далі не чіпаємо: дуже велике відео телефон може не подужати (рахуємо до початку: Safari міг закрити сторінку).
+     Обрив посередині не страшний: перед заміною файлу пишемо в запис місце зйомки і яким стане файл (media.next). Наступного разу
+     бачимо, що файл уже такий, і лише закінчуємо запис. Інакше його розмір і SHA-256 розійшлися б із файлом, і ПК не прийняв би його */
+  const CLEAN_TRIES = 3;
+  const dirty = (p, m) => !!m.transit && !m.cl && (p.kind === 'post' ? classify(m.name) : p.kind) !== 'file';
+  const bytesOf = async id => (await gfetch(`${API}/files/${id}?alt=media`)).blob();
+  // файл у Drive частинами: щоб дізнатися, чи є у відео що прибирати, досить кількох кілобайтів. Частин забагато — беремо його цілим
+  function driveReader(id, size, whole) {
+    let n = 0;
+    const rd = { size, whole: whole || null, read: async (a, b) => {
+      if (b <= a) return new Uint8Array(0);
+      if (!rd.whole && ++n > 12) rd.whole = await bytesOf(id);
+      if (rd.whole) return new Uint8Array(await rd.whole.slice(a, b).arrayBuffer());
+      const r = await gfetch(`${API}/files/${id}?alt=media`, { headers: { Range: `bytes=${a}-${b - 1}` } }), u = new Uint8Array(await r.arrayBuffer());
+      return r.status === 206 ? u : u.subarray(a, b);
+    } };
+    return rd;
+  }
+  async function dropOld(id) {  // попередні версії файлу: за посиланням їх не видно, але місце в Google Drive вони займають
+    const head = (await (await gfetch(`${API}/files/${id}?fields=headRevisionId`)).json()).headRevisionId; if (!head) return;
+    const all = (await (await gfetch(`${API}/files/${id}/revisions?fields=revisions(id)&pageSize=200`)).json()).revisions || [];
+    for (const v of all) if (v.id !== head) await gfetch(`${API}/files/${id}/revisions/${encodeURIComponent(v.id)}`, { method: 'DELETE' });
+  }
+  async function cleanOne(opid) {
+    const jf = await findFile(`inbox/${opid}.json`); if (!jf) return;  // запис уже забрав ПК: далі про файли дбає він
+    const p = JSON.parse(await (await bytesOf(jf.id)).text()), upd = new Map(), cut = new Map(); let changed = false;
+    const save = () => replaceFile(jf.id, opid + '.json', new Blob([JSON.stringify(p)], { type: 'application/json' }), 'application/json');
+    const done = (m, u) => { Object.assign(m, u); delete m.next; upd.set(m.id, Object.assign(m.geo ? { geo: m.geo } : {}, u)); changed = true; };
+    for (const m of p.media || []) {
+      if (!dirty(p, m)) { if (m.cl) upd.set(m.id, Object.assign({ cl: m.cl, size: m.size, sha: m.sha }, m.geo ? { geo: m.geo } : {})); continue; }  // уже очистив інший телефон
+      const f = /^transit\/[^/]+$/.test(m.transit) ? await findFile(m.transit) : null;
+      if (!f) { upd.set(m.id, { cl: 2 }); continue; }  // файлу немає: чистити нічого
+      if (m.next) {
+        const g = (await (await gfetch(`${API}/files/${f.id}?fields=sha256Checksum`)).json()).sha256Checksum || await sha256Blob(await bytesOf(f.id), o.crypto);
+        if (g === m.next.sha) { await dropOld(f.id).catch(() => {}); done(m, { cl: 1, size: m.next.size, sha: m.next.sha }); continue; }
+      }
+      const x = await tx('ops', 'readonly', s => s.get(opid)), lf = x && (x.files || []).find(z => z.mid === m.id);
+      const mine = lf && lf.blob && !lf.small && lf.blob.size === Number(f.size) ? lf.blob : null;  // повна копія є в телефоні: не качаємо
+      const rd = driveReader(f.id, Number(f.size) || 0, mine || (classify(m.name) === 'image' ? await bytesOf(f.id) : null));
+      let r = null; try { r = await o.cleaner.plan(rd); } catch (e) { if (e instanceof CloudError) throw e; }
+      const u = { cl: r ? 1 : 2 }; if (r && r.geo) u.geo = r.geo;
+      const old = r && r.parts ? rd.whole || await bytesOf(f.id) : null; if (old && old.size !== rd.size) throw new CloudError('offline');  // завантажився не весь
+      const mime = (lf && lf.mime) || f.mimeType || (old && old.type) || 'application/octet-stream', nb = old && await o.cleaner.make(old, r.parts, mime).catch(() => null);
+      if (old && !nb) u.cl = 2;  // чистий файл не склався як слід: лишаємо той, що є
+      if (nb) {
+        Object.assign(u, { size: nb.size, sha: await sha256Blob(nb, o.crypto) });
+        m.next = { size: u.size, sha: u.sha }; if (u.geo) m.geo = u.geo; await save();
+        await replaceFile(f.id, m.transit.slice(8), nb, mime); await dropOld(f.id).catch(() => {});
+        if (mine) cut.set(m.id, { size: mine.size, parts: r.parts });
+      }
+      done(m, u);
+    }
+    if (changed) await save();
+    if (!upd.size) return;
+    await tx('ops', 'readwrite', s => {  // те саме — у черзі телефона, якщо запис його
+      const rq = s.get(opid);
+      rq.onsuccess = () => {
+        const cur = rq.result; if (!cur) return;
+        for (const m of cur.op.media || []) if (upd.has(m.id)) Object.assign(m, upd.get(m.id));
+        for (const f of cur.files || []) if (upd.has(f.mid)) { const u = upd.get(f.mid); f.cl = u.cl; if (u.sha) { f.size = u.size; f.sha = u.sha; } const c = cut.get(f.mid); if (c && f.blob && !f.small && f.blob.size === c.size) f.parts = c.parts; }
+        s.put(cur);
+      };
+      return rq;
+    });
+    const idx = await remoteIdx(), rp = idx.get(opid);
+    if (rp) { (rp.media || []).forEach(m => { if (upd.has(m.id)) m.cl = 1; }); await kvSet('rops', { v: 1, ops: Object.fromEntries(idx) }); }
+  }
+  let cleaning = null;
+  function cleanSent() {
+    if (!o.cleaner || sessionStatus() !== 'ok') return Promise.resolve();
+    if (cleaning) return cleaning;
+    const gen = rGen;
+    cleaning = (async () => {
+      const seen = new Set();
+      await sleep(o.cleanDelay);  // спершу хай відкриється сам застосунок
+      while (gen === rGen && sessionStatus() === 'ok') {
+        if (flushing) await flushing;
+        const all = await allOps(), own = all.filter(x => x.state === 'sent' || isAged(x)).map(x => x.op), mine = new Set(all.map(x => x.opid));
+        const tries = (await kvGet('cltries')) || {}, left = own.concat([...(await remoteIdx()).values()].filter(p => !mine.has(p.opid)))
+          .filter(p => p.op === 'add' && !seen.has(p.opid) && (tries[p.opid] || 0) < CLEAN_TRIES && (p.media || []).some(m => dirty(p, m)));
+        if (st.cleaning !== left.length) set({ cleaning: left.length });
+        if (!left.length) break;
+        const id = left[0].opid; seen.add(id); tries[id] = (tries[id] || 0) + 1; await kvSet('cltries', tries);
+        let err = null; try { await cleanOne(id); } catch (e) { err = e; }
+        if (gen !== rGen) break;  // людина тим часом вийшла з Google
+        const wait = !!err && ['offline', 'rate', 'auth', 'full'].includes(err.code);
+        if (!err) delete tries[id]; else if (wait) tries[id]--;
+        await kvSet('cltries', tries);
+        if (wait) break;
+      }
+    })().catch(() => {}).finally(() => { cleaning = null; if (st.cleaning) set({ cleaning: 0 }); });
+    return cleaning;
   }
   async function retryFailed() { for (const x of (await allOps()).filter(x => x.state === 'failed')) { x.state = 'queued'; x.tries = 0; x.error = ''; await putOp(x); } await countOps(); return flush(); }
   async function retryOp(opid) {
@@ -1287,7 +1421,7 @@ function create(opts) {
 
   return {
     init, signIn, resume, signOut, refresh, flush, retryFailed, retryOp, dropOp, getQuota: () => st.quota, refreshQuota, MAX_FILE,
-    getDay, listMonth, listDates, search, searchArchive, listChapters, listLocalChapters, getChapterBuilds, saveLocalChapter, deleteLocalChapter, syncChapters: syncChaptersToDrive, getMedia, processedMedia, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps, slimSent,
+    getDay, listMonth, listDates, search, searchArchive, listChapters, listLocalChapters, getChapterBuilds, saveLocalChapter, deleteLocalChapter, syncChapters: syncChaptersToDrive, getMedia, processedMedia, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps, slimSent, cleanSent,
     linkFiles, linkAccess, putLink, putCard, dropCards, dropLink, getLinks, setLink, pcLinkFiles,
     // розділи, видалені на ПК чи на цьому телефоні (посилання на них треба закрити)
     deletedChapters: async () => { const gone = await deletedChapterIds(); Object.keys(myDeleted()).forEach(id => gone.add(id)); return gone; },

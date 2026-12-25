@@ -1,6 +1,6 @@
 'use strict';
 /* Rozdily (мобільний; до 24.12.2026 — Chapters): повноцінний клієнт архіву + надійна черга відправки (Google Drive та Telegram). */
-const VERSION = '2.12.2';
+const VERSION = '2.13.0';
 const CFG = window.CHAPTERS_CONFIG || {};
 const GW = String(CFG.gateway || '').replace(/\/+$/, '');
 const TG_MAX_FILE = 50 * 1024 * 1024;
@@ -1236,6 +1236,9 @@ function initCloud() {
     } else {
       $('#quotaline').hidden = true;
     }
+    // фото й відео, надіслані до 2.13.0: застосунок один раз прибирає з них службові дані
+    $('#cleanline').hidden = !s.cleaning;
+    if (s.cleaning) $('#cleanline').textContent = `Прибираю зі старих фото й відео місце зйомки та інші службові дані. Лишилося записів: ${s.cleaning}`;
     $('#crev').hidden = !(CLOUD.hasSession ? CLOUD.hasSession() : CLOUD.isSignedIn());
     // змінилась черга або прийшли записи з іншого пристрою (inbox/ у Google Drive, 2.5.0): тихо оновлюємо архів
     if (((prevPending !== -1 && prevPending !== s.pending) || (prevRrev !== -1 && prevRrev !== s.rrev)) && cloudViewRef) (cloudViewRef.syncQuiet ? cloudViewRef.syncQuiet() : cloudViewRef.refresh());

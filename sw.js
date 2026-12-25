@@ -1,10 +1,11 @@
-const V = 'chapters-m-62';
+const V = 'chapters-m-63';
 
 const CORE_SHELL = [
   './',
   './index.html',
   './styles.css',
   './config.js',
+  './clean-media.js',
   './googleDriveProvider.js',
   './auth.js',
   './preview-card.js',

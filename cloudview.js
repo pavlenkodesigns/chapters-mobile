@@ -1218,7 +1218,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '62';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '63';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
@@ -1490,6 +1490,8 @@ function mount(a) {
       if (blob.size > MAX_EMBED_SINGLE) { skipped.push(`${label} (${fmtMb(blob.size)} — більше ліміту ${fmtMb(MAX_EMBED_SINGLE)})`); return null; }
       if (totalBytes + blob.size > MAX_EMBED_TOTAL) { skipped.push(`${label} (перевищено загальний ліміт ${fmtMb(MAX_EMBED_TOTAL)})`); return null; }
       try {
+        // файл розділу піде до інших людей: службових даних (місце зйомки, модель телефона) у ньому не має бути, звідки б фото чи відео не взялося (2.13.0)
+        if (window.CleanMedia) blob = (await window.CleanMedia.clean(blob)).blob;
         const dataUrl = await blobToDataUrl(blob);
         totalBytes += blob.size;
         return { dataUrl, usedThumbOnly, size: blob.size, blob };
