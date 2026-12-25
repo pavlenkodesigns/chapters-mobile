@@ -1,36 +1,53 @@
 /* Rozdily: розділ за посиланням (2.10.0). Сторінку c.html відкриває людина, якій надіслали посилання на розділ, — без входу
-   в Google і без застосунку. Розділ лежить у Google Drive автора (chapters/links/<id розділу>.json), доступ до нього й до його фото,
-   відео та голосових відкрито «усім, у кого є посилання». Сторінка читає їх ключем Google (googleApiKey у config.js): він дозволяє
-   лише читати відкриті за посиланням файли. Оформлення й скрипт розділу — ті самі, що в застосунку, у файлі розділу й у програмі
-   на комп’ютері (chapter-page.css, chapter-page.js), тож розділ виглядає так само.
+   в Google і без застосунку. Адреса — /r/<код розділу> (у надісланих до 2.14.0 — /c/<номер>), віддає її помічник (functions/).
+   Розділ і його файли лежать у Google Drive автора, але сторінка бере їх не там, а в помічника: вміст розділу — …/doc, відео,
+   голосові — /f/<код>. Фото йдуть прямо з Google за тимчасовими адресами (/pics). Ключа Google і номерів файлів, за якими можна
+   дізнатися, хто автор, сторінка не знає (2.14.0). Оформлення й скрипт розділу — ті самі, що в застосунку, у файлі розділу й у
+   програмі на комп’ютері (chapter-page.css, chapter-page.js), тож розділ виглядає так само.
    Вміст розділу приходить ззовні, тому перед показом лишаємо в ньому тільки те, з чого складається сторінка розділу:
-   без скриптів, форм, вбудованих сторінок і чужих адрес файлів. Файли беремо лише з Google Drive за їхнім id. */
+   без скриптів, форм, вбудованих сторінок і чужих адрес файлів. */
 (function () {
 'use strict';
-const KEY = String((window.CHAPTERS_CONFIG || {}).googleApiKey || '').trim();
-const API = 'https://www.googleapis.com/drive/v3/files/';            // відомості про файл
-const LOAD = 'https://www.googleapis.com/download/drive/v3/files/';  // сам файл
-const ID_RE = /^[A-Za-z0-9_-]{10,200}$/;
-/* Звідки беремо файли (2.11.3). Сторінку розділу, відео й голосові — з адреси, яку Google виділив саме для завантажень (/download/…):
-   так радить його опис Drive API. Зі звичайної адреси (old) Google рахує кожне завантаження, а iPhone читає одне відео багатьма
-   шматками: кілька десятків запитів — і на кілька хвилин він перестає віддавати файли всій мережі («схоже на автоматичні запити»,
-   24.12.2026 — після 86 запитів за хвилину). На адресі для завантажень тоді ж пройшли 583 запити за хвилину без жодної відмови.
-   Звичайну лишаємо запасною. Фото — звідти, звідки їх показує сам Google Drive (lh3): приходять не більшими за 2048 точок (оригінал
-   з телефона важить 3–8 МБ) і без місця зйомки. Не вийшло — ключем, як решту */
-const fileUrl = (id, old) => (old ? API : LOAD) + encodeURIComponent(id) + '?alt=media&key=' + encodeURIComponent(KEY);
-const isPage = r => /^text\/html/i.test(r.headers.get('content-type') || '');  // сторінка замість файлу — це відмова
-// файл цілком. Google відповів, чому не віддає (немає файлу, чужий сайт), — так і лишаємо; відмовив без пояснень — питаємо звичайну адресу
-async function getFile(id, opt) {
-  const ask = old => fetch(fileUrl(id, old), Object.assign({ credentials: 'omit' }, opt));
-  try { const r = await ask(false); if (!isPage(r) && r.status < 500) return r; } catch (_) {}
-  return ask(true);
+const HERE = /^\/(?:r|c)\/[A-Za-z0-9_-]{8,300}(?=\/?$)/.exec(location.pathname);  // адреса цього розділу
+const HOME = 'https://my.rozdily.workers.dev/';  // де працює помічник: сюди ведуть і перші посилання — …/c.html#<номер> (2.10.0)
+const CODE = /^[pvaPVA][A-Za-z0-9_-]{24,280}$/;  // код файлу (functions/_codes.js)
+const PHOTO = /^https:\/\/lh[3-6]\.googleusercontent\.com\/[A-Za-z0-9_\/.=-]+$/;  // тимчасова адреса фото в Google
+const fileUrl = code => '/f/' + code;
+const getFile = (code, opt) => fetch(fileUrl(code), opt);
+
+/* Тимчасові адреси фото (2.14.0): питаємо в помічника одразу про сорок — ті, що потрібні зараз, і наступні за порядком, щоб під час
+   гортання вже не чекати. Адреса живе кілька годин; за годину питаємо нову. Немає її чи фото за нею не відкрилося — беремо /f/<код> */
+const PICS = 40, PIC_OLD = 3600e3;
+const addr = new Map();                       // код → { t: коли спитали, p: обіцянка адреси або '' }
+let line = [], want = [], timer = 0;          // line — усі фото розділу за порядком, want — які питаємо зараз
+function picAddr(code) {
+  const a = addr.get(code);
+  if (a && Date.now() - a.t < PIC_OLD) return a.p;
+  const x = { code }; x.p = new Promise(res => { x.res = res; });
+  addr.set(code, { t: Date.now(), p: x.p }); want.push(x);
+  if (!timer) timer = setTimeout(askPics, 15);
+  return x.p;
 }
-const picAt = (id, w) => w ? fileUrl(id) : 'https://lh3.googleusercontent.com/d/' + encodeURIComponent(id) + '=s2048';
-let miss = 0;  // скільки фото поспіль lh3 не віддав, а ключем вони відкрилися: після двох питаємо спершу ключем
-async function either(fn) {  // fn(w): 0 — lh3, 1 — ключем
-  const first = miss < 2 ? 0 : 1;
-  try { const r = await fn(first); if (!first) miss = 0; return r; }
-  catch (e) { const r = await fn(1 - first).catch(() => { throw e; }); miss = first ? 0 : miss + 1; return r; }
+async function askPics() {
+  timer = 0;
+  while (want.length < PICS && line.length) { const c = line.shift(); if (!addr.has(c)) picAddr(c); }
+  clearTimeout(timer); timer = 0;
+  const now = want.splice(0, PICS); let u = [];
+  if (want.length) timer = setTimeout(askPics, 0);
+  try { const r = await fetch('/pics?f=' + now.map(x => x.code).join('.'), { cache: 'no-store' }); if (r.ok) u = (await r.json()).u || []; } catch (_) {}
+  now.forEach((x, i) => x.res(typeof u[i] === 'string' && PHOTO.test(u[i]) ? u[i] : ''));
+}
+let miss = 0;  // скільки фото поспіль Google не віддав, а через помічника вони відкрилися: після двох питаємо спершу помічника
+async function either(code, fn) {  // fn(адреса) показує фото й каже, чи вийшло
+  const via = () => fn(fileUrl(code));
+  if (miss > 1) {
+    try { return await via(); }
+    catch (e) { const u = await picAddr(code); if (!u) throw e; const r = await fn(u); miss = 0; return r; }
+  }
+  const u = await picAddr(code);
+  if (!u) return via();
+  try { const r = await fn(u); miss = 0; return r; }
+  catch (e) { const r = await via().catch(() => { throw e; }); miss++; return r; }
 }
 
 function msg(title, text, retry) {
@@ -42,19 +59,18 @@ function msg(title, text, retry) {
   document.body.replaceChildren(box);
 }
 
-// чому не вийшло взяти файл: 'net' — немає інтернету, 'gone' — файлу немає або доступ до нього закрито, 'busy' — він є, а Google його
-// не віддає. Коли Google на час не віддає файли цій мережі, браузер теж бачить лише збій, але відомості про файл приходять (2.10.3)
-async function whyNot(id) {
-  try { const r = await fetch(API + encodeURIComponent(id) + '?fields=id&key=' + encodeURIComponent(KEY), { cache: 'no-store', credentials: 'omit' }); return r.status === 404 ? 'gone' : 'busy'; }
+// чому не вийшло взяти файл: 'net' — немає інтернету, 'gone' — файлу немає або доступ до нього закрито, 'busy' — він є, а Google його не віддає
+async function whyNot(code) {
+  try { const r = await getFile(code, { method: 'HEAD', cache: 'no-store' }); return r.status === 404 ? 'gone' : 'busy'; }
   catch (_) { return 'net'; }
 }
 // відео чи голосове, яке ввімкнули, не відкрилося: кажемо чому (до 2.11.2 сторінка мовчала)
 const WHY = {
   net: 'Немає зв’язку з інтернетом.', gone: 'Цей файл недоступний: можливо, автор його видалив.', bad: 'Це відео не відтворюється на цьому пристрої.',
-  busy: 'Google тимчасово не віддає відео й голосові в цій мережі. Спробуйте трохи пізніше або через мобільний інтернет.'
+  busy: 'Google тимчасово не віддає відео й голосові. Спробуйте трохи пізніше.'
 };
-async function sorry(id, known) {
-  const why = known || await whyNot(id);
+async function sorry(code, known) {
+  const why = known || await whyNot(code);
   let n = document.querySelector('.lv-note');
   if (!n) { n = document.createElement('p'); n.className = 'lv-note'; n.setAttribute('role', 'status'); document.body.append(n); }
   n.textContent = WHY[why];
@@ -95,7 +111,7 @@ function dropComments(root) {
 }
 const KINDS = new Set(['bg', 'img', 'vthumb', 'vid', 'aud']);
 const TYPE_RE = /^(audio|video)\/[a-z0-9.+-]{1,40}$/;
-const item = x => x && KINDS.has(x.k) ? { k: x.k, id: ID_RE.test(x.id || '') ? x.id : '', p: ID_RE.test(x.p || '') ? x.p : '', t: TYPE_RE.test(x.t || '') ? x.t : '' } : null;
+const item = x => x && KINDS.has(x.k) ? { k: x.k, f: CODE.test(x.f || '') ? x.f : '', p: CODE.test(x.p || '') ? x.p : '', t: TYPE_RE.test(x.t || '') ? x.t : '' } : null;
 
 // довжина голосового з самого файлу (на iPhone плеєр не знає її, поки голосове не ввімкнули) — як у застосунку
 async function audioDur(blob) {
@@ -111,34 +127,38 @@ async function audioDur(blob) {
 
 /* --- файли сторінки: що видно (і трохи нижче) — одразу; відео — коли його вмикають, і грає воно одразу, частинами.
    Голосове завантажуємо цілим (воно маленьке): так видно його довжину і воно грає на будь-якому телефоні --- */
-function loader(media) {
+function loader(media, more) {
   const jobs = new Map();
-  const getBlob = async id => {
-    const r = await getFile(id);
-    if (!r.ok || isPage(r)) throw new Error('http ' + r.status);
-    return r.blob();
+  const queue = list => { for (const m of list) { const c = !m || m.k === 'aud' ? '' : m.k === 'vid' ? m.p : m.f; if (c && !line.includes(c)) line.push(c); } };
+  queue(media);
+  // великий розділ: решта списку файлів приходить, поки людина вже дивиться початок
+  if (more) more = more.then(list => { media.push(...list); more = null; queue(list); });
+  // файл цілком. guess — Google не знає, що це за файл (старі голосові): вид беремо з розділу
+  const getBlob = async it => {
+    const r = await getFile(it.f);
+    if (!r.ok) throw new Error('http ' + r.status);
+    const b = await r.blob(), known = b.type.startsWith(it.k === 'aud' ? 'audio/' : 'video/') && r.headers.get('x-chapters') !== 'guess';
+    return it.t && !known ? new Blob([b], { type: it.t }) : b;
   };
-  // фото: адреса, за якою воно справді відкрилося. Для lh3 не кажемо, з якої сторінки питаємо; ключ без цього не працює
-  const picUrl = id => either(w => new Promise((res, rej) => { const im = new Image(), u = picAt(id, w); if (!w) im.referrerPolicy = 'no-referrer'; im.onload = () => res(u); im.onerror = () => rej(new Error('img')); im.src = u; }));
-  const typed = (b, t, kind) => t && !new RegExp('^' + kind + '/', 'i').test(b.type || '') ? new Blob([b], { type: t }) : b;
+  // фото: адреса, за якою воно справді відкрилося
+  const picUrl = code => either(code, u => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(u); im.onerror = () => rej(new Error('img')); im.src = u; }));
   const roleOf = (it, want) => it.k === 'bg' ? 'bg' : it.k === 'vid' && want !== 'full' ? 'poster' : 'src';
   function job(el, it, role) {
-    if (role === 'bg') return picUrl(it.id).then(u => { el.style.backgroundImage = `url("${u}")`; });
+    if (role === 'bg') return picUrl(it.f).then(u => { el.style.backgroundImage = `url("${u}")`; });
     if (role === 'poster') return it.p ? picUrl(it.p).then(u => { el.setAttribute('poster', u); }) : Promise.resolve();
-    if (it.k === 'aud') return getBlob(it.id).then(b => {
-      const t = typed(b, it.t, 'audio');
-      el.setAttribute('src', URL.createObjectURL(t));
+    if (it.k === 'aud') return getBlob(it).then(b => {
+      el.setAttribute('src', URL.createObjectURL(b));
       const ap = el.closest('.ap');
-      if (ap && !ap.dataset.d) audioDur(t).then(d => { if (d && !ap.dataset.d) { ap.dataset.d = String(d); el.dispatchEvent(new Event('durationchange')); } });
+      if (ap && !ap.dataset.d) audioDur(b).then(d => { if (d && !ap.dataset.d) { ap.dataset.d = String(d); el.dispatchEvent(new Event('durationchange')); } });
     });
     if (it.k === 'vid') {
       const play = u => { el.setAttribute('src', u); try { const p = el.play(); if (p && p.catch) p.catch(() => {}); } catch (_) {} };  // ще під час натискання: так iPhone дозволяє звук
       // не вийшло грати частинами (буває в старих браузерах) — завантажуємо файл цілком і граємо його; не вийшло й так — кажемо чому,
       // а наступне натискання починає спочатку
       const failed = fn => el.addEventListener('error', fn, { once: true });
-      const back = why => { el.pause(); el.removeAttribute('src'); el.load(); jobs.delete(el.dataset.g + ':src'); return sorry(it.id, why); };
-      failed(() => getBlob(it.id).then(b => { failed(() => back('bad')); play(URL.createObjectURL(typed(b, it.t, 'video'))); }, () => back()));
-      play(fileUrl(it.id));
+      const back = why => { el.pause(); el.removeAttribute('src'); el.load(); jobs.delete(el.dataset.g + ':src'); return sorry(it.f, why); };
+      failed(() => getBlob(it).then(b => { failed(() => back('bad')); play(URL.createObjectURL(b)); }, () => back()));
+      play(fileUrl(it.f));
       return Promise.resolve();
     }
     // фото й обкладинка відео без самого відео
@@ -146,11 +166,12 @@ function loader(media) {
       const done = ok => { el.removeEventListener('load', yes); el.removeEventListener('error', no); if (ok) res(); else rej(new Error('img')); }, yes = () => done(true), no = () => done(false);
       el.addEventListener('load', yes); el.addEventListener('error', no); el.setAttribute('src', u);
     });
-    return either(w => { el.referrerPolicy = w ? '' : 'no-referrer'; return put(picAt(it.id, w)); });
+    return either(it.f, put);
   }
   function load(el, want) {
     const i = Number(el.dataset.g), it = media[i];
-    if (!it || !it.id) return Promise.reject(new Error('none'));
+    if (more && i >= media.length) return more.then(() => load(el, want));
+    if (!it || !it.f) return Promise.reject(new Error('none'));
     const role = roleOf(it, want);
     if (role === 'src' && el.getAttribute('src')) return Promise.resolve();
     const key = i + ':' + role;
@@ -165,7 +186,7 @@ function loader(media) {
     return jobs.get(key);
   }
   // те, що ввімкнули чи відкрили на весь екран. Голосове не відкрилося — кажемо чому (про відео каже job)
-  window.chapterNeed = el => load(el, el.tagName === 'VIDEO' ? 'full' : 'show').catch(e => { const it = media[Number(el.dataset.g)]; if (it && it.id && it.k === 'aud') sorry(it.id); throw e; });
+  window.chapterNeed = el => load(el, el.tagName === 'VIDEO' ? 'full' : 'show').catch(e => { const it = media[Number(el.dataset.g)]; if (it && it.f && it.k === 'aud') sorry(it.f); throw e; });
   const show = el => {
     if (el.matches('.car, .ap')) el.querySelectorAll('[data-g]').forEach(x => load(x, 'show').catch(() => {}));
     else load(el, 'show').catch(() => {});
@@ -181,36 +202,35 @@ function loader(media) {
   targets.forEach(el => { if (io) io.observe(el); else show(el); });
 }
 
-// адреса з превʼю в месенджерах — /c/<id> (її обслуговує functions/c), перша адреса — c.html#<id>: старі посилання відкриваються й далі
-const byPath = /^\/c\/([A-Za-z0-9_-]{10,200})\/?$/.exec(location.pathname);
-const OLD = 'https://pavlenkodesigns.github.io/chapters-mobile/c.html#';
-
-// сторінка розділу: { doc } або { no: чому не вдалося }
-async function openDoc(id) {
-  let r; try { r = await getFile(id, { cache: 'no-store' }); } catch (_) { const why = await whyNot(id); return { no: why === 'busy' ? 'closed' : why }; }
-  if (r.ok) { try { return { doc: await r.json() }; } catch (_) { return { doc: null }; } }
-  if (r.status === 404) return { no: 'gone' };
-  let reason = '', site = false;
-  try {
-    const j = await r.json(), e = j && j.error; reason = String((e && e.errors && e.errors[0] && e.errors[0].reason) || (e && e.status) || '');
-    site = /API_KEY_HTTP_REFERRER_BLOCKED|"ACCESS_DENIED"/.test(JSON.stringify((e && e.details) || ''));
-  } catch (_) {}
-  return { no: r.status === 403 && site ? 'site' : r.status === 429 || /rate|quota/i.test(reason) ? 'busy' : 'other' };
+// чому не відкрився сам розділ: число від помічника → що сказати
+const NO = {
+  404: ['Розділ недоступний', 'Можливо, автор закрив доступ до нього або посилання скопіювалося не повністю.'],
+  415: ['Розділ не відкрився', 'За цим посиланням немає розділу Rozdily.'],
+  429: ['Забагато переглядів', 'Google тимчасово обмежив перегляди. Спробуйте за кілька хвилин.', true],
+  503: ['Сторінка ще налаштовується', 'Спробуйте відкрити посилання трохи пізніше.', true]
+};
+// файли, які не вмістилися в першу відповідь помічника (у ній до 120): решту питаємо одразу, усі частини разом
+function rest(doc) {
+  const n = doc.media.length, total = Math.min(Number(doc.total) || 0, 20000), parts = [];
+  if (!n || total <= n) return null;
+  const part = async (from, tries) => {
+    try { const r = await fetch(HERE[0] + '/doc?from=' + from, { cache: 'no-store' }), m = r.ok && (await r.json()).media; if (Array.isArray(m)) return m; } catch (_) {}
+    return tries ? part(from, tries - 1) : [];
+  };
+  for (let from = n; from < total; from += n) parts.push(part(from, 1).then(m => Array.from({ length: Math.min(n, total - from) }, (_, i) => item(m[i]))));
+  return Promise.all(parts).then(a => a.flat());
 }
-
 async function main() {
-  const id = byPath ? byPath[1] : decodeURIComponent((location.hash || '').slice(1)).trim();
-  if (!KEY) return msg('Сторінка ще налаштовується', 'Спробуйте відкрити посилання трохи пізніше.');
-  if (!ID_RE.test(id)) return msg('Посилання неповне', 'Схоже, посилання скопіювалося не повністю. Попросіть надіслати його ще раз.');
-  const a = await openDoc(id);
-  // ключ Google ще не дозволено для нової адреси: показуємо той самий розділ на першій адресі
-  if (a.no === 'site' && byPath) { location.replace(OLD + id); return; }
-  if (a.no === 'gone') return msg('Розділ недоступний', 'Можливо, автор закрив доступ до нього або посилання скопіювалося не повністю.');
-  if (a.no === 'busy') return msg('Забагато переглядів', 'Google тимчасово обмежив перегляди. Спробуйте за кілька хвилин.', true);
-  if (a.no === 'closed') return msg('Google тимчасово не віддає файли', 'У цій мережі Google на час обмежив перегляд. Спробуйте трохи пізніше або через мобільний інтернет.', true);
-  if (a.no === 'net') return msg('Немає зв’язку з інтернетом', 'Перевірте інтернет і спробуйте ще раз.', true);
-  if (a.no) return msg('Розділ не відкрився', 'Зараз його не вдається прочитати. Спробуйте трохи пізніше.', true);
-  const doc = a.doc;
+  if (!HERE) {  // перші посилання: номер розділу стоїть після «#»
+    const id = decodeURIComponent((location.hash || '').slice(1)).trim();
+    if (!/^[A-Za-z0-9_-]{10,200}$/.test(id)) return msg('Посилання неповне', 'Схоже, посилання скопіювалося не повністю. Попросіть надіслати його ще раз.');
+    location.replace((/\.github\.io$/.test(location.hostname) ? HOME : location.origin + '/') + 'c/' + id);
+    return;
+  }
+  let r, doc = null;
+  try { r = await fetch(HERE[0] + '/doc', { cache: 'no-store' }); } catch (_) { return msg('Немає зв’язку з інтернетом', 'Перевірте інтернет і спробуйте ще раз.', true); }
+  if (!r.ok) return msg(...(NO[r.status] || ['Розділ не відкрився', 'Зараз його не вдається прочитати. Спробуйте трохи пізніше.', true]));
+  try { doc = await r.json(); } catch (_) {}
   if (!doc || doc.chapters_link !== 1 || typeof doc.body !== 'string' || !Array.isArray(doc.media)) return msg('Розділ не відкрився', 'За цим посиланням немає розділу Rozdily.');
   document.documentElement.dataset.theme = ['auto', 'dark', 'light', 'paper'].includes(doc.theme) ? doc.theme : 'dark';
   document.title = String(doc.title || 'Розділ').slice(0, 200);
@@ -218,7 +238,7 @@ async function main() {
   dropComments(parsed.body);
   clean(parsed.body);
   document.body.replaceChildren(...[...parsed.body.childNodes].map(n => document.adoptNode(n)));
-  loader(doc.media.map(item));
+  loader(doc.media.map(item), rest(doc));
   if (typeof window.chapterInit === 'function') window.chapterInit();
 }
 main().catch(() => msg('Розділ не відкрився', 'Спробуйте ще раз.', true));

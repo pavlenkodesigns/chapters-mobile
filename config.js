@@ -5,12 +5,13 @@ window.CHAPTERS_CONFIG = {
   googleWebClientId: '869001919672-75duli3u0ppvmr5our9cpgqd7nnbt2s8.apps.googleusercontent.com',
   googleClientId: '869001919672-75duli3u0ppvmr5our9cpgqd7nnbt2s8.apps.googleusercontent.com',
   googleRedirectUri: '',
-  // Ключ Google для розділів за посиланням (c.html): лише читає файли Google Drive, відкриті «усім, у кого є посилання»,
-  // і працює тільки з сайту Rozdily. Такий ключ і має бути на сайті. Поки порожній — «Поділитися» дає лише файл розділу
+  // Ключ Google для розділів за посиланням: лише читає файли Google Drive, відкриті «усім, у кого є посилання».
+  // З 2.14.0 ним користується тільки помічник посилань (functions/), сторінка читача його не знає. Коли ключ перенесемо в
+  // налаштування Cloudflare (GOOGLE_KEY), цей рядок звідси зникне
   googleApiKey: 'AIzaSyDR71tey4bfbEWZjaDzd-Sj3GWsH8FIv1I',
-  // Адреса розділу за посиланням, для якої месенджери показують назву, дати й обкладинку (помічник functions/c на Cloudflare Pages),
-  // разом із «/c/» у кінці. Порожня — посилання ведуть на сторінку c.html цього сайту, і превʼю в них немає.
-  // З 2.12.2 тут посередник на workers.dev: він віддає сторінки з my-chapters.pages.dev, бо Vodafone адреси pages.dev не пропускає.
-  // Тимчасово, до власного домену. Уже надіслані посилання на my-chapters.pages.dev працюють і далі
-  linkBase: 'https://my.rozdily.workers.dev/c/'
+  // Адреса помічника посилань, з «/» у кінці: він віддає сторінку розділу (/r/<код>), її превʼю для месенджерів і файли розділу,
+  // а замість номерів файлів Google Drive дає коди (2.14.0). Порожня — «Поділитися» дає лише файл розділу.
+  // Тут посередник на workers.dev: він передає все проєкту my-chapters.pages.dev, бо Vodafone адреси pages.dev не пропускає (2.12.2).
+  // Тимчасово, до власного домену. Уже надіслані посилання працюють і далі
+  linkBase: 'https://my.rozdily.workers.dev/'
 };

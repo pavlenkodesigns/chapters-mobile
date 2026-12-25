@@ -1294,7 +1294,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '66';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '67';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
@@ -1798,19 +1798,30 @@ function mount(a) {
   }
 
   /* ---------- Посилання на розділ (2.10.0) ----------
-     Головний спосіб поділитися розділом. Посилання відкриває в браузері ту саму сторінку розділу, що й тут (c.html на сайті Rozdily),
+     Головний спосіб поділитися розділом. Посилання відкриває в браузері ту саму сторінку розділу, що й тут (c.html),
      без входу в Google і без застосунку. Сторінку телефон складає так само, як для перегляду тут, лише файли позначає номерами (data-g);
      знаходить у Google Drive їхні копії й відкриває до них і до самої сторінки доступ «усім, у кого є посилання».
      Копії ті самі, що для перегляду тут: фото — превʼю, відео — легка версія (якщо є), голосове — копія, що грає скрізь.
      Коли розділ змінили чи комп’ютер обробив файли з телефона, посилання оновлюється само (адреса та сама).
      «Закрити доступ» видаляє сторінку розділу й закриває доступ до її файлів (крім тих, що потрібні іншим відкритим розділам) */
-  const linkKey = () => String((window.CHAPTERS_CONFIG || {}).googleApiKey || '').trim();
-  // linkBase (config.js) — адреса, за якою Telegram, WhatsApp та iMessage бачать назву, дати й обкладинку саме цього розділу (її обслуговує
-  // functions/c); не вказано — сторінка c.html, як до 2.11.0. l — запис посилання. l.card.n — котра це картинка превʼю: месенджери
-  // довго пам’ятають превʼю кожної адреси, тому після зміни назви чи обкладинки даємо адресу з «?2» — розділ за нею той самий,
-  // а посилання, надіслані раніше, працюють далі
+  // linkBase (config.js) — адреса помічника посилань (functions/ на Cloudflare Pages): сторінку розділу віддає лише він. Порожня —
+  // посилань немає, «Поділитися» дає файл розділу
   const linkBase = () => String((window.CHAPTERS_CONFIG || {}).linkBase || '').trim();
-  const linkUrl = l => linkBase() ? linkBase() + l.id + (l.card && l.card.n > 1 ? '?' + l.card.n : '') : new URL('c.html#' + l.id, location.href).href;
+  // Адреса розділу — /r/<код> (2.14.0). Номера файлу Google Drive в ній немає навмисно: за номером Google називає кожному власника
+  // файлу. l — запис посилання; поки коду в нього немає (створене до 2.14.0), адреси не даємо: код додасть publishLink.
+  // l.card.n — котра це картинка превʼю: месенджери довго пам’ятають превʼю кожної адреси, тому після зміни назви чи обкладинки
+  // даємо адресу з «?2» — розділ за нею той самий, а посилання, надіслані раніше, працюють далі
+  const linkUrl = l => l && l.code ? linkBase() + 'r/' + l.code + (l.card && l.card.n > 1 ? '?' + l.card.n : '') : '';
+  // код розділу за номером його сторінки в Google Drive. Робить його помічник (functions/seal), і розкрити код може лише він
+  async function linkCode(id) {
+    let c = '';
+    for (let n = 0; n < 3 && !c; n++) {
+      if (n) await new Promise(r => setTimeout(r, 1200 * n));
+      try { const r = await fetch(linkBase() + 'seal/' + encodeURIComponent(id), { cache: 'no-store', credentials: 'omit' }); if (r.ok) c = String((await r.json()).code || ''); } catch (_) {}
+    }
+    if (/^[cC][A-Za-z0-9_-]{24,280}$/.test(c)) return c;
+    throw new Error(navigator.onLine === false ? 'Немає зв’язку з інтернетом. Спробуйте, коли з’явиться зв’язок.' : 'Сторінка для посилань зараз не відповідає. Спробуйте трохи пізніше.');
+  }
   const LINK_NO_VIDEO = 'Відео поки недоступне за посиланням';
   const toastMsg = t => { if (typeof window.toast === 'function') window.toast(t); };
   async function chPool(items, n, fn) {
@@ -1961,14 +1972,17 @@ function mount(a) {
     const missing = media.filter(x => !x.id).length;
     const doc = { chapters_link: 1, title: pg.title, theme: pg.theme, body: pg.body, media };
     const sig = linkSig(JSON.stringify(doc));
-    const same = () => ({ id: cur.id, url: linkUrl(cur), card: cur.card, missing: cur.missing || 0, failed: 0, same: true });
+    const same = () => ({ id: cur.id, code: cur.code, url: linkUrl(cur), card: cur.card, missing: cur.missing || 0, failed: 0, same: true });
     const sameDoc = !!(cur && cur.id && cur.sig === sig && !cur.stale && !opt.force);
     // картинка превʼю (2.11.0): нова потрібна, коли змінилося те, що на ній видно, або минулого разу вона не вдалася
     const wasPic = (cur && cur.card) || null, card = withCard() ? chCard(fresh) : null, redraw = !!card && !(wasPic && wasPic.id && wasPic.v === card.v);
     let pic = wasPic;
     if (sameDoc) {
       if (redraw) pic = await putCard(ch, card, wasPic, true);
-      if (pic === wasPic) return same();
+      if (pic === wasPic) {  // розділ не змінився. Посилання створене до 2.14.0 — лише дописуємо йому код
+        if (!cur.code) { try { cur.code = await linkCode(cur.id); await cloud.setLink(ch.id, cur); } catch (_) {} }
+        return same();
+      }
     }
     const had = new Set(cur && !opt.force ? cur.files || [] : []), toOpen = files.filter(id => !had.has(id)), now = Date.now();
     // спершу записуємо, до чого відкриватимемо доступ: якщо зв’язок обірветься посередині, «Закрити доступ» однаково закриє все
@@ -1979,10 +1993,15 @@ function mount(a) {
     say('Зберігаю розділ…', 1, 1);
     doc.made = (cur && cur.made) || now; doc.updated = now;
     const fid = await cloud.putLink(ch.id, doc, card && Object.assign({ t: card.title, d: card.dates }, pic && pic.id ? { p: pic.id, v: pic.v } : null));
-    if (!cur || cur.id !== fid) {
+    const isNew = !cur || cur.id !== fid;
+    if (isNew) {
       const f2 = await cloud.linkAccess([fid], true);
       if (f2.length) throw new Error('Google не відкрив доступ до сторінки розділу. Спробуйте ще раз.');
     }
+    // код для адреси (2.14.0). Помічник не відповів: нового посилання немає (сторінку прибираємо), а наявне оновлюємо й без коду —
+    // надіслана раніше адреса працює, код допишеться наступного разу
+    let code = (!isNew && cur.code) || '';
+    if (!code) { try { code = await linkCode(fid); } catch (e) { if (isNew) { await cloud.dropLink(fid).catch(() => {}); throw e; } } }
     if (pic !== wasPic) await cloud.dropCards(ch.id, pic.id).catch(() => {});  // попередня картинка превʼю вже не потрібна
     const bad = new Set(failed), open = files.filter(id => !bad.has(id));
     // файли, які розділу вже не потрібні (і не потрібні іншим посиланням), знову закриваємо. Не вдалося дізнатися, що потрібне
@@ -1993,8 +2012,9 @@ function mount(a) {
     const left = !keep ? unneeded : gone.length ? await cloud.linkAccess(gone, false).catch(() => gone) : [];
     const rec = { id: fid, title: pg.title, files: [...open, ...left], sig, missing, stale: !!(missing || failed.length || left.length), made: doc.made, updated: now };
     if (pic) rec.card = pic;
+    if (code) rec.code = code;
     await cloud.setLink(ch.id, rec);
-    return { id: fid, url: linkUrl(rec), card: pic, missing, failed: failed.length };
+    return { id: fid, code, url: linkUrl(rec), card: pic, missing, failed: failed.length };
   }
   // закрити доступ: спершу видаляємо сторінку розділу (посилання одразу перестає відкриватися), потім закриваємо її файли.
   // cond(запис) — закривати лише за цієї умови (перевіряємо вже в черзі: посилання могли щойно створити)
@@ -2019,14 +2039,15 @@ function mount(a) {
   const markLinkSeen = id => { const v = linkSeen(); v[id] = Date.now(); try { localStorage.setItem(LINK_SEEN, JSON.stringify(v)); } catch (_) {} };
   // після змін у розділі: якщо до нього відкрито посилання — тихо оновити його
   function relinkQuiet(ch) {
-    if (!linkKey() || !ch || !cloud.isSignedIn()) return Promise.resolve(null);
+    if (!linkBase() || !ch || !cloud.isSignedIn()) return Promise.resolve(null);
     return publishLink(ch, { onlyIfOpen: true }).then(r => { if (r) markLinkSeen(ch.id); return r; }).catch(() => null);
   }
   // коли відкрили «Розділи»: закрити доступ до видалених розділів (і недозакритих), оновити ті, де бракувало файлів
-  // (ще йшли з телефона чи їх обробляв комп’ютер), додати картинку превʼю до посилань, створених до 2.11.0, і раз на 6 годин — решту
+  // (ще йшли з телефона чи їх обробляв комп’ютер), додати картинку превʼю до посилань, створених до 2.11.0, і код до створених
+  // до 2.14.0, і раз на 6 годин — решту
   let linkCheckP = null;
   function checkLinks(all) {
-    if (!linkKey() || !cloud.isSignedIn() || linkCheckP) return linkCheckP;
+    if (!linkBase() || !cloud.isSignedIn() || linkCheckP) return linkCheckP;
     linkCheckP = (async () => {
       let links, gone;
       try { [links, gone] = await Promise.all([cloud.getLinks(), cloud.deletedChapters()]); } catch (_) { return; }
@@ -2035,7 +2056,7 @@ function mount(a) {
         const cur = links[id], ch = byId.get(id);
         try {
           if (cur.closing || !cur.id || gone.has(id)) await closeLink(id, c => c.closing || !c.id || gone.has(id));
-          else if (ch && (cur.stale || (withCard() && !cur.card) || !(Date.now() - (seen[id] || 0) < LINK_EVERY))) { await publishLink(ch, { onlyIfOpen: true }); markLinkSeen(id); }
+          else if (ch && (cur.stale || !cur.code || (withCard() && !cur.card) || !(Date.now() - (seen[id] || 0) < LINK_EVERY))) { await publishLink(ch, { onlyIfOpen: true }); markLinkSeen(id); }
         } catch (_) {}
       }
     })().finally(() => { linkCheckP = null; });
@@ -2047,10 +2068,10 @@ function mount(a) {
     : e && e.code === 'rate' ? 'Google тимчасово обмежив запити. Спробуйте за хвилину.'
     : (e && e.message) || 'Щось пішло не так. Спробуйте ще раз.';
 
-  // «Поділитися»: головне — посилання; файл — додатково («Завантажити файл»). Без ключа Google — як раніше, одразу файл
+  // «Поділитися»: головне — посилання; файл — додатково («Завантажити файл»). Без адреси помічника (linkBase) — одразу файл
   const CARD_WAIT = 20000;  // довше картинку превʼю не чекаємо: посилання працює й без неї
   function shareSheet(ch) {
-    if (!linkKey()) { shareChapter(ch); return; }
+    if (!linkBase()) { shareChapter(ch); return; }
     const old = document.querySelector('#ch-share');
     if (old) old.remove();
     let cur = null, busy = false, loaded = false, wait = false;
@@ -2064,6 +2085,8 @@ function mount(a) {
     // посилання вже є, а картинка в нього не та, що тут (створене до 2.11.0, щойно змінили назву чи обкладинку): спершу оновлюємо
     // його й аж тоді даємо надіслати — інакше Telegram надовго запам’ятає посилання без картинки чи зі старою (2.11.1)
     const picOld = () => !!(pic && cur && cur.id && !(cur.card && cur.card.id && cur.card.v === chCard(ch).v));
+    // посилання, створене до 2.14.0, ще без коду: спершу дописуємо код, а старої адреси з номером файлу більше не даємо
+    const noCode = () => !!(cur && cur.id && !cur.code);
     const st = h('p', { class: 'ch-share-st' });
     const fill = h('i');
     const bar = h('div', { class: 'ch-share-bar', hidden: true }, fill);
@@ -2085,16 +2108,18 @@ function mount(a) {
         shutBtn));
     wrap.onclick = ev => { if (ev.target === wrap) close(); };
     const paint = (msg, err) => {
-      const on = !!(cur && cur.id), url = on ? linkUrl(cur) : '';
-      st.textContent = msg || (wait ? 'Готую картинку для повідомлення…' : on ? 'Посилання відкрите' : loaded ? 'Посилання ще не створено' : 'Перевіряю…');
-      st.className = 'ch-share-st' + (err ? ' bad' : on && !wait ? ' on' : '');
-      urlEl.hidden = !on || wait; urlEl.textContent = url;
+      const on = !!(cur && cur.id), url = on ? linkUrl(cur) : '', lost = on && !url && !wait;  // lost — код так і не дали
+      st.textContent = msg || (wait ? (noCode() ? 'Готую адресу посилання…' : 'Готую картинку для повідомлення…') : lost ? 'Не вдалося отримати адресу посилання. Перевірте інтернет і відкрийте це вікно ще раз.'
+        : on ? 'Посилання відкрите' : loaded ? 'Посилання ще не створено' : 'Перевіряю…');
+      st.className = 'ch-share-st' + (err || lost ? ' bad' : on && !wait ? ' on' : '');
+      urlEl.hidden = !url || wait; urlEl.textContent = url;
       mainBtn.textContent = on ? 'Надіслати посилання' : 'Створити посилання';
-      mainBtn.disabled = busy || wait || !loaded || !cloud.isSignedIn();
-      copyBtn.hidden = !on; copyBtn.disabled = busy || wait;
+      mainBtn.disabled = busy || wait || lost || !loaded || !cloud.isSignedIn();
+      copyBtn.hidden = !url; copyBtn.disabled = busy || wait;
       fileBtn.disabled = busy;
       shutBtn.hidden = !on; shutBtn.disabled = busy;
       note.textContent = !cloud.isSignedIn() ? 'Щоб створити посилання, увійдіть у Google у вкладці «Налаштування».'
+        : lost ? 'Посилання, які ви вже надіслали, працюють.'
         : on && cur.missing ? `${cur.missing} ${chPlural(cur.missing, ['файл', 'файли', 'файлів'])} ще не в Google Drive (їх надсилає телефон або обробляє комп’ютер): посилання оновиться само, коли вони там з’являться.`
         : on ? 'Розділ відкривається в браузері так само, як тут. Його бачить кожен, у кого є посилання.'
         : 'Розділ відкриється в браузері так само, як тут: без входу і без застосунку. Його побачить кожен, у кого є посилання.';
@@ -2124,7 +2149,7 @@ function mount(a) {
       try {
         const r = await publishLink(ch, { onProgress: progress });
         await refresh();
-        if (!cur && r && r.id) cur = { id: r.id, missing: r.missing, card: r.card };
+        if (!cur && r && r.id) cur = { id: r.id, code: r.code, missing: r.missing, card: r.card };
         busy = false; bar.hidden = true;
         paint(r && r.failed ? `Посилання готове, але до ${r.failed} ${chPlural(r.failed, ['файлу', 'файлів', 'файлів'])} не вдалося відкрити доступ — спробую ще раз пізніше.` : 'Посилання готове. Натисніть «Надіслати посилання».');
         markLinkSeen(ch.id);
@@ -2151,7 +2176,7 @@ function mount(a) {
     document.body.append(wrap);
     paint();
     refresh().then(() => {
-      loaded = true; wait = picOld(); paint();
+      loaded = true; wait = picOld() || noCode(); paint();
       if (!(cur && cur.id)) return;
       // посилання вже є: перевіряємо, чи воно свіже (зміниться хіба що число в кінці адреси). Запис перечитуємо завжди:
       // посилання могло щойно оновитися й без цього вікна
@@ -2668,7 +2693,7 @@ function mount(a) {
     if (!confirm(`Видалити розділ «${ch.title}»? Записи в архіві залишаться.`)) return;
     const done = cloud.deleteLocalChapter(ch.id);  // телефон одразу запам’ятовує видалення, тож повернутися вона вже не може
     // посилання на видалений розділ теж закриваємо; якщо зараз не вийшло (немає зв’язку) — закриється, коли знову відкриють «Розділи»
-    if (linkKey() && cloud.isSignedIn()) closeLink(ch.id).catch(() => {});
+    if (linkBase() && cloud.isSignedIn()) closeLink(ch.id).catch(() => {});
     if (hide) hide();
     await done.catch(() => {});
     drawChapters();
