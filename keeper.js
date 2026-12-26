@@ -33,7 +33,7 @@ const KINDS = ['note', 'post', 'image', 'video', 'audio', 'file'], FILES = KINDS
 /* ---------- дрібне ---------- */
 const isDay = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && Number.isFinite(Date.parse(s + 'T00:00:00Z')) && new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) === s;
 const isId = s => typeof s === 'string' && /^[A-Za-z0-9-]{8,80}$/.test(s);
-const isAt = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(s) && Number.isFinite(Date.parse(s));
+const isAt = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/.test(s) && Number.isFinite(Date.parse(s));
 const isPath = s => typeof s === 'string' && /^media\/\d{4}\/\d{2}\/\d{2}\/[^/\\]{1,200}$/.test(s);
 const isFile = s => typeof s === 'string' && /^[\w-]{3,120}$/.test(s);  // номер файлу в Google Drive
 const str = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
@@ -133,6 +133,16 @@ const itemsOf = doc => live(doc).map(e => ({ id: e.id, d: e.date, t: wordsOf(e).
    gen, signedIn, me, progress, changed, pcCame — стан застосунку */
 function create(k) {
   const err = (code, msg) => new k.CloudError(code, msg || code);
+  /* Телефон могли заблокувати посеред роботи, і на якийсь запит відповіді вже не буде. Не чекаємо її вічно: перериваємо прохід, а наступний
+     почне з того самого місця */
+  const WAIT = 2 * (k.wait || 75000), within = (p, n) => new Promise((res, rej) => {
+    const t = setTimeout(() => rej(err('offline')), WAIT * (n || 1)); if (t.unref) t.unref();
+    Promise.resolve(p).then(x => { clearTimeout(t); res(x); }, e => { clearTimeout(t); rej(e); });
+  });
+  // коротко, що сталося: код і те, що назвав Google. Людина бачить це в «Налаштуваннях», коли щось не вийшло (app.js, tidyLine)
+  const short = e => String((e && (e.code === 'error' ? e.message : e.code ? [e.code, e.reason].filter(Boolean).join(' ') : e.message)) || e).slice(0, 80);
+  const app = k; k = Object.assign({}, app);
+  for (const n of ['gfetch', 'send', 'upload', 'dirId', 'rootId', 'inChapters', 'settle', 'copies']) k[n] = (...a) => within(app[n](...a), 2);
   // з такою помилкою далі не йдемо: її дасть і кожен наступний запит. З іншими пропускаємо лише один запис
   const fatal = e => ['offline', 'auth', 'rate', 'full', 'noroot', 'forbidden', 'gone', 'lost', 'newer'].includes(e && e.code);
   let gen = null, skew = 0, me = '';
@@ -143,7 +153,7 @@ function create(k) {
     const d = Date.parse((r.headers && r.headers.get('date')) || ''); if (d && Math.abs(d - k.now() - skew) > 2000) skew = d - k.now();
     return r;
   }
-  const json = async (url, init) => (await rq(url, init)).json();
+  const got = (kind, url, init) => within(rq(url, init).then(r => r[kind]()), kind === 'blob' ? 4 : 1), json = (url, init) => got('json', url, init);
   const patch = (body, more) => ({ method: 'PATCH', headers: Object.assign({ 'Content-Type': JSON_T }, more), body: JSON.stringify(body) });
   const hex = async buf => Array.from(new Uint8Array(await k.crypto.subtle.digest('SHA-256', buf)), b => b.toString(16).padStart(2, '0')).join('');
 
@@ -192,7 +202,7 @@ function create(k) {
   // завжди новий файл, без пошуку «чи є вже такий»: чужого так не перезапишемо
   async function make(parts, name, data) {
     await hold(); const dir = await k.dirId(parts, true);
-    return (await (await k.send(async () => ({ method: 'POST', url: UP, meta: { name, parents: [dir] } }), new Blob([data], { type: JSON_T }), JSON_T)).json()).id;
+    return (await within((await k.send(async () => ({ method: 'POST', url: UP, meta: { name, parents: [dir] } }), new Blob([data], { type: JSON_T }), JSON_T)).json())).id;
   }
 
   /* --- день, календар, пошук: прочитати разом із міткою версії, змінити, записати з умовою --- */
@@ -206,7 +216,7 @@ function create(k) {
       const m = await json(`${API2}/files/${id}?fields=etag,sha256Checksum,labels(trashed)`); if (m.labels && m.labels.trashed) throw err('notfound');
       const c = path ? await k.doc(path) : null;
       if (c && c.data && c.sha && c.sha === m.sha256Checksum && c.fileId === id) return { etag: m.etag, data: c.data };  // у телефоні вже лежить саме це
-      const buf = await (await rq(`${API}/files/${id}?alt=media`)).arrayBuffer();
+      const buf = await got('arrayBuffer', `${API}/files/${id}?alt=media`);
       if (m.sha256Checksum && await hex(buf) !== m.sha256Checksum) { await k.sleep(300 * 2 ** n); continue; }  // вміст тим часом змінився або прийшов не весь
       let data = null; try { data = JSON.parse(new TextDecoder().decode(buf)); } catch (e) {}
       return { etag: m.etag, data: data && typeof data === 'object' ? data : null };
@@ -317,13 +327,13 @@ function create(k) {
     const own = o.x && (o.x.files || []).find(z => z.mid === m.id);
     if (own && own.cover) yield { get: () => own.cover };
     if (own && own.blob && kind === 'image') yield { get: () => k.blobOf(own) };
-    if (f && kind === 'image' && k.strong() && (+f.size || 0) <= PULL_MAX) yield { get: async () => (await rq(`${API}/files/${f.id}?alt=media`)).blob() };
+    if (f && kind === 'image' && k.strong() && (+f.size || 0) <= PULL_MAX) yield { get: () => got('blob', `${API}/files/${f.id}?alt=media`) };
     if (k.okPoster(m.poster)) yield { get: () => fromDataUrl(m.poster), lq: 1 };
   }
   async function putCopies(parts, list, ids) {  // копії — у Drive і в пам’ять телефона; ids — сюди їхні номери
-    await pool(list, 2, async ([z, name, blob]) => { const n = (await (await k.upload(parts, name, blob, blob.type || 'image/jpeg')).json()).id; if (isFile(n)) ids[z] = n; await k.keepBlob(parts.concat(name).join('/'), blob); });
+    await pool(list, 2, async ([z, name, blob]) => { const n = (await within((await k.upload(parts, name, blob, blob.type || 'image/jpeg')).json())).id; if (isFile(n)) ids[z] = n; await k.keepBlob(parts.concat(name).join('/'), blob); });
   }
-  async function copies(o, id, m, r, f) {  // чітка копія для екрана й маленька для календаря
+  async function copies(o, id, m, r, f) {  // чітка копія для екрана й маленька для календаря. lq: 1 — чіткої поки немає, зробимо, коли оригінал буде в руках
     const parts = place(o.p.date), base = parts.join('/') + '/';
     if (isPath(m.view)) {  // їх уже зробив і поклав у Drive той пристрій, який надсилав
       r.view = m.view; if (isPath(m.thumb)) r.thumb = m.thumb; for (const z of ['v', 't']) if (m.ids && isFile(m.ids[z])) r.ids[z] = m.ids[z];
@@ -335,11 +345,13 @@ function create(k) {
       await hold(); await putCopies(parts, [['v', id + '.view.webp', c.view], ['t', id + '.thumb.webp', c.thumb]], r.ids);
       r.view = base + id + '.view.webp'; r.thumb = base + id + '.thumb.webp'; if (num(c.w) && num(c.h)) { r.w = c.w; r.h = c.h; } if (s.lq) r.lq = 1; return;
     }
+    if (r.kind === 'image') r.lq = 1;
   }
+  const blank = (o, id, m) => ({ id, name: str(m.name, 300), kind: kindOf(o.p, m), size: Math.max(0, +m.size || 0), sha: str(m.sha, 64), thumb: null, view: null, full: null, ids: {} });
   async function mediaOf(o) {
     const out = [];
     for (const [id, m] of mediaIn(o.p)) {
-      const g = m.geo, r = { id, name: str(m.name, 300), kind: kindOf(o.p, m), size: Math.max(0, +m.size || 0), sha: str(m.sha, 64), thumb: null, view: null, full: null, ids: {} };
+      const g = m.geo, r = blank(o, id, m);
       if (str(m.title, 200)) r.title = str(m.title, 200); if (num(m.duration)) r.duration = m.duration;
       if (g && Number.isFinite(g.lat) && Number.isFinite(g.lon)) r.geo = Object.assign({ lat: g.lat, lon: g.lon }, Number.isFinite(g.alt) ? { alt: g.alt } : {});
       const f = await original(o, id, m, r); if (r.kind === 'image' || r.kind === 'video') await copies(o, id, m, r, f);
@@ -348,25 +360,47 @@ function create(k) {
     if (!out.length && FILES.includes(o.p.kind)) throw err('odd', 'У записі немає файлу.');
     return out;
   }
+  /* Чітка й маленька копії з оригіналу (m.full) — на свої місця. blob — оригінал, якщо він уже є. null — оригіналу немає або цей пристрій
+     такого файлу не читає; обірвався зв’язок — помилка, щоб спробувати ще раз */
+  async function crisp(m, blob) {
+    const at = m.full.split('/'), name = at.pop(), ids = {}; let c = null;
+    if (!blob) {
+      const id = (m.ids && m.ids.f) || ((await oldest(at, name)) || {}).id; if (!id) return null;
+      try { blob = await got('blob', `${API}/files/${id}?alt=media`); } catch (e) { if (e.code === 'notfound') return null; throw e; }
+    }
+    try { c = await k.copies(blob); } catch (e) { if (fatal(e)) throw e; }
+    if (!c) return null;
+    await hold(); await putCopies(at, [['v', m.id + '.view.webp', c.view], ['t', m.id + '.thumb.webp', c.thumb]], ids);
+    return Object.assign({ view: at.concat(m.id + '.view.webp').join('/'), thumb: at.concat(m.id + '.thumb.webp').join('/'), ids }, num(c.w) && num(c.h) ? { w: c.w, h: c.h } : {});
+  }
   async function binPath(path, id) {
     if (isFile(id)) return bin(id);
     const p = path.split('/'), name = p.pop(); for (const f of (await folder(p)).get(name) || []) await bin(f.id);
   }
   /* Запис видаляють: спершу в кошик ідуть його файли, а текст і відомості — окремим файлом (<id>.deleted.json), щоб протягом 30 днів запис
      можна було повернути. Тільки потім прибираємо його з дня: обірветься посередині — день ще пам’ятає, що саме прибирати.
-     Те, що стоїть у якомусь розділі, лишаємо: копії фото, а з відео й голосового — ще й сам файл, який там грає */
+     Файли, які стоять у якомусь розділі, лишаємо всі: їх показує і розділ, і посилання на нього, надіслане раніше */
   async function retire(e) {
     await bin(await make(['inbox'], e.id + '.deleted.json', JSON.stringify({ v: 1, deleted: iso(clock()), entry: e })));
     for (const m of e.media || []) {
-      const ids = m.ids || {}, stays = await k.inChapters(m.id), plays = m.kind === 'video' || m.kind === 'audio' ? m.lite || m.voice || m.full : '';
-      for (const [z, path] of [['f', m.full], ['l', m.lite], ['a', m.voice], ['v', m.view], ['t', m.thumb]]) if (path && !(stays && (z === 'v' || z === 't' || path === plays))) await binPath(path, ids[z]);
+      const ids = m.ids || {};
+      if (await k.inChapters(m.id)) { if (m.lq && m.full && m.kind === 'image' && !(m.size > PULL_MAX)) await crisp(m); continue; }  // запису не буде, і зробити чітку копію пізніше вже не вийде
+      for (const [z, path] of [['f', m.full], ['l', m.lite], ['a', m.voice], ['v', m.view], ['t', m.thumb]]) if (path) await binPath(path, ids[z]);
     }
   }
-  async function dropFiles(p) {  // запис видалили раніше, ніж ми його розклали: його файли могли лишитися і в transit/, і вже на місці
+  async function dropFiles(o) {  // запис видалили раніше, ніж ми його розклали: його файли могли лишитися і в transit/, і вже на місці
+    const p = o.p, parts = place(p.date);
     for (const [id, m] of mediaIn(p)) {
+      if (await k.inChapters(id)) {  // стоїть у розділі: файл — на його місце в media/, де розділ його знайде, і копії поруч
+        const r = blank(o, id, m); let f = null; try { f = await original(o, id, m, r); } catch (e) { if (e.code !== 'odd') throw e; }  // файлу немає — то й нічого не вдієш
+        if ((r.kind !== 'image' && r.kind !== 'video') || isPath(m.view) || (await oldest(parts, id + '.view.webp') && await oldest(parts, id + '.thumb.webp'))) continue;
+        // файл у цьому телефоні або оригінал із Drive; маленька копія із запису — лише тоді, коли інакше ніяк
+        const own = o.x && (o.x.files || []).some(z => z.mid === id && (z.blob || z.cover));
+        if (own || !f || r.kind !== 'image' || +f.size > PULL_MAX || !(await crisp(r))) await copies(o, id, m, r, f); continue;
+      }
       const f = inTransit(m), ids = m.ids || {}; if (f) { await bin(f.id); box.transit.delete(m.transit.slice(8)); }
-      await binPath(place(p.date).concat(fullName(id, m)).join('/'));
-      if (isPath(m.view) && !(await k.inChapters(id))) { await binPath(m.view, ids.v); if (isPath(m.thumb)) await binPath(m.thumb, ids.t); }
+      await binPath(parts.concat(fullName(id, m)).join('/'));
+      if (isPath(m.view)) { await binPath(m.view, ids.v); if (isPath(m.thumb)) await binPath(m.thumb, ids.t); }
     }
   }
 
@@ -384,7 +418,7 @@ function create(k) {
   }
   async function full(o) {  // дія повністю: своя — з телефона, чужа — з Drive. null — не того вигляду
     if (o.x && !k.dirty(o.x.op)) return o.p = okOp(o.x.op, o.opid);
-    if (!raw.has(o.opid)) { const t = await (await rq(`${API}/files/${o.fids[0]}?alt=media`)).text(); let p = null; try { p = JSON.parse(t); } catch (e) {} raw.set(o.opid, okOp(p, o.opid)); }
+    if (!raw.has(o.opid)) { const t = await got('text', `${API}/files/${o.fids[0]}?alt=media`); let p = null; try { p = JSON.parse(t); } catch (e) {} raw.set(o.opid, okOp(p, o.opid)); }
     return o.p = raw.get(o.opid);
   }
   async function plan() {
@@ -407,14 +441,14 @@ function create(k) {
 
   /* --- розкласти кілька записів --- */
   // час дії з телефона, у якого годинник поспішає, не беремо «з майбутнього»: інакше пізніші правки з інших пристроїв програвали б їй
-  const stamp = s => { const top = iso(clock() + MINUTE); return s > top ? top : s; };
+  const stamp = s => { const top = iso(clock() + MINUTE); s = s.replace(/\.\d+Z$/, 'Z'); return s > top ? top : s; };
   async function readyAdd(o) {  // файли нового запису — на місце. Запис уже є в дні (минулого разу обірвалося далі) — нічого не робимо
     const was = inDoc(await peek(o.p.date), o.p.id);
-    if (!was) o.entry = entryOf(o.p, await mediaOf(o), o.up); else if (was.deleted && !was.moved) await dropFiles(o.p);
+    if (!was) o.entry = entryOf(o.p, await mediaOf(o), o.up); else if (was.deleted && !was.moved) await dropFiles(o);
   }
   async function readyDelete(g, del) {  // видалення перемагає: інші дії з цим записом уже нічого не важать
     let at = null; for (const d of new Set([del.p.date].concat(g.ops.map(o => o.p.date)))) { const x = await locate(g.id, d); at = x && (x.e || !at) ? x : at; if (at && at.e) break; }
-    if (at && at.e) await retire(at.e); for (const o of g.ops) if (o.p.op === 'add') await dropFiles(o.p);
+    if (at && at.e) await retire(at.e); for (const o of g.ops) if (o.p.op === 'add') await dropFiles(o);
     return [{ o: del, date: at ? at.date : del.p.date }];
   }
   async function toDays(items, days) {  // items: [{ o: дія, date }]; days — сюди складаємо нинішній вміст змінених днів
@@ -445,13 +479,13 @@ function create(k) {
     o.done = true;
   }
   async function failed(g, e) {
-    const t = (await k.kvGet('kptries')) || {}, why = String((e && (e.code || e.message)) || e).slice(0, 80);
+    const t = (await k.kvGet('kptries')) || {}, why = short(e);
     for (const o of g.ops) t[o.opid] = { n: Math.min(8, ((t[o.opid] || {}).n || 0) + 1), t: clock(), e: why };
     for (const id of Object.keys(t)) if (!box.ops.has(id)) delete t[id];  // цих дій в inbox/ уже немає
     await k.kvSet('kptries', t);
   }
-  async function work(part) {
-    const days = new Map(), now = [], done = [], each = f => async g => { try { await f(g); } catch (e) { if (fatal(e)) throw e; g.bad = e; } };
+  async function work(part, step) {  // step — файли ще одного запису вже на місці
+    const days = new Map(), now = [], done = [], each = f => async g => { try { await f(g); } catch (e) { if (fatal(e)) throw e; g.bad = e; } step(); };
     await pool(part.flatMap(g => g.ops).filter(o => !o.p), 4, async o => { try { await full(o); } catch (e) { if (fatal(e)) throw e; } });
     const ready = part.filter(g => { if (!g.ops.every(o => o.p)) { g.bad = err('form', 'Дію не прочитати.'); return false; } for (const o of g.ops) o.up = stamp(o.p.updated_at); g.del = g.ops.find(o => o.p.op === 'delete'); g.go = g.ops.some(o => o.p.op === 'move'); return true; });
     // папки, яких ще немає, — усі разом, а не по одній: у кожного нового дня своя
@@ -477,20 +511,17 @@ function create(k) {
     return done.length;
   }
 
-  /* --- фото, у якого є лише маленька копія із самого запису (lq): старі записи, а телефона, що їх надсилав, під рукою вже немає. Чітку копію
-     робимо, коли оригінал однаково в руках: на телефоні — людина відкрила фото на весь екран, на комп’ютері — день із ним на екрані --- */
+  /* --- фото, у якого є лише маленька копія із самого запису або й тієї немає (lq): старі записи, а телефона, що їх надсилав, під рукою вже
+     немає. Чітку копію робимо, коли оригінал однаково в руках: на телефоні — людина відкрила фото на весь екран або розділ із ним, на
+     комп’ютері — день із ним на екрані --- */
   const wishes = new Map();  // id фото → { date, id, mid, blob }
   async function better(w) {
-    const at = await locate(w.id, w.date), e = at && at.e, m = e && (e.media || []).find(x => x.id === w.mid); if (!m || !m.lq || !m.view || !m.full || (!w.blob && m.size > PULL_MAX)) return false;
-    let c = null;
-    try { const f = w.blob ? null : (m.ids && m.ids.f) || ((await oldest(m.full.split('/').slice(0, -1), m.full.split('/').pop())) || {}).id; c = await k.copies(w.blob || await (await rq(`${API}/files/${f}?alt=media`)).blob()); }
-    catch (x) { if (fatal(x)) throw x; }
+    const at = await locate(w.id, w.date), e = at && at.e, m = e && (e.media || []).find(x => x.id === w.mid); if (!m || !m.lq || !m.full || (!w.blob && m.size > PULL_MAX)) return false;
+    const c = await crisp(m, w.blob);
     if (!c) { const no = (await k.kvGet('kpraw')) || {}; no[w.mid] = 1; await k.kvSet('kpraw', no); return false; }  // цей браузер такого формату не читає: більше тут не пробуємо
-    const parts = m.view.split('/').slice(0, -1), ids = {};
-    await hold(); await putCopies(parts, [['v', m.view, c.view], ['t', m.thumb, c.thumb]].filter(x => x[1]).map(([z, path, blob]) => [z, path.split('/').pop(), blob]), ids);
     await update(dayPath(at.date), d => {
       const now = inDoc(d, w.id), was = now && !now.deleted && (now.media || []).find(x => x.id === w.mid); if (!was || !was.lq) return null;
-      const n = Object.assign({}, was, num(c.w) && num(c.h) ? { w: c.w, h: c.h } : {}, { ids: Object.assign({}, was.ids, ids) }); delete n.lq;
+      const n = Object.assign({}, was, c, { ids: Object.assign({}, was.ids, c.ids) }); delete n.lq;
       return dayOf(at.date, d.entries.map(x => x.id === w.id ? Object.assign({}, x, { media: x.media.map(y => y.id === w.mid ? n : y) }) : x), d);
     }, at.date);
     return true;
@@ -535,13 +566,21 @@ function create(k) {
       while (all.length) {
         const part = [all.shift()]; let w = part[0].w; while (all.length && w + all[0].w <= PART) { w += all[0].w; part.push(all.shift()); }
         if (n && await ours() !== lock.id) return rest({ off: true });  // робота довга: програма на ПК могла з’явитися посеред неї
-        k.progress({ n, m }); done += await work(part); n += part.length;
+        let at = 0; k.progress({ n, m }); done += await work(part, () => { if (++at < part.length) k.progress({ n: n + at, m }); }); n += part.length;
       }
       if (await sharpen()) done = done || 1; return rest();
     } finally { if (mine && gen === k.gen() && k.signedIn()) await sign('', 0).catch(() => {}); lock.until = 0; known = new Map(); raw = new Map(); if (done) k.changed(); }
   }
 
-  let running = null, again = false, timer = 0;
+  let running = null, again = false, timer = 0, told = '', news = false;
+  /* Коли й чим скінчився прохід — спершу в пам’ять телефона і лише потім на екран: рядок у «Налаштуваннях» читає це звідти (2.18.1). news — скінчився
+     не так, як минулого разу, або щось розкладено */
+  async function ended(r) {
+    if (!r || r.off || gen !== k.gen()) return;
+    if (r.left) { const t = (await k.kvGet('kptries').catch(() => null)) || {}, why = [...new Set(Object.values(t).map(x => x.e))].filter(x => x && x !== 'wait').slice(0, 2).join(', '); if (why) r = Object.assign({ why }, r); }  // чому не вийшло
+    await k.kvSet('kplast', Object.assign({ t: k.now() }, r)).catch(() => {});
+    const how = [gen, r.e || '', r.busy ? 1 : 0, r.left || 0].join(); if (how !== told || r.done) news = true; told = how;
+  }
   /* Розкласти все, що чекає. Викликати можна будь-коли: виклик під час роботи — це «потім глянь ще раз» */
   function run() {
     if (running) { again = true; return running; }
@@ -550,13 +589,14 @@ function create(k) {
       do {
         again = false;
         // дві вкладки в одному браузері: працює лише одна
-        r = await (k.locks && k.locks.request ? k.locks.request('rozdily-keeper', { ifAvailable: true }, l => l ? pass() : { busy: LEASE / 4 }) : pass());
+        try { r = await (k.locks && k.locks.request ? k.locks.request('rozdily-keeper', { ifAvailable: true }, l => l ? pass() : { busy: LEASE / 4 }) : pass()); }
+        catch (e) { r = { e: short(e) }; await ended(r); throw e; }
+        await ended(r);
       } while (again && !r.busy && !r.off);
       return r;
-    })().catch(e => { r = { e: String((e && (e.code || e.message)) || e).slice(0, 80) }; throw e; }).finally(async () => {
-      running = null; k.progress(null);
+    })().finally(() => {
+      running = null; const n = news; news = false; k.progress(null, n);
       if (r && r.busy) { timer = setTimeout(() => { timer = 0; run().catch(() => {}); }, Math.min(r.busy + 1000, LATER) * (0.6 + Math.random() * 0.4)); if (timer.unref) timer.unref(); }
-      if (r && !r.off && gen === k.gen()) await k.kvSet('kplast', Object.assign({ t: k.now() }, r)).catch(() => {});  // коли й чим скінчилося востаннє
     });
     return running;
   }

@@ -189,9 +189,13 @@ function mount(a) {
     p.setAttribute('d', d); s.append(p); return s;
   };
   const PLAY_D = 'M8 5.14v14l11-7-11-7z', PAUSE_D = 'M6 5h4v14H6zm8 0h4v14h-4z';
-  const isVidPath = p => /\.(mp4|mov|webm|m4v|ogv)(\?|$)/i.test(p || '');
+  const isVidPath = p => /\.(mp4|mov|webm|m4v|ogv)(\?|$)/i.test(p || ''), isImgPath = p => /\.(jpe?g|png|webp|gif)(\?|$)/i.test(p || '');
   // відео грає легка версія, якщо вона є (2.10.3): коли оригінали в Google Drive, там лежить і оригінал довгого відео — він у кілька разів більший
   const vidPick = pm => pm.lite || pm.full || (isVidPath(pm.view) ? pm.view : '');
+  // (2.18.1) фото для розділу, його файлу й посилання. lq — у Drive поки лише маленька копія із самого запису або жодної (keeper.js): беремо
+  // оригінал, як і до впорядкування архіву. vidCover — обкладинка відео: чітка копія, а маленька лише тоді, коли чіткої немає
+  const bestPic = m => (m.lq && m.full) || m.view || m.thumb || (!hasPc() && m.full) || '';
+  const vidCover = m => (isImgPath(m.view) ? m.view : '') || m.thumb || '';
   /* Відео, якого ще немає (2.13.2). Програма на комп’ютері забирає надіслане відео з transit/ і хвилину-дві робить легку копію. У цей час
      узяти його ніде, але це не помилка: показуємо, що відео готується, і самі перевіряємо, чи вже можна його дивитися.
      step — як часто перевіряємо, max — скільки чекаємо, soon — скільки часу після запису вважаємо, що копію ще роблять */
@@ -352,8 +356,8 @@ function mount(a) {
     ringSvg.append(cBg, cFg);
 
     const poster = h('img', { class: 'vc-poster', alt: '' });
-    if (m.thumb) {
-      cloud.getMedia(m.thumb).then(b => {
+    if (vidCover(m)) {
+      cloud.getMedia(vidCover(m)).then(b => {
         poster.src = keep(URL.createObjectURL(b));
         circle.classList.add('ready');
       }).catch(() => {});
@@ -431,7 +435,7 @@ function mount(a) {
       return loadingPromise;
     };
 
-    if (!m.thumb && !isPoster(m.poster)) {
+    if (!vidCover(m) && !isPoster(m.poster)) {
       if ('IntersectionObserver' in window) {
         const io = new IntersectionObserver(entries => {
           if (entries.some(en => en.isIntersecting)) {
@@ -1181,7 +1185,7 @@ function mount(a) {
      на обкладинку не потрапляло зовсім. Тепер для нього записуємо шлях, за яким комп’ютер поклав би превʼю
      (media/рік/місяць/день/<id фото>.view.webp): так програма на комп’ютері знаходить обкладинку сама, а телефон, поки превʼю немає,
      бере саме фото з розділу — копію в телефоні, оригінал із transit/ у Google Drive або маленьку копію із запису */
-  const coverKey = (m, date) => m.view || m.thumb || (m.id && (m.blob || m.transit || m.sent || isPoster(m.poster)) ? `media/${String(date).replace(/-/g, '/')}/${m.id}.view.webp` : '');
+  const coverKey = (m, date) => m.view || m.thumb || (m.id && (m.blob || m.transit || m.sent || isPoster(m.poster) || (m.lq && m.full)) ? `media/${String(date).replace(/-/g, '/')}/${m.id}.view.webp` : '');
   // яке фото розділу стоїть на обкладинці: { path, m, e }; m немає, коли фото в розділі не знайшлося (тоді беремо файл за шляхом, як раніше)
   const coverOf = ch => {
     const path = ch && ch.coverPath;
@@ -1210,10 +1214,13 @@ function mount(a) {
     }
     if (m.blob) return m.blob;
     const p = m.view || m.thumb;
+    if (m.full && bestPic(m) === m.full && (!small || !p)) {  // чіткої копії ще немає: беремо оригінал (2.18.1)
+      try { return await cloud.getMedia(m.full, { noCache: true }); } catch (err) { if (!p) throw err; if (how) how.small = true; }
+    }
     if (p) return cloud.getMedia(p);
     if (small && isPoster(m.poster)) return posterBlob(m.poster);
     if (m.transit) {
-      try { return await transitMedia(m, c.e, pm => pm.view || pm.full, { noCache: true }); }
+      try { return await transitMedia(m, c.e, bestPic, { noCache: true }); }
       catch (err) { if (!isPoster(m.poster)) throw err; }
     }
     if (isPoster(m.poster)) { if (how) how.small = true; return posterBlob(m.poster); }
@@ -1323,7 +1330,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '74';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '75';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
@@ -1542,12 +1549,13 @@ function mount(a) {
         else if (m && typeof m === 'string') blob = await cloud.getMedia(m);
         else if (m) {
           if (m.kind === 'image') {
-            const p = m.view || m.thumb;
-            if (p) blob = await cloud.getMedia(p);
-            else if (m.transit && e) {
+            const p = m.view || m.thumb, own = m.full && bestPic(m) === m.full;  // own — чіткої копії ще немає: у файл іде оригінал, зменшений до 1280 точок (2.18.1)
+            if (p && !own) blob = await cloud.getMedia(p);
+            else if (own || (m.transit && e)) {
               // фото з телефона, якого ПК ще не обробив, на іншому пристрої (2.5.0): оригінал із Google Drive, у файл — копія до 1280 точок
-              const orig = await transitMedia(m, e, pm => pm.view || pm.full, { noCache: true }).catch(() => null);
+              const orig = await (own ? cloud.getMedia(m.full, { noCache: true }) : transitMedia(m, e, bestPic, { noCache: true })).catch(() => null);
               blob = orig && orig.size > 400 * 1024 && cloud.shrinkPhoto ? await cloud.shrinkPhoto(orig).catch(() => orig) : orig;
+              if (!blob && p) blob = await cloud.getMedia(p).catch(() => null);
               if (!blob && isPoster(m.poster)) {
                 totalBytes += Math.round(m.poster.length * 0.75);  // не вдалося завантажити: хоча б маленька копія з запису
                 return { dataUrl: m.poster, usedThumbOnly: true, size: 0 };
@@ -1575,8 +1583,8 @@ function mount(a) {
               blob = videoTyped(await transitMedia(m, e, vidPick, { noCache: true }).catch(() => null), m.name);
             }
             if (blob && blob.size > room) { big = true; blob = null; }  // не вмістилося: у файлі буде обкладинка з підписом
-            if (!blob && allowThumbFallback && m.thumb) {
-              blob = await cloud.getMedia(m.thumb).catch(() => null);
+            if (!blob && allowThumbFallback && vidCover(m)) {
+              blob = await cloud.getMedia(vidCover(m)).catch(() => null);
               if (blob) usedThumbOnly = true;
             }
             if (!blob && allowThumbFallback && isPoster(m.poster)) {
@@ -1611,8 +1619,9 @@ function mount(a) {
       bytes: () => totalBytes,
       tick: async () => { doneTasks++; await tick(); },
       async cover(c) {
-        const phone = c.m && !c.m.view && !c.m.thumb;  // фото з телефона, якого ПК ще не обробив: береться так само, як фото в розділі
-        const r = await loadAndEmbed(phone ? c.m : c.path, 'Обкладинка', false, c.e);
+        // фото, чіткої копії якого ще немає (з телефона, або архів щойно склав застосунок — lq), береться так само, як фото в розділі
+        const raw = c.m && ((!c.m.view && !c.m.thumb) || bestPic(c.m) === c.m.full);
+        const r = await loadAndEmbed(raw ? c.m : c.path, 'Обкладинка', false, c.e);
         doneTasks++; await tick();
         return r && r.dataUrl ? { bg: `background-image:url('${r.dataUrl}');`, a: '' } : null;
       },
@@ -1620,12 +1629,12 @@ function mount(a) {
         const r = await loadAndEmbed(m, lbl, false, e);
         return r ? { a: ` src="${r.dataUrl}"` } : null;
       },
-      // відео: обкладинка — від ПК (thumb) або та, що зробив телефон. Якщо саме відео не вмістилося — лише обкладинка (thumb: true)
+      // відео: обкладинка — з Google Drive або та, що зробив телефон. Якщо саме відео не вмістилося — лише обкладинка (thumb: true)
       async video(m, e, lbl) {
         let posterAttr = '';
-        if (m.thumb) {
+        if (vidCover(m)) {
           try {
-            const pb = await cloud.getMedia(m.thumb);
+            const pb = await cloud.getMedia(vidCover(m));
             if (pb && pb.size <= 3 * 1024 * 1024 && totalBytes + pb.size <= MAX_EMBED_TOTAL) {
               const pUrl = await blobToDataUrl(pb); totalBytes += pb.size; posterAttr = ` poster="${pUrl}"`;
             }
@@ -1709,7 +1718,6 @@ function mount(a) {
   /* Перегляд глави в застосунку (2.7.0): та сама сторінка, що й файл глави, у вікні chapter-view.html.
      Фото, відео й голосові лише позначаємо (data-mk), а вантажимо з Google Drive, коли до них догортали.
      Відео — коли його вмикають: легка версія важить десятки МБ, а в главі їх може бути багато */
-  const isImgPath = p => /\.(jpe?g|png|webp|gif)(\?|$)/i.test(p || '');
   // opt.lazy (2.17.0) — маленькі копії від телефона теж лише позначаємо: на комп’ютері сторінку розділу складаємо знову після кожної зміни
   function chViewMedia(opt) {
     const items = [], lazy = !!(opt && opt.lazy);
@@ -1721,13 +1729,13 @@ function mount(a) {
       tick() {},
       cover: c => ({ bg: '', a: reg('cover', c, null) }),
       image(m, e) {
-        if (m.blob || m.view || m.thumb) return { a: reg('img', m, e), fix: fix(m) };
+        if (m.blob || bestPic(m)) return { a: reg('img', m, e), fix: fix(m) };
         if (isPoster(m.poster)) return { a: lazy ? reg('pos', m, e) : ` src="${m.poster}"`, fix: fix(m) };  // фото, якого ПК ще не обробив: маленька копія від телефона
         if (m.transit) return { a: reg('img', m, e), fix: fix(m) };
         return null;
       },
       video(m, e) {
-        const pv = m.thumb || (isImgPath(m.view) ? m.view : '');
+        const pv = vidCover(m);
         // розмір кадру (--r) додає сама розмітка відео (chVideo) — із запису, тож місце під відео одразу як у файлі глави
         if (m.blob || m.full || m.lite || isVidPath(m.view) || m.transit || nearOf(m)) return { a: reg('vid', m, e) + (!pv && !lazy && isPoster(m.poster) ? ` poster="${m.poster}"` : '') };
         // самого відео в Google Drive немає (оригінал довгого відео — лише на ПК) або легка копія ще робиться: показуємо обкладинку
@@ -1758,7 +1766,7 @@ function mount(a) {
       const { k, m, e } = it;
       if (role === 'bg') return coverBlob(m);
       if (role === 'poster' || k === 'vthumb') {
-        const p = m.thumb || (isImgPath(m.view) ? m.view : '');
+        const p = vidCover(m);
         if (p) return cloud.getMedia(p);
         if (isPoster(m.poster)) return posterBlob(m.poster);
         throw new Error('none');
@@ -1767,8 +1775,10 @@ function mount(a) {
       if (m.blob) return m.blob;
       if (k === 'img') {
         const p = m.view || m.thumb;
+        // чіткої копії ще немає: показуємо оригінал, а застосунок тим часом робить із нього копію (sharpen у googleDriveProvider.js)
+        if (m.full && bestPic(m) === m.full) { try { return await cloud.getMedia(m.full, { noCache: true }); } catch (err) { if (!p) throw err; } }
         if (p) return cloud.getMedia(p);
-        if (m.transit) return transitMedia(m, e, pm => pm.view || pm.full, { noCache: true });
+        if (m.transit) return transitMedia(m, e, bestPic, { noCache: true });
       } else if (k === 'vid') {
         if (isCircleMedia(m, e) && m.name && window.CSCircleCache) {
           const c = await window.CSCircleCache.get(m.name).catch(() => null);
@@ -1874,12 +1884,12 @@ function mount(a) {
       tick() {},
       cover: c => ({ bg: '', a: reg('bg', c) }),
       image(m) {
-        if (m.view || m.thumb || m.transit) return { a: reg('img', m), fix: fix(m) };
+        if (bestPic(m) || m.transit) return { a: reg('img', m), fix: fix(m) };
         if (isPoster(m.poster)) return { a: ` src="${m.poster}"`, fix: fix(m) };
         return null;
       },
       video(m) {
-        const pv = m.thumb || (isImgPath(m.view) ? m.view : '');
+        const pv = vidCover(m);
         if (m.full || m.lite || isVidPath(m.view) || m.transit) return { a: reg('vid', m) + (!pv && isPoster(m.poster) ? ` poster="${m.poster}"` : '') };
         if (pv) return { a: reg('vthumb', m), fix: fix(m), thumb: true, note: LINK_NO_VIDEO };
         if (isPoster(m.poster)) return { a: ` src="${m.poster}"`, fix: fix(m), thumb: true, note: LINK_NO_VIDEO };
@@ -1890,10 +1900,10 @@ function mount(a) {
   }
   // які файли з Google Drive потрібні сторінці: src — сам файл, poster — обкладинка відео. Відео — спершу легка версія
   const linkPaths = ({ k, m }) => {
-    if (k === 'bg') return { src: m.m ? m.m.view || m.m.thumb || m.m.transit || m.m.sent || m.path : m.path };
-    if (k === 'img') return { src: m.view || m.thumb || m.transit };
-    if (k === 'vthumb') return { src: m.thumb || (isImgPath(m.view) ? m.view : '') };
-    if (k === 'vid') return { src: m.lite || m.full || (isVidPath(m.view) ? m.view : '') || m.transit, poster: m.thumb || (isImgPath(m.view) ? m.view : '') };
+    if (k === 'bg') return { src: m.m ? bestPic(m.m) || m.m.transit || m.m.sent || m.path : m.path };
+    if (k === 'img') return { src: bestPic(m) || m.transit };
+    if (k === 'vthumb') return { src: vidCover(m) };
+    if (k === 'vid') return { src: m.lite || m.full || (isVidPath(m.view) ? m.view : '') || m.transit, poster: vidCover(m) };
     return { src: m.voice || m.full || m.view || m.transit };
   };
   const vidType = name => extOf(name) === 'mov' ? 'video/quicktime' : extOf(name) === 'webm' ? 'video/webm' : 'video/mp4';
@@ -1901,28 +1911,36 @@ function mount(a) {
   // (2.10.4) transit, sent — файл уже в Google Drive, хоч розділ створили, поки телефон його ще надсилав; копії в телефоні й обкладинки відео:
   // у розділі, який прийшов з іншого телефона, їх немає — у списку розділів картинок не зберігаємо, вони є в самих записах
   const CLOUD_KEYS = ['thumb', 'view', 'full', 'lite', 'voice', 'transit', 'sent', 'w', 'h'];
-  async function chFresh(ch, bareOnly) {  // bareOnly — перечитуємо лише дні, де чогось бракує
+  const freshen = (m, from) => { CLOUD_KEYS.forEach(k => { if (from[k]) m[k] = from[k]; }); if (from.lq) m.lq = 1; else delete m.lq; };  // з’явилася чітка копія — позначка lq зникає (2.18.1)
+  // onlyBare — перечитуємо лише дні, де чогось бракує, і дні з файлами, які могли вже переїхати на своє місце (chSent). Де архів збирає
+  // застосунок, день спершу беремо з пам’яті телефона, а з Google Drive — лише коли там цього немає (2.18.1): розділ відкривається одразу
+  async function chFresh(ch, onlyBare) {
     const days = (ch.days || []).map(d => ({ date: d.date, entries: (d.entries || []).map(e => Object.assign({}, e, { media: (e.media || []).map(m => Object.assign({}, m)) })) }));
     await chPool(days, 4, async d => {
-      if (!d.entries.some(e => e.id && (bareOnly ? e.media.some(chBare) : e.media.length))) return;
-      let fresh = null; try { fresh = await cloud.getDay(d.date, { force: !!bareOnly }); } catch (_) { return; }  // бракує — читаємо день заново, а не з пам’яті телефона
-      const byId = new Map(((fresh && fresh.entries) || []).map(e => [e.id, e]));
-      for (const e of d.entries) {
-        const fe = e.id && byId.get(e.id);
-        if (!fe) {  // (2.18.0) запис перенесли чи видалили, коли розділ уже був: його файли лишилися в Drive, шукаємо, де саме
-          if (e.id && fresh && !fresh.error) for (const m of e.media) if (m.id && (chBare(m) || (m.transit && !m.full))) {
-            const pm = await cloud.processedMedia(d.date, e.id, m.id).catch(() => null); if (pm) CLOUD_KEYS.forEach(k => { if (pm[k]) m[k] = pm[k]; });
+      if (!d.entries.some(e => e.id && (onlyBare ? e.media.some(m => chBare(m) || chSent(m)) : e.media.length))) return;
+      for (const how of !onlyBare ? [{}] : hasPc() ? [{ force: true }] : [{ ttl: 86400000 }, { force: true }]) {
+        let fresh = null, more = false; try { fresh = await cloud.getDay(d.date, how); } catch (_) { return; }
+        const byId = new Map(((fresh && fresh.entries) || []).map(e => [e.id, e]));
+        for (const e of d.entries) {
+          const fe = e.id && byId.get(e.id);
+          if (!fe) {  // (2.18.0) запис перенесли чи видалили, коли розділ уже був: його файли лишилися в Drive, шукаємо, де саме
+            if (e.id && fresh) for (const m of e.media) if (m.id && (chBare(m) || (m.transit && !m.full))) {
+              if (how.ttl) { more = true; continue; } if (fresh.error) continue;
+              const pm = await cloud.processedMedia(d.date, e.id, m.id).catch(() => null); if (pm) freshen(m, pm);
+            }
+            continue;
           }
-          continue;
+          for (const m of e.media) {
+            const fm = (fe.media || []).find(x => x && x.id && x.id === m.id);
+            if (!fm) continue;
+            freshen(m, fm);
+            if (!m.transit && m.sent) m.transit = m.sent;
+            if (!m.blob && fm.blob) m.blob = fm.blob;
+            if (m.kind === 'video' && !isPoster(m.poster) && isPoster(fm.poster)) m.poster = fm.poster;
+          }
+          if (e.media.some(chBare)) more = true;
         }
-        for (const m of e.media) {
-          const fm = (fe.media || []).find(x => x && x.id && x.id === m.id);
-          if (!fm) continue;
-          CLOUD_KEYS.forEach(k => { if (fm[k]) m[k] = fm[k]; });
-          if (!m.transit && m.sent) m.transit = m.sent;
-          if (!m.blob && fm.blob) m.blob = fm.blob;
-          if (m.kind === 'video' && !isPoster(m.poster) && isPoster(fm.poster)) m.poster = fm.poster;
-        }
+        if (!more) break;
       }
     });
     return Object.assign({}, ch, { days });
@@ -1934,7 +1952,10 @@ function mount(a) {
     if (m.kind === 'video') return !(vidPick(m) || m.transit) || !(m.view || m.thumb || isPoster(m.poster));
     return !m.view && !m.thumb && !m.transit && (m.kind !== 'audio' || (!m.voice && !m.full));
   };
-  const chWhole = async ch => (ch.days || []).some(d => (d.entries || []).some(e => (e.media || []).some(chBare))) ? chFresh(ch, true) : ch;
+  // архів збирає застосунок (2.18.1): розділ пам’ятає файл у transit/, а запис тим часом міг стати на свій день — читаємо один день замість
+  // окремого пошуку кожного файлу. Або чіткої копії ще не було, а тепер вона могла з’явитися
+  const chSent = m => !!(m.id && !m.blob && !hasPc() && ((m.transit && !m.full) || m.lq));
+  const chWhole = async ch => (ch.days || []).some(d => (d.entries || []).some(e => (e.media || []).some(m => chBare(m) || chSent(m)))) ? chFresh(ch, true) : ch;
   const linkSig = s => { let x = 0x811c9dc5; for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 0x01000193) >>> 0; } return x.toString(36) + '.' + s.length.toString(36); };
   // файли, потрібні іншим посиланням — іншим розділам телефона й посиланням із програми на ПК (2.10.1): їх не закриваємо
   const linkOthers = async (links, chId) => {

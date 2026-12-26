@@ -1,6 +1,6 @@
 'use strict';
 /* Rozdily (мобільний; до 24.12.2026 — Chapters): повноцінний клієнт архіву + надійна черга відправки (Google Drive та Telegram). */
-const VERSION = '2.18.0';
+const VERSION = '2.18.1';
 const CFG = window.CHAPTERS_CONFIG || {};
 const GW = String(CFG.gateway || '').replace(/\/+$/, '');
 const TG_MAX_FILE = 50 * 1024 * 1024;
@@ -1301,7 +1301,7 @@ function drawTip(any) {
   box.hidden = !show;
   if (!show || box.firstChild) return;
   box.append(
-    el('img', { src: 'icons/icon-192.png?v=74', width: '46', height: '46', alt: '' }),
+    el('img', { src: 'icons/icon-192.png?v=75', width: '46', height: '46', alt: '' }),
     el('div', {}, el('b', { text: 'Rozdily завжди під рукою' }), el('p', { text: 'Додай значок на початковий екран, щоб відкривати одним дотиком.' }),
       el('button', { class: 'chip', type: 'button', text: 'Показати як', onclick: addIcon })),
     el('button', { class: 'tip-x', type: 'button', 'aria-label': 'Закрити підказку', text: '✕', onclick: () => { ls.set('lf_tip_icon', 1); drawTip(tipFor); } }));
@@ -1341,13 +1341,14 @@ function initCloud() {
   });
   let prev = '', prevAsks = false, prevPending = -1, prevRrev = -1, tidyKey = '';
   // (2.18.0) програми на ПК немає, записи по днях розкладає сам застосунок: у Налаштуваннях видно, чи все вже на місці
+  const code = c => c ? ` Код: ${c}` : '';  // за ним видно, що саме завадило, коли людина надішле знімок екрана
   const tidyLine = async s => {
-    const p = $('#tidyline'), t = s.tidy, key = [s.status, s.pc, s.syncedAt, s.rrev, s.pending, t && t.n + '/' + t.m].join('|'); if (key === tidyKey) return; tidyKey = key;
+    const p = $('#tidyline'), t = s.tidy, key = [s.status, s.pc, s.syncedAt, s.rrev, s.pending, s.trev, t && t.n + '/' + t.m].join('|'); if (key === tidyKey) return; tidyKey = key;
     let text = '';
     if (t && t.m > 1) text = `Впорядковую архів: ${t.n} з ${t.m}`;
     else if (!t && s.status === 'ok' && s.pc === false) {
       const r = await CLOUD.tidied(), at = r && new Date(r.t); if (key !== tidyKey) return;
-      if (r) text = r.busy ? 'Архів зараз упорядковує інший твій пристрій.' : r.e ? 'Архів ще не впорядковано. Спробую ще раз трохи пізніше.' : r.left ? `Ще чекають свого дня записи: ${r.left}. Спробую ще раз трохи пізніше.`
+      if (r) text = r.busy ? 'Архів зараз упорядковує інший твій пристрій.' : r.e === 'offline' ? 'Архів ще не впорядковано: немає зв’язку. Продовжу, щойно він з’явиться.' : r.e ? 'Архів ще не впорядковано. Спробую ще раз трохи пізніше.' + code(r.e) : r.left ? `Ще чекають свого дня записи: ${r.left}. Спробую ще раз трохи пізніше.` + code(r.why)
         : `Архів упорядковано ${isoDay(at) === isoDay(new Date()) ? 'сьогодні' : at.toLocaleDateString('uk-UA', { day: 'numeric', month: 'long' })} о ${pad(at.getHours())}:${pad(at.getMinutes())}.`;
     }
     p.hidden = !text; p.textContent = text;

@@ -101,7 +101,7 @@ async function sha256Blob(blob, cr) {
 function create(opts) {
   const o = Object.assign({ fetch: root.fetch && root.fetch.bind(root), idb: root.indexedDB, ls: root.localStorage, loc: root.location,
     hist: root.history, doc: root.document, crypto: root.crypto, now: () => Date.now(), redirectUri: '',
-    cleaner: root.CleanMedia, cleanDelay: 5000,
+    cleaner: root.CleanMedia, cleanDelay: 5000, wait: 75000,  // wait — скільки чекати на відповідь Google (gfetch)
     // (2.18.0) keeper: true — там, де програми на ПК немає, архів збирає сам застосунок; strong() — комп’ютер: можна брати з Drive оригінали фото;
     // rootName — інша назва папки архіву (лише для перевірок)
     Keeper: root.ArchiveKeeper, keeper: false, strong: () => false, sharpDelay: 1500, locks: root.navigator && root.navigator.locks, rootName: '' }, opts || {});
@@ -170,6 +170,7 @@ function create(opts) {
     sending: null,  // який запис із файлами надсилається просто зараз: { opid, id, sent, total } у байтах (2.13.1)
     renewing: false,  // вхід закінчився, але саме продовжується сам, без людини: «Увійти» поки не просимо (2.17.0)
     tidy: null,  // застосунок саме розкладає записи по днях: { n: скільки вже, m: усього } (2.18.0)
+    trev: 0,     // зростає, коли розкладання скінчилося і tidied() каже щось нове (2.18.1)
     rrev: 0 };  // rrev росте, коли змінився список записів з inbox/ від інших пристроїв: тоді екран оновлюється
   const subs = new Set();
   const snapshot = () => Object.assign({}, st);
@@ -354,11 +355,17 @@ function create(opts) {
     e.reason = reason || '';
     return e;
   }
+  // (2.18.1) iPhone присипає застосунок разом із його запитами, і на деякі відповіді вже не буде. Мовчить понад хвилину — вважаємо, що зв’язку
+  // немає, інакше все, що чекає на відповідь, зависло б до наступного запуску. Надсилання файлів сюди не входить: воно буває довгим
+  const answered = (url, p) => /\/upload\//.test(url) ? p : new Promise((res, rej) => {
+    const t = setTimeout(() => rej(new Error('no answer')), o.wait); if (t.unref) t.unref();
+    p.then(r => { clearTimeout(t); res(r); }, e => { clearTimeout(t); rej(e); });
+  });
   async function gfetch(url, init) {
     for (let n = 0; ; n++) {
       const tok = await ensureToken();
       let r;
-      try { r = await o.fetch(url, Object.assign({}, init, { headers: Object.assign({}, init && init.headers, { Authorization: 'Bearer ' + tok }) })); }
+      try { r = await answered(url, o.fetch(url, Object.assign({}, init, { headers: Object.assign({}, init && init.headers, { Authorization: 'Bearer ' + tok }) }))); }
       catch (e) { set({ online: false }); throw new CloudError('offline'); }
       if (!st.online) set({ online: true });
       if (r.ok) return r;
@@ -776,7 +783,7 @@ function create(opts) {
   async function processedMedia(date, entryId, mediaId) {
     for (let d = date, n = 0; n < 5 && isDay(d); n++) {
       const r = await readJson(dayPath(d), { force: true }), e = ((r.data && r.data.entries) || []).find(x => x.id === entryId);
-      if (e && !e.deleted) return (e.media || []).find(m => m.id === mediaId) || null;
+      if (e && !e.deleted) { const m = (e.media || []).find(x => x.id === mediaId) || null; if (m && m.lq && m.kind === 'image' && m.full) blurred(e, m); return m; }
       d = e && e.moved;  // запис перенесли на інший день: шукаємо його там (2.18.0)
     }
     return leftMedia(date, mediaId);
@@ -1058,6 +1065,13 @@ function create(opts) {
       const files = await viaDirs(async () => { const id = await dirId(d, false); return id ? list(id) : []; });
       for (const f of files) { const p = d.concat(f.name).join('/'); if (names.has(f.name) && !out.has(p)) out.set(p, f); }
       if (onProgress) onProgress(++done, groups.length);
+    });
+    // (2.18.1) застосунок саме розкладає записи по днях: файл уже переїхав із transit/, а розділ ще пам’ятає, де він був. Шукаємо за номером,
+    // інакше посилання до наступного оновлення лишилося б без цього файлу
+    if (!st.pc) await pool([...new Set(paths || [])].filter(p => /^transit\//.test(p) && !out.has(p)), 4, async p => {
+      const m = /^([\w-]+)(\.\w+)?$/.exec(p.slice(8)); if (!m) return;
+      const q = `name='${m[1]}.full${m[2] || '.bin'}' and trashed=false`, f = ((await (await gfetch(`${API}/files?` + qs({ q, fields: 'files(id,name,size,mimeType)', orderBy: 'createdTime', pageSize: 5 }))).json()).files || [])[0];
+      if (f) out.set(p, f);
     });
     return out;
   }
@@ -1633,18 +1647,18 @@ function create(opts) {
   }
   async function inChapters(mid) {  // чи стоїть фото в якомусь розділі. Не вдалося дізнатися — вважаємо, що стоїть
     try {
-      if (!chUse || o.now() - chUse.t > 60000) chUse = { t: o.now(), text: JSON.stringify([await tx('chapters', 'readonly', s => s.getAll()), (await driveList()).chapters]) };
-      return chUse.text.includes(mid);
+      if (!chUse || o.now() - chUse.t > 60000) chUse = { t: o.now(), text: JSON.stringify((await driveList()).chapters) };
+      return (JSON.stringify(await tx('chapters', 'readonly', s => s.getAll())) + chUse.text).includes(mid);  // свої розділи — щоразу: розділ могли створити щойно
     } catch (e) { return true; }
   }
   const keeper = o.keeper && o.Keeper ? o.Keeper.create({
-    CloudError, crypto: o.crypto, locks: o.locks, now: o.now, sleep, gfetch, send, upload, dirId, rootId, classify, extOf, okPoster, inChapters, settle, keepBlob, kvGet, kvSet,
+    CloudError, crypto: o.crypto, locks: o.locks, now: o.now, wait: o.wait, sleep, gfetch, send, upload, dirId, rootId, classify, extOf, okPoster, inChapters, settle, keepBlob, kvGet, kvSet,
     dropDirs: () => { dirs = {}; return persistDirs(); }, elsewhere: !o.rootName, strong: () => !!o.strong(),
     gen: () => rGen, signedIn: () => sessionStatus() === 'ok', me: async () => (await dev()) + (o.locks ? '' : '-' + uuid(o.crypto).slice(0, 4)),
     doc: path => tx('docs', 'readonly', s => s.get(path)), keepDoc: (path, v) => tx('docs', 'readwrite', s => s.put(Object.assign({ t: o.now(), w: o.now() }, v), path)),
     ops: async () => { const t = (await kvGet('cltries')) || {}; gaveUp = new Set(Object.keys(t).filter(id => t[id] >= CLEAN_TRIES)); return allOps(); },
     light: remoteIdx, dirty: keptDirty, blobOf: cleanBlob, copies: b => copiesOf ? copiesOne(b) : null,
-    progress: v => { if (v || st.tidy) set({ tidy: v }); }, changed: () => set({ rrev: st.rrev + 1 }), pcCame: () => { pcSince(true).catch(() => {}); }
+    progress: (v, news) => { if (v || st.tidy || news) set(news ? { tidy: v, trev: st.trev + 1 } : { tidy: v }); }, changed: () => set({ rrev: st.rrev + 1 }), pcCame: () => { pcSince(true).catch(() => {}); }
   }) : null;
   const selfKept = () => !!keeper && st.pc === false;
   /* (2.18.0) фото, у якого в архіві лише маленька копія (lq): коли оригінал уже завантажено (фото відкрили на весь екран) або це комп’ютер,
