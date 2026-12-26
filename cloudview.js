@@ -245,7 +245,8 @@ function mount(a) {
     }
   }
 
-  function voicePlayerEl(m, e) {
+  // brief — поруч із хвилькою лише один час: скільки триває, а коли грає — скільки вже минуло (картки на комп’ютері, wide.js)
+  function voicePlayerEl(m, e, brief) {
     const speeds = [1, 1.2, 1.5, 2];
     let spIdx = 0, audio = null, loading = false, dur = m.duration || 0;
     const box = h('div', { class: 'vp' });
@@ -263,7 +264,7 @@ function mount(a) {
       bars.push(bar);
       wave.append(bar);
     }
-    const timeEl = h('div', { class: 'vp-time', text: dur ? `0:00 / ${fmtSec(dur)}` : '0:00' });
+    const timeEl = h('div', { class: 'vp-time', text: brief ? fmtSec(dur) : dur ? `0:00 / ${fmtSec(dur)}` : '0:00' });
     const spdBtn = h('button', { class: 'vp-spd', type: 'button', text: '1×' });
     const mid = h('div', { class: 'vp-mid' }, wave, timeEl);
     box.append(playBtn, mid, spdBtn);
@@ -274,7 +275,7 @@ function mount(a) {
       const frac = total > 0 ? Math.min(1, Math.max(0, cur / total)) : 0;
       const activeCount = Math.round(frac * bars.length);
       bars.forEach((b, i) => b.classList.toggle('on', i < activeCount));
-      timeEl.textContent = total > 0 ? `${fmtSec(cur)} / ${fmtSec(total)}` : fmtSec(cur);
+      timeEl.textContent = brief ? fmtSec(cur || total) : total > 0 ? `${fmtSec(cur)} / ${fmtSec(total)}` : fmtSec(cur);
     };
 
     const ensureAudio = async () => {
@@ -477,7 +478,8 @@ function mount(a) {
   };
 
   /* ---------- рендер картки запису (спільний для Хронології і Дня) ---------- */
-  function mediaEl(m, e, compactMulti) {
+  // own(відео, рамка) — свої кнопки замість кнопок браузера, коли відео вже видно (картки на комп’ютері, wide.js)
+  function mediaEl(m, e, compactMulti, own) {
     const wrap = h('div', { class: 'cm' });
     const path = m.view || m.thumb;
     const capText = e.caption || m.title || '';
@@ -504,13 +506,13 @@ function mount(a) {
       if (m.blob) {
         // запис ще не відправлено: відео лежить у самому телефоні
         const v = h('video', { class: 'cv-video' });
-        v.controls = true; v.preload = 'metadata';
+        v.controls = !own; v.preload = 'metadata';
         v.onclick = stopEv; v.ontouchstart = stopEv;
         v.setAttribute('webkit-playsinline', '');
         v.setAttribute('playsinline', '');
         v.addEventListener('play', () => pauseOtherVideos(v));
         v.src = keep(URL.createObjectURL(m.blob));
-        wrap.append(v);
+        wrap.append(v); if (own) own(v, wrap);
         return wrap;
       }
       const thumbPath = (!compactMulti && isImg(m.view) ? m.view : '') || m.thumb || (isImg(m.view) ? m.view : '');
@@ -549,7 +551,7 @@ function mount(a) {
             // плеєр не чіпаємо (не переставляємо), прибираємо лише обкладинку й кнопку
             [...wrap.children].forEach(c => { if (c !== vv) c.remove(); });
             wrap.classList.remove('vpost', 'vload');
-            vv.controls = true;
+            if (own) own(vv, wrap); else vv.controls = true;
           };
           const fail = text => {
             if (v) { v.remove(); v = null; }
@@ -576,7 +578,7 @@ function mount(a) {
             }
             if (state !== 'idle') return;
             const here = nearOf(m);  // відео ще в цьому телефоні: нічого не качаємо
-            if (!here && !vidSrcPath) { wrap.replaceWith(mediaEl(m, e, compactMulti)); return; }  // було лише тут, а телефон його вже прибрав
+            if (!here && !vidSrcPath) { wrap.replaceWith(mediaEl(m, e, compactMulti, own)); return; }  // було лише тут, а телефон його вже прибрав
             state = 'loading'; say('');
             // Плеєр одразу ставимо на сторінку під обкладинку і запускаємо ще під час дотику:
             // тоді iPhone дозволить грати зі звуком, коли відео завантажиться
@@ -598,7 +600,7 @@ function mount(a) {
               if (v !== vv || !vv.getAttribute('src') || state === 'shown') return;
               if (!here) { fail('Не вдалося відтворити відео на цьому пристрої.'); return; }
               // телефон уже прибрав цей файл або не вміє його грати: беремо відео з Google Drive
-              cloud.dropNear(m.id); const el = mediaEl(m, e, compactMulti); wrap.replaceWith(el); if (el.onclick) el.click();
+              cloud.dropNear(m.id); const el = mediaEl(m, e, compactMulti, own); wrap.replaceWith(el); if (el.onclick) el.click();
             });
             wrap.classList.add('vload');
             wrap.prepend(vv);
@@ -641,7 +643,7 @@ function mount(a) {
               if (document.hidden) continue;
               const pm = await cloud.processedMedia(e.date, e.id, m.id).catch(() => null);
               if (!wrap.isConnected) return;
-              if (pm && vidPick(pm)) { const now = Object.assign({}, m); CLOUD_KEYS.forEach(k => { if (pm[k]) now[k] = pm[k]; }); wrap.replaceWith(mediaEl(now, e, compactMulti)); return; }
+              if (pm && vidPick(pm)) { const now = Object.assign({}, m); CLOUD_KEYS.forEach(k => { if (pm[k]) now[k] = pm[k]; }); wrap.replaceWith(mediaEl(now, e, compactMulti, own)); return; }
             }
             badge.remove(); say('Відео ще готується. Зазирни сюди трохи пізніше.');
           })();
@@ -1317,7 +1319,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '70';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '71';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))

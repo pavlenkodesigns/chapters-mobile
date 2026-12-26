@@ -32,8 +32,9 @@ const ICONS = {
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
   photo: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>', file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>', prev: '<path d="m15 5-7 7 7 7"/>', next: '<path d="m9 5 7 7-7 7"/>', down: '<path d="m6 9 6 6 6-6"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', full: '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>',
   side: '<rect x="3" y="4" width="18" height="16" rx="3.5"/><path d="M9.5 4v16"/>', save: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>',
-  dots: DOT + '<circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></g>', play: DOT + '<path d="M8 5.14v14l11-7-11-7z"/></g>'
+  dots: DOT + '<circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></g>', play: DOT + '<path d="M8 5.14v14l11-7-11-7z"/></g>', pause: DOT + '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></g>'
 };
 const ic = n => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('class', 'w-i'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); s.innerHTML = ICONS[n]; return s; };
 
@@ -68,7 +69,7 @@ function mount(K) {
 
   /* ---------- фото: що показати і якої воно форми ---------- */
   const sizes = new Map(), clamp = (x, a, b) => Math.max(a, Math.min(b, x));
-  const ratio = m => { const s = m.w > 0 && m.h > 0 ? m : sizes.get(m.id); return s ? clamp(s.w / s.h, .45, 3) : 4 / 3; };
+  const ratio = m => { const s = sizes.get(m.id) || (m.w > 0 && m.h > 0 ? m : null); return s ? clamp(s.w / s.h, .45, 3) : 4 / 3; };
   const known = m => (m.w > 0 && m.h > 0) || sizes.has(m.id);
   const measure = src => new Promise(res => { const i = new Image(); i.onload = () => res({ w: i.naturalWidth, h: i.naturalHeight }); i.onerror = () => res(null); i.src = src; });
   // форму фото з телефона беремо з його маленької копії ще до показу: тоді сторінка не стрибає, коли фото завантажиться
@@ -94,13 +95,13 @@ function mount(K) {
     for (const p of small ? [m.thumb, m.view, onlyFull(m)] : [m.view, m.thumb, onlyFull(m)]) if (p && !K.isVidPath(p)) { try { return await cloud.getMedia(p); } catch (e) { if (e && e.code === 'offline' && !K.isPoster(m.poster)) throw e; } }
     return K.isPoster(m.poster) ? K.posterBlob(m.poster) : null;
   }
-  const eyes = 'IntersectionObserver' in window ? new IntersectionObserver(es => es.forEach(x => { if (x.isIntersecting) { eyes.unobserve(x.target); const f = x.target._near; x.target._near = null; if (f) f(); } }), { rootMargin: '1500px 0px' }) : null;
+  const eyes = 'IntersectionObserver' in window ? new IntersectionObserver(es => es.forEach(x => { if (x.isIntersecting) { eyes.unobserve(x.target); const f = x.target._near; x.target._near = null; if (f) f(); } }), { rootMargin: '1100px 0px' }) : null;
   const near = (n, fn) => { if (!eyes) { fn(); return n; } n._near = fn; eyes.observe(n); return n; };
   // прибираємо зі сторінки разом із картинками, які вона тримала в пам’яті
-  function drop(n) { $$('.vp', n).forEach(x => x._off && x._off()); $$('img[src^="blob:"],video[src^="blob:"]', n).concat(n.matches('img[src^="blob:"]') ? [n] : []).forEach(x => { if (x.tagName === 'VIDEO') x.pause(); URL.revokeObjectURL(x.src); }); n.remove(); }
+  function drop(n) { if (growth) (n.matches('.w-e') ? [n] : $$('.w-e', n)).forEach(c => growth.unobserve(c)); $$('.vp', n).forEach(x => x._off && x._off()); $$('img[src^="blob:"],video[src^="blob:"]', n).concat(n.matches('img[src^="blob:"]') ? [n] : []).forEach(x => { if (x.tagName === 'VIDEO') x.pause(); URL.revokeObjectURL(x.src); }); n.remove(); }
 
   /* ---------- ліва колонка: календар, під ним меню ---------- */
-  let side, unfold, calBox, sync, arch, modes, feed, one, here, chapters, shelf, search, found, qbox;
+  let side, unfold, calBox, sync, arch, modes, ruler, feed, one, here, chapters, shelf, search, found, qbox;
   const LOGO = '<svg viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" rx="23"/><path transform="translate(29 21) scale(.58)" d="M9.8 90.2V9.8H35.1a22.1 22.1 0 0 1 0 44.2H9.8M32.83 56.16 59 90.2"/></svg>';
   function build() {
     if (built) return; built = true;
@@ -121,7 +122,8 @@ function mount(K) {
     feed = el('div'); feed.id = 'w-feed';
     here = el('div'); here.id = 'w-here';
     one = el('section', '', el('header'), here, el('div', 'w-stuff')); one.id = 'w-one'; one.hidden = true;
-    arch = el('div', 'only-wide', modes, feed, one); arch.id = 'w-arch';
+    ruler = el('i'); ruler.id = 'w-rule';  // порожня лінійка завширшки зі стрічку: за нею бачимо, що змінилася ширина вікна
+    arch = el('div', 'only-wide', modes, ruler, feed, one); arch.id = 'w-arch';
 
     shelf = el('div'); shelf.id = 'w-shelf';
     chapters = el('div', 'only-wide', el('header', 'w-top', el('h1', '', 'Розділи'), btn('w-white', '', () => K.newChapter(), ic('plus'), el('span', '', 'Створити розділ'))), shelf); chapters.id = 'w-chapters';
@@ -133,7 +135,7 @@ function mount(K) {
     $('#tab-arch').append(arch); $('#tab-chapters').append(chapters); $('#tab-search').append(search);
     $('#tab-settings').prepend(el('header', 'w-top only-wide', el('h1', '', 'Налаштування')));
     root.classList.toggle('w-folded', store.get(FOLD) === '1');
-    if (window.ResizeObserver) new ResizeObserver(keepSpot).observe(feed);
+    if (window.ResizeObserver) new ResizeObserver(keepSpot).observe(ruler);
     addEventListener('scroll', () => { if (on && !raf) raf = requestAnimationFrame(() => { raf = 0; bar(); follow(); note(); edges(); }); }, { passive: true });
     addEventListener('resize', () => { if (on) edges(); });
     document.addEventListener('click', e => { if (on && !e.target.closest('.w-more,.w-pop')) shut(); });
@@ -260,7 +262,7 @@ function mount(K) {
     monthDates(k).reverse().forEach(d => { const t = tiles.get(d); if (!t || t.n !== count(d)) tileJob(d); });
   }
 
-  /* ---------- один запис ---------- */
+  /* ---------- один запис. Картка така сама, як у програмі на комп’ютері (ui/app.js, ui/styles.css): спершу знімок на всю її ширину, слова під ним ---------- */
   // текст із живими посиланнями
   function say(p, text) {
     String(text).split(/(https?:\/\/[^\s<]+)/).forEach((s, i) => {
@@ -269,15 +271,22 @@ function mount(K) {
     });
     return p;
   }
-  const words = e => K.textOf(e).trim();
+  const words = e => K.textOf(e).trim(), host = u => { try { return new URL(u).host; } catch (x) { return u; } };
   // посилання, яких немає в самому тексті
-  const links = e => { const a = (e.links || []).filter(l => /^https?:\/\//.test(l.url || '') && !words(e).includes(l.url)); return a.length ? el('div', 'w-links', a.map(l => { const x = el('a', '', l.title || l.url); x.href = l.url; x.target = '_blank'; x.rel = 'noopener noreferrer'; return x; })) : null; };
-  const cap = e => { const t = words(e), l = links(e), out = []; if (t) out.push(say(el('p', 'w-cap'), t)); if (l) out.push(l); return out; };
-  // час, замочок приватного запису й те, чи він уже надісланий
+  const links = e => { const a = (e.links || []).filter(l => /^https?:\/\//.test(l.url || '') && !words(e).includes(l.url)); return a.length ? el('div', 'w-links', a.map(l => { const x = el('a', '', el('b', '', l.title || host(l.url)), el('span', '', host(l.url))); x.href = l.url; x.target = '_blank'; x.rel = 'noopener noreferrer'; return x; })) : null; };
+  // у картці виділяють текст мишею: це не натиск
+  const noTap = ev => !!ev.target.closest('a') || !!String(getSelection());
+  // підпис замітки: дрібний, неяскравий, до трьох рядків; натиск показує весь
+  const cap = e => { const t = words(e), p = t ? say(el('p', 'w-cap'), t) : null; if (p) p.onclick = ev => { if (noTap(ev) || !(p.classList.contains('open') || p.scrollHeight > p.clientHeight + 2)) return; p.classList.toggle('open'); reflow(p); }; return p; };
+  // повний текст нотатки чи публікації; надто довгий згорне tuck()
+  const para = e => { const t = words(e), p = t ? say(el('p', 'w-word'), t) : null; if (p) p._raw = true; return p; };
+  // час і те, чи запис уже надісланий
   const WAY = { queued: 'очікує відправки', sending: 'надсилається', failed: 'не надіслано' };
-  const stampText = e => [[e.time ? e.time.slice(0, 5) : '', e.private ? '🔒' : ''].filter(Boolean).join(' '), e.pending === 'sent' ? (K.hasPc() ? 'надіслано, чекає на ПК' : '') : WAY[e.pending] ? WAY[e.pending] + K.sentPct(e.pending, e.id) : ''].filter(Boolean).join(' · ');
+  const stampText = e => [e.time ? e.time.slice(0, 5) : '', e.pending === 'sent' ? (K.hasPc() ? 'надіслано, чекає на ПК' : '') : WAY[e.pending] ? WAY[e.pending] + K.sentPct(e.pending, e.id) : ''].filter(Boolean).join(' · ');
   function restamp(n) { const e = entry(n.dataset.i); if (!e) return; const t = stampText(e); if (n.textContent !== t) n.textContent = t; n.classList.toggle('say', !!WAY[e.pending]); n.toggleAttribute('data-p', !!e.pending); }
-  const stamp = (e, tag) => { const n = el(tag || 'span', 'w-time'); n.dataset.i = e.id; if (tag) n.className = ''; n.textContent = stampText(e); n.classList.toggle('say', !!WAY[e.pending]); n.toggleAttribute('data-p', !!e.pending); return n; };
+  const stamp = e => { const n = el('span', 'w-time', stampText(e)); n.dataset.i = e.id; n.classList.toggle('say', !!WAY[e.pending]); n.toggleAttribute('data-p', !!e.pending); return n; };
+  const lk = () => { const n = el('span', 'w-lk', ic('lock')); n.title = 'Не потрапляє до розділів'; return n; };
+  const leaf = (e, cls, ...kids) => { const a = el('article', 'w-e ' + cls, ...kids, e.private && lk(), acts(e)); a.dataset.e = e.id; return a; };
 
   /* меню «⋯» */
   function shut() { $$('.w-more>.w-menu,.w-pop>.w-menu').forEach(m => { if (m.dataset.keep) m.hidden = true; else m.remove(); }); $$('.w-more>button[aria-expanded=true],.w-pop>button[aria-expanded=true]').forEach(b => b.setAttribute('aria-expanded', 'false')); }
@@ -295,13 +304,15 @@ function mount(K) {
   const acts = e => dots('Дії з записом', () => [['Змінити', () => edit(e.id)], ['Видалити', () => remove(e.id), 'w-bad']]);
 
   // фото: рамка потрібної форми стоїть одразу, саме фото приходить, коли до нього догортали
-  function shot(e, m, fit) {
-    const img = el('img'), b = btn('w-shot' + (fit ? ' w-fit' : ''), words(e).slice(0, 140) || 'Відкрити фото', () => open(e.id, m.id), img);
-    img.alt = ''; img.decoding = 'async'; b.removeAttribute('title'); b.dataset.m = m.id;
+  function shot(e, m) {
+    const img = el('img'), b = btn('w-shot', words(e).slice(0, 140) || 'Відкрити фото', () => open(e.id, m.id), img);
+    img.alt = ''; img.decoding = 'async'; b.removeAttribute('title'); b.dataset.m = m.id; b._m = m;
     b._load = () => { b._load = null; loadPic(b, img, m, e); };
     return b;
   }
   const wake = b => { if (b && b._load) b._load(); };
+  // у смузі з кількох файлів поле довкола знімка іншої форми — його ж розмите продовження
+  const haze = (b, u) => { if (b.closest('.w-tr')) b.style.setProperty('--pic', `url("${u}")`); };
   async function loadPic(b, img, m, e) {
     let src = null, off = false;
     try { src = await later(() => b.isConnected ? picture(m) : null); } catch (x) { off = !!x && (x.code === 'offline' || x.code === 'auth'); }
@@ -309,9 +320,9 @@ function mount(K) {
     if (!src) { if (off || navigator.onLine === false) { b._load = () => { b._load = null; loadPic(b, img, m, e); }; b.dataset.wait = ''; } else rawPic(b, m, e); return; }
     delete b.dataset.wait;
     const u = URL.createObjectURL(src);
-    img.onload = () => { if (!known(m) && img.naturalWidth) { sizes.set(m.id, { w: img.naturalWidth, h: img.naturalHeight }); refit(b, m); } };
-    img.onerror = () => { img.onerror = null; URL.revokeObjectURL(u); if (K.isPoster(m.poster)) img.src = m.poster; else rawPic(b, m, e); };
-    img.src = u;
+    img.onload = () => shaped(b, m, img.naturalWidth, img.naturalHeight);
+    img.onerror = () => { img.onerror = null; URL.revokeObjectURL(u); if (K.isPoster(m.poster)) { img.src = m.poster; haze(b, m.poster); } else rawPic(b, m, e); };
+    img.src = u; haze(b, u);
   }
   // показати нічого: оригінал ще лише в черзі Google Drive або цей браузер такого формату не вміє (наприклад, HEIC)
   function rawPic(b, m, e) {
@@ -319,34 +330,53 @@ function mount(K) {
     b.classList.add('w-raw'); b.replaceChildren(p, ...$$('.w-time', b)); b.onclick = null; if (own || !m.transit) return;
     b.onclick = async () => {
       if (b.dataset.busy) return; b.dataset.busy = '1'; p.textContent = 'Фото · завантажую…';
-      try { const src = await K.transitMedia(m, e, x => x.view || x.full, { noCache: true }), u = URL.createObjectURL(src), s = await measure(u); URL.revokeObjectURL(u); if (!s) throw 0; sizes.set(m.id, s); m.blob = m.blob || src; const n = shot(e, m); steady(() => { b.replaceWith(n); refit(n, m); }); wake(n); }
+      try { const src = await K.transitMedia(m, e, x => x.view || x.full, { noCache: true }), u = URL.createObjectURL(src), s = await measure(u); URL.revokeObjectURL(u); if (!s) throw 0; sizes.set(m.id, s); m.blob = m.blob || src; const n = shot(e, m); n.append(...$$('.w-time', b)); steady(() => { b.replaceWith(n); refit(n); }); wake(n); }
       catch (x) { delete b.dataset.busy; p.textContent = 'Фото не завантажилось · спробувати ще раз'; }
     };
   }
   // відео: рамка стоїть одразу, плеєр (той самий, що на телефоні) приходить, коли до неї догортали
   function film(e, m) {
-    const b = el('div', 'w-shot w-film'); b.dataset.m = m.id;
-    b._load = () => { b._load = null; if (b.isConnected) b.prepend(K.mediaEl(m, entry(e.id) || e, false)); };
-    b.addEventListener('load', ev => { const i = ev.target; if (i.tagName === 'IMG' && !known(m) && i.naturalWidth) { sizes.set(m.id, { w: i.naturalWidth, h: i.naturalHeight }); refit(b, m); } }, true);
-    b.addEventListener('loadedmetadata', ev => { const v = ev.target; if (!known(m) && v.videoWidth) { sizes.set(m.id, { w: v.videoWidth, h: v.videoHeight }); refit(b, m); } }, true);
+    const b = el('div', 'w-shot w-film'); b.dataset.m = m.id; b._m = m;
+    b._load = () => { b._load = null; if (b.isConnected) b.prepend(K.mediaEl(m, entry(e.id) || e, false, player)); };
+    b.addEventListener('load', ev => { const i = ev.target; if (i.tagName !== 'IMG') return; haze(b, i.src); if (!known(m)) shaped(b, m, i.naturalWidth, i.naturalHeight); }, true);
+    // справжня форма відома лише самому відео: якщо обкладинка збрехала, рамка підлаштується, і смуг по боках не буде
+    b.addEventListener('loadedmetadata', ev => shaped(b, m, ev.target.videoWidth, ev.target.videoHeight), true);
     return b;
   }
+  /* коли відео заграло: кнопка в куті й смужка внизу, як у програмі на комп’ютері. На весь екран — звичайний плеєр браузера */
+  function player(v, box) {
+    const go_ = btn('w-play', 'Відтворити', null, ic('play')), fill_ = el('i'), bar_ = el('div', 'w-bar', fill_), full_ = v.requestFullscreen ? btn('w-big', 'На весь екран', null, ic('full')) : null;
+    const show_ = () => {
+      const now = !v.paused && !v.ended; if (now !== box.classList.contains('w-on')) { box.classList.toggle('w-on', now); go_.replaceChildren(ic(now ? 'pause' : 'play')); go_.setAttribute('aria-label', now ? 'Зупинити' : 'Відтворити'); go_.title = ''; }
+      if (v.duration > 0 && isFinite(v.duration)) fill_.style.width = (v.currentTime / v.duration * 100).toFixed(2) + '%';
+    };
+    const turn = ev => { ev.stopPropagation(); if (v.controls) return; if (v.paused || v.ended) { delete v.dataset.held; v.play().catch(() => {}); } else v.pause(); };
+    const seek = ev => { const r = bar_.getBoundingClientRect(); if (v.duration > 0 && isFinite(v.duration)) { v.currentTime = clamp((ev.clientX - r.left) / r.width, 0, 1) * v.duration; show_(); } };
+    go_.onclick = v.onclick = turn; bar_.onclick = ev => ev.stopPropagation();
+    bar_.onpointerdown = ev => { if (ev.button) return; ev.stopPropagation(); bar_.setPointerCapture(ev.pointerId); bar_.onpointermove = seek; seek(ev); };
+    bar_.onpointerup = bar_.onpointercancel = () => { bar_.onpointermove = null; };
+    if (full_) { full_.onclick = v.ondblclick = ev => { ev.stopPropagation(); if (!v.controls) v.requestFullscreen().catch(() => {}); }; v.addEventListener('fullscreenchange', () => { v.controls = document.fullscreenElement === v; show_(); }); }
+    ['play', 'playing', 'pause', 'timeupdate', 'seeked', 'loadedmetadata'].forEach(n => v.addEventListener(n, show_)); v.addEventListener('ended', () => { v.currentTime = 0; show_(); });
+    v.controls = false; v.tabIndex = -1; box.append(...[bar_, full_, go_].filter(Boolean)); show_();
+  }
   const lazy = b => near(b, () => wake(b));
-  function form(art, m) {  // форма запису з одним фото чи відео: вузьке стоїть поруч із підписом, широке — на всю стрічку
-    const a = ratio(m), solo = art.classList.contains('w-solo'), tall = solo && a < 1.15, text = !!$('.w-cap,.w-links', art), pct = (a < .72 ? 48 : a < .9 ? 52 : 60) + '%', max = solo && tiny(m) ? Math.round(Math.max(m.w * 1.5, text && !tall ? 340 : 120)) + 'px' : '';
-    art.style.setProperty('--ar', a.toFixed(4)); art.style.setProperty('--tw', max ? `min(${pct},${max})` : pct);
-    art.classList.toggle('w-tall', tall && text); art.style.maxWidth = tall && !text ? max || (a < .9 ? 52 : 60) + '%' : tall ? '' : max;
+  /* форма рамки. Одне фото чи відео — рівно своя, тож смуг по боках не буває. Кільком файлам форму задає перший; решту видно цілком, а якщо форма майже та сама, знімок просто заповнює рамку */
+  function form(b) {
+    const m = b._m, a = ratio(m), reel = b.closest('.w-reel');
+    if (!reel) { b.style.setProperty('--ar', a.toFixed(4)); b.style.maxWidth = tiny(m) ? Math.round(Math.max(m.w * 1.5, 120)) + 'px' : ''; return; }
+    const all = [...reel.firstChild.children], f = all[0]._m, A = clamp(ratio(f), .5625, 1.91); reel.style.setProperty('--ar', A.toFixed(4));
+    all.forEach(x => x.classList.toggle('w-fit', known(x._m) && Math.abs(Math.log(ratio(x._m) / A)) > .15));
   }
-  function refit(b, m) {
-    const art = b.closest('[data-e]'), reel = b.closest('.w-reel'); if (!art) return;
-    steady(() => { if (!reel) form(art, m); else if (!b.previousElementSibling || !reel.contains(b.previousElementSibling)) reel.style.setProperty('--ar', reelShape(ratio(m), art.classList.contains('w-long'))); });
-  }
+  // форму підтверджує сам файл: якщо в записі вона інша, рамка підлаштується, і знімок не буде ні обрізаний, ні зі смугами
+  function shaped(b, m, w, h) { if (w > 0 && h > 0 && (!known(m) || Math.abs(clamp(w / h, .45, 3) / ratio(m) - 1) > .03)) { sizes.set(m.id, { w, h }); refit(b); } }
+  function refit(b) { steady(() => { form(b); const s = b.closest('.w-stuff'); if (s) lay([s]); }); }
   const isSeen = m => m.kind === 'video' || hasPic(m);
-  function single(e, m, solo) {
-    const v = m.kind === 'video', b = v ? film(e, m) : shot(e, m), c = cap(e); b.append(stamp(e));
-    const art = el('article', 'w-e' + (solo ? ' w-solo' : ''), el('div', 'w-e', b, acts(e)), c.length > 1 ? el('div', '', c) : c); art.dataset.e = e.id;
-    form(art, m); if (!v && !isSeen(m)) rawPic(b, m, e); else lazy(b);
-    return art;
+  // замітка: одне фото чи відео, під ним підпис
+  function single(e, m) {
+    const v = m.kind === 'video', b = v ? film(e, m) : shot(e, m); b.append(stamp(e)); form(b);
+    const a = leaf(e, v ? 'w-vd' : 'w-ph', b, cap(e), links(e));
+    if (!isSeen(m)) rawPic(b, m, e); else lazy(b);
+    return a;
   }
   // музика та звуки з назвою: назва стоїть над плеєром. У голосових ім’я файлу нічого не каже
   function tune(m, e) {
@@ -354,7 +384,7 @@ function mount(K) {
     return t && t !== words(e) ? t : '';
   }
   function sound(m, e) {
-    if (m.kind === 'audio' && (m.blob || m.voice || m.full || m.transit)) { const t = tune(m, e); return el('div', 'w-pill' + (t ? ' w-tune' : ''), t && el('b', '', t), K.voicePlayerEl(m, e)); }
+    if (m.kind === 'audio' && (m.blob || m.voice || m.full || m.transit)) { const t = tune(m, e); return el('div', 'w-pill' + (t ? ' w-tune' : ''), t && el('b', '', t), K.voicePlayerEl(m, e, true)); }
     const name = m.title || m.name || '', path = m.full || m.transit, p = el('p', '', (m.kind === 'audio' ? 'Аудіо: ' : '') + name); p.title = name;
     const get = m.blob || path ? btn('w-ico', 'Завантажити', () => save(m, get), ic('save')) : null;
     return el('div', 'w-pill w-file', ic('file'), p, get);
@@ -366,58 +396,44 @@ function mount(K) {
     b.disabled = false;
   }
   const other = (m, e) => K.isCircleMedia(m, e) ? el('div', 'w-round', K.mediaEl(m, e, false)) : sound(m, e);
-  const reelShape = (a, wide) => clamp(a, wide ? 1.4 : .9, wide ? 1.9 : 1.6).toFixed(3);
-  // публікація: фото й відео гортаються вбік, поруч (а довгий текст — під ними) слова
+  // публікація: одна картка. Угорі фото й відео (кілька гортаються вбік), під ними повний текст, далі голосові, файли й посилання
   function pub(e, vis, rest) {
-    const t = words(e), many_ = vis.length > 1, far = t.length > (!many_ && ratio(vis[0]) < 1 ? 800 : 420), a = reelShape(ratio(vis[0]), far);
-    const slides = vis.map(m => m.kind === 'video' ? film(e, m) : shot(e, m, Math.abs(ratio(m) / a - 1) > .12));
-    slides.forEach((b, i) => { if (vis[i].kind === 'image' && !isSeen(vis[i])) rawPic(b, vis[i], e); });
-    const track = many_ ? el('div', 'w-tr', slides) : slides[0], reel = el('div', 'w-reel', track); reel.style.setProperty('--ar', a);
-    if (many_) {
-      const go_ = d => { track.scrollBy({ left: d * track.clientWidth, behavior: calm.matches ? 'instant' : 'smooth' }); };
-      reel.append(btn('go l', 'Попереднє', () => go_(-1), ic('prev')), btn('go r', 'Наступне', () => go_(1), ic('next')), vis.length > 10 ? el('span', 'w-num', '1/' + vis.length) : el('div', 'w-dots', vis.map((_, i) => el('i', i ? '' : 'on'))));
+    const n = vis.length, slides = vis.map(m => m.kind === 'video' ? film(e, m) : shot(e, m)), t = para(e), l = links(e), some = t || l || rest.length; let top = slides[0], under = null;
+    if (n > 1) {
+      const track = el('div', 'w-tr', slides), go_ = d => track.scrollTo({ left: clamp((track._i || 0) + d, 0, n - 1) * (track.clientWidth + 2), behavior: calm.matches ? 'instant' : 'smooth' });
+      const back_ = btn('go l', 'Попереднє', () => go_(-1), ic('prev')); back_.disabled = true;
+      top = el('div', 'w-reel', track, back_, btn('go r', 'Наступне', () => go_(1), ic('next')), n > 10 && el('span', 'w-num', '1/' + n));
+      if (n <= 10) under = el('div', 'w-dots', slides.map((_, i) => el('i', i ? '' : 'on')));
     }
-    const side_ = t || rest.length ? el('div', 'w-txt', t && say(el('p'), t), links(e), rest.map(m => other(m, e)), stamp(e, 'time')) : null;
-    const art = el('article', 'w-e w-pub' + (side_ ? far ? ' w-long' : '' : ' w-one1'), reel, side_, acts(e)); art.dataset.e = e.id;
-    if (!side_) reel.append(stamp(e));
-    near(reel, () => { wake(slides[0]); wake(slides[1]); });
-    return art;
+    form(slides[0]); top.append(stamp(e));
+    slides.forEach((b, i) => { if (!isSeen(vis[i])) rawPic(b, vis[i], e); });
+    const a = leaf(e, 'w-pub' + (some || under ? '' : ' w-po'), top, under, t, rest.map(m => other(m, e)), l);
+    near(top, () => { wake(slides[0]); wake(slides[1]); });
+    return a;
   }
   function reelMoved(ev) {
     const t = ev.target; if (!t.classList || !t.classList.contains('w-tr')) return;
-    const i = Math.round(t.scrollLeft / (t.clientWidth || 1)), s = [...t.children]; if (t._i === i) return; t._i = i;
-    $$('.w-dots i', t.parentNode).forEach((x, n) => x.classList.toggle('on', n === i)); const n = $('.w-num', t.parentNode); if (n) n.textContent = `${i + 1}/${s.length}`;
+    const i = Math.round(t.scrollLeft / (t.clientWidth + 2)), s = [...t.children]; if ((t._i || 0) === i) return; t._i = i; const r = t.parentNode, d = r.nextElementSibling;
+    if (d && d.matches('.w-dots')) [...d.children].forEach((x, n) => x.classList.toggle('on', n === i)); const n = $('.w-num', r); if (n) n.textContent = `${i + 1}/${s.length}`;
+    $('.go.l', r).disabled = !i; $('.go.r', r).disabled = i >= s.length - 1;
     [i, i + 1, i - 1].forEach(k => wake(s[k])); s.forEach((x, k) => { if (k !== i) $$('video', x).forEach(v => v.pause()); });
   }
-  function plain(e, list) {
-    const t = words(e), p = t ? say(el('p', 'w-word'), t) : null, art = el('article', 'w-e w-plain', p, links(e), list.length ? el('div', 'w-under-pub', list.map(m => other(m, e))) : null, stamp(e), acts(e)); art.dataset.e = e.id;
-    if (p) p._clip = 14;
-    return art;
-  }
-  function voice(e, m) {
-    const art = el('article', 'w-e ' + (K.isCircleMedia(m, e) ? 'w-ring' : 'w-voice') + ' w-plain', other(m, e), cap(e), stamp(e), acts(e)); art.dataset.e = e.id; return art;
+  // нотатка й запис без фото та відео: спершу слова, під ними голосові й файли
+  const plain = (e, list) => leaf(e, 'w-note', para(e) || (!list.length && !links(e) && el('p', 'w-cap', 'Порожній запис')), list.map(m => other(m, e)), links(e), stamp(e));
+  // голосове, кружечок або файл, під ним підпис
+  function quick(e, m) {
+    const o = other(m, e), ring = K.isCircleMedia(m, e); if (ring) o.append(stamp(e));
+    return leaf(e, ring ? 'w-ring' : 'w-voice', o, cap(e), links(e), !ring && stamp(e));
   }
 
   /* ---------- записи одного дня ---------- */
   // яка копія файлу вже є: коли програма на комп’ютері чи відправка додає нову, а картинка й так на місці, запис не перемальовуємо
   const has = m => m.kind === 'image' ? (hasPic(m) ? 1 : m.transit ? 2 : 0) : m.kind === 'video' ? (m.blob || m.lite || m.full || m.transit || K.isVidPath(m.view) ? 1 : 0) + (m.view || m.thumb || K.isPoster(m.poster) ? 2 : 0) : m.blob || m.voice || m.full || m.transit ? 1 : 0;
   const sig = e => JSON.stringify([K.lookOf(e), words(e), e.links || 0, e.time, !!e.private, (e.media || []).map(m => [m.id, m.kind, has(m)])]);
-  // фото дня, що йдуть підряд, стають рядами однакової висоти
-  function groups(list) {
-    const out = [], row = [];
-    const push = (es, make, near_) => out.push({ k: es.map(e => e.id + sig(e)).join('+') + (es.length > 1 ? '' : '|1') + (near_ ? '|n' : ''), make: near_ ? () => { const x = make(); x.classList.add('w-near'); return x; } : make });
-    const flush = () => { let up = null; while (row.length) { let n = 0, s = 0; while (n < 3 && n < row.length) { const m = row[n].media[0], a = ratio(m); if (n && (s + a > 3.1 || tiny(m) !== tiny(row[0].media[0]))) break; s += a; n++; } const r = row.splice(0, n); push(r, () => { if (n === 1) return single(r[0], r[0].media[0], true); const x = el('div', 'w-row', r.map(e => single(e, e.media[0]))); if (tiny(r[0].media[0])) x.style.maxWidth = Math.round(r.reduce((w, e) => w + Math.max(160, e.media[0].w * 1.5), 0)) + 'px'; return x; }, up && !up.some(words)); up = r; } };
-    for (const e of list) {
-      const ms = e.media || [], vis = visual(e), rest = ms.filter(m => !vis.includes(m)), alone = ms.length === 1 && vis.length === 1 && (K.lookOf(e) === 'zam' || !words(e));
-      if (alone && vis[0].kind === 'image' && isSeen(vis[0])) { row.push(e); continue; }
-      flush();
-      if (alone) push([e], () => single(e, vis[0], true));
-      else if (vis.length) push([e], () => pub(e, vis, rest));
-      else if (ms.length === 1 && K.lookOf(e) === 'zam') push([e], () => voice(e, ms[0]));
-      else push([e], () => plain(e, ms));
-    }
-    flush(); return out;
-  }
+  const groups = list => list.map(e => {
+    const ms = e.media || [], vis = visual(e), one_ = ms.length === 1 && (K.lookOf(e) === 'zam' || !words(e));
+    return { k: e.id + sig(e), make: () => one_ && vis.length ? single(e, vis[0]) : vis.length ? pub(e, vis, ms.filter(m => !vis.includes(m))) : one_ ? quick(e, ms[0]) : plain(e, ms) };
+  });
   // міняємо лише те, що справді змінилося: відео, яке грає поруч, не переривається
   function fill(stuff, list) {
     const was = new Map([...stuff.children].map(c => [c._k, c])), keep = new Set(list.map(g => g.k)); let moved = false;
@@ -426,13 +442,41 @@ function mount(K) {
     for (const g of list) {
       let c = was.get(g.k);
       if (c === next && c) { next = c.nextElementSibling; continue; }
-      if (!c || !keep.has(g.k)) { c = g.make(); c._k = g.k; } moved = true; stuff.insertBefore(c, next);
+      if (!c || !keep.has(g.k)) { c = g.make(); c._k = g.k; if (growth) growth.observe(c); } moved = true; stuff.insertBefore(c, next);
     }
-    $$('.w-time[data-p],time[data-p]', stuff).forEach(restamp);
+    $$('.w-time[data-p]', stuff).forEach(restamp);
     return moved;
   }
-  // довгий текст у «Хронології» згортаємо: далі — натиском
-  function clip(r) { $$('.w-word', r).forEach(p => { if (!p._clip) return; const n = p._clip; p._clip = 0; p.classList.add('w-clip'); p.style.webkitLineClamp = String(n); if (p.scrollHeight < p.clientHeight + 40) { p.classList.remove('w-clip'); p.style.webkitLineClamp = ''; return; } p.after(btn('w-rest', '', ev => { p.classList.remove('w-clip'); p.style.webkitLineClamp = ''; ev.currentTarget.remove(); }, 'Читати далі')); }); }
+
+  /* ---------- місце карток. Як у програмі на комп’ютері: кілька колонок, кожна наступна картка стає туди, де вище вільно ---------- */
+  const GAP = 20, WANT = 320, TALL = 236;  // WANT — ширина картки, до якої прагнемо: у програмі вона 305–336 (найбільшу дають --w-feed і --w-one у wide.css)
+  function lay(list) {  // спершу всі ширини, потім усі висоти: сторінка перераховується один раз, а не на кожну картку
+    const work = [];
+    for (const s of list) if (s) { s._W = s.clientWidth; const kids = s._W ? [...s.children].filter(c => c.matches('.w-e')) : []; if (kids.length) work.push({ s, kids }); else if (s._W) s.style.height = ''; }
+    for (const x of work) { x.n = Math.max(1, Math.round((x.s._W + GAP) / (WANT + GAP))); x.w = Math.floor((x.s._W - GAP * (x.n - 1)) / x.n); x.kids.forEach(c => { c.style.width = x.w + 'px'; }); }
+    tuck(work.flatMap(x => x.kids));
+    work.forEach(x => { x.h = x.kids.map(c => c.offsetHeight); });
+    for (const x of work) {
+      const col = Array(x.n).fill(0);
+      x.kids.forEach((c, i) => { let k = 0; col.forEach((y, j) => { if (y < col[k] - .5) k = j; }); c.style.left = Math.round(k * (x.s._W + GAP) / x.n) + 'px'; c.style.top = col[k] + 'px'; c._h = x.h[i]; col[k] += x.h[i] + GAP; });
+      x.s.style.height = Math.max(...col) - GAP + 'px';
+    }
+  }
+  // довгий текст згортається до кількох рядків, далі — натиском
+  function tuck(cards) {
+    const l = cards.flatMap(c => $$('.w-word', c)).filter(p => p._raw).map(p => [p, p.offsetHeight]);
+    for (const [p, h] of l) {
+      p._raw = false; if (h < TALL) continue; p.classList.add('w-clip');
+      const b = btn('w-rest', '', () => { b.textContent = p.classList.toggle('open') ? 'Згорнути' : 'Читати повністю'; reflow(p); }, 'Читати повністю'); p.after(b); p.onclick = ev => { if (!noTap(ev) && !p.classList.contains('open')) b.click(); };
+    }
+  }
+  // картка сама стала вищою чи нижчою (розгорнули текст): сусідні стають на нові місця, а її початок лишається на екрані
+  function reflow(n) { const s = n.closest('.w-stuff'), c = n.closest('.w-e'); if (!s) return; steady(() => lay([s])); const y = c.getBoundingClientRect().top; if (y < 0) scrollBy({ top: y - HEAD, behavior: 'instant' }); }
+  // дні, які малювали, поки їх не було видно, і всі дні, коли змінилася ширина вікна
+  function relay() { const l = $$('.w-b:not([hidden]) .w-stuff', feed).concat($('.w-stuff', one)).filter(s => s.clientWidth && s.clientWidth !== s._W); if (l.length) lay(l); }
+  // запобіжник: висота картки змінилася з іншої причини (прийшов рядок стану, фото виявилося іншої форми)
+  const growth = window.ResizeObserver ? new ResizeObserver(es => { const l = new Set(es.map(x => x.target).filter(c => c.isConnected && c.offsetHeight && Math.abs(c.offsetHeight - (c._h || 0)) > 1).map(c => c.closest('.w-stuff'))); l.delete(null); if (l.size) steady(() => lay([...l])); }) : null;
+  const bare = (s, n) => { s._late = true; s._W = 0; s.style.height = ''; s.replaceChildren(n); };
 
   /* ---------- «Хронологія»: у сторінці лежать лише дні поблизу, решта з’являється, коли догортали ---------- */
   const HEAD = 86, STEP = 7, MAX = 140, FRESH = 300000;
@@ -447,14 +491,14 @@ function mount(K) {
   }
   function paintDay(b) {
     const d = b.dataset.d, x = doc.get(d), stuff = $('.w-stuff', b); b._ver = ver;
-    if (x && x.error) { if (!stuff.children.length || stuff._late) { stuff._late = true; stuff.replaceChildren(late(x.error, () => retryDay(b))); } b.hidden = false; return; }
+    if (x && x.error) { if (!stuff.children.length || stuff._late) bare(stuff, late(x.error, () => retryDay(b))); b.hidden = false; return; }
     if (stuff._late) { stuff._late = false; stuff.replaceChildren(); }
     const list = seen(d); b.hidden = !list.length; fill(stuff, groups(list));
   }
   const late = (err, again) => el('p', 'w-late', err && err.code === 'offline' ? 'Цей день відкриється, коли буде інтернет.' : 'Цей день не завантажився.', btn('', '', again, 'Спробувати ще раз'));
   async function retryDay(b) { await readDay(b.dataset.d, { force: true }); await shapes(b.dataset.d); if (b.isConnected) steady(() => { paintDay(b); heads(); }); settle([b]); }
-  // після того як блоки стали на сторінку: довгі тексти згортаються, фото поблизу починають завантажуватися
-  function settle(list) { list.forEach(clip); }
+  // блоки стали на сторінку: тепер картки в них можна розставити
+  const settle = list => lay(list.map(b => $('.w-stuff', b)));
   // назва місяця стоїть над його найновішим днем; над найновішим днем усього архіву її немає
   function heads() {
     let above = win.length && pos.get(win[0]) > 0 ? (D.slice(0, pos.get(win[0])).reverse().find(alive) || {}).date : '';
@@ -559,7 +603,7 @@ function mount(K) {
     else for (const x of win) { const b = rows.get(x); if (b.hidden) continue; if (b.getBoundingClientRect().top > y) break; d = x; }
     if (d && (d !== cur || shown !== cur.slice(0, 7))) mark(d);
   }
-  // місце в стрічці не губиться, коли міняється її ширина: сховали панель, потягли вікно
+  // місце в стрічці не губиться, коли міняється її ширина: потягли вікно
   let spot = null, girth = 0, still = -1;  // still — куди прокрутили самі: таке місце заново не запам’ятовуємо, щоб не набігали округлення
   const broad = () => feed.getBoundingClientRect().width;
   function note() {
@@ -567,7 +611,7 @@ function mount(K) {
     const e = topItem(); if (!e) return; const r = e.getBoundingClientRect(); spot = { e, k: Math.max(0, HEAD - r.top) / (r.height || 1), gap: Math.max(0, r.top - HEAD) };
   }
   function keepSpot() {
-    const w = broad(); if (!w || w === girth) return;
+    relay(); const w = broad(); if (!w || w === girth) return;
     if (girth && spot && spot.e.isConnected) { const r = spot.e.getBoundingClientRect(); hold = Date.now() + 120; scrollBy({ top: r.top + spot.k * r.height - spot.gap - HEAD, behavior: 'instant' }); still = scrollY; }
     girth = w;
   }
@@ -631,7 +675,7 @@ function mount(K) {
   function setMode(m) {
     mode = m; K.hush();
     $$('[data-mode]', modes).forEach(b => { b.classList.toggle('on', b.dataset.mode === m); b.setAttribute('aria-pressed', String(b.dataset.mode === m)); });
-    feed.hidden = m !== 'feed'; one.hidden = m !== 'day'; seat(); trail();
+    feed.hidden = m !== 'feed'; one.hidden = m !== 'day'; relay(); seat(); trail();
   }
   function show(m, d, id) {
     const was = mode; d = d || cur; if (!atHome()) go('arch'); setMode(m);
@@ -641,7 +685,7 @@ function mount(K) {
   }
   let oneD = '';
   async function drawOne(id) {
-    const d = cur, same = oneD === d; if (!same) { const s = $('.w-stuff', one); [...s.children].forEach(drop); s._late = false; oneD = d; }
+    const d = cur, same = oneD === d; if (!same) { const s = $('.w-stuff', one); [...s.children].forEach(drop); s._late = false; s.style.height = ''; oneD = d; }
     paintOne(!doc.has(d)); await readDay(d).then(() => shapes(d)); if (d !== cur || mode !== 'day' || !on) return;
     paintOne(); if (id) lit(id, one);
     const [a, b] = sides(); [a, b].forEach(x => { if (x && !doc.has(x) && pos.has(x)) readDay(x, { ttl: FRESH }); });
@@ -654,14 +698,14 @@ function mount(K) {
     head.replaceChildren(el('b', '', String(t.getDate())), el('p', '', `${MON[t.getMonth()]} ${t.getFullYear()}`, el('small', '', WEEK[t.getDay()] + (cur === today() ? ', сьогодні' : '') + (n ? ' · ' + notesOf(n) : ''))), go_(a, 'prev', 'Попередній день'), go_(b, 'next', 'Наступний день'));
     if (f) { const x = $(`[aria-label="${f}"]`, head); if (x) x.focus({ preventScroll: true }); }
     const stuff = $('.w-stuff', one), x = doc.get(cur), list = seen(cur);
-    if (wait_ && !list.length) { if (!stuff.children.length) { const s = spinner(); stuff._late = true; setTimeout(() => { if (stuff._late && !stuff.children.length) stuff.replaceChildren(s); }, 250); } return; }
+    if (wait_ && !list.length) { if (!stuff.children.length) { stuff._late = true; setTimeout(() => { if (stuff._late && !stuff.children.length) bare(stuff, spinner()); }, 250); } return; }
     if (stuff._late) { stuff._late = false; stuff.replaceChildren(); }
-    if (x && x.error && !list.length) { stuff._late = true; stuff.replaceChildren(late(x.error, () => drawOne())); return; }
-    if (!list.length) { stuff._late = true; stuff.replaceChildren(el('p', 'w-none', 'У цей день записів немає.')); return; }
-    fill(stuff, groups(list));
+    if (x && x.error && !list.length) { bare(stuff, late(x.error, () => drawOne())); return; }
+    if (!list.length) { bare(stuff, el('p', 'w-none', 'У цей день записів немає.')); return; }
+    fill(stuff, groups(list)); lay([stuff]);
   }
   // щойно доданий запис на мить підсвічується
-  function lit(id, box) { const n = $(`[data-e="${CSS.escape(id)}"]`, box); if (!n) return; const r = n.getBoundingClientRect(); if (r.bottom > innerHeight || r.top < HEAD) n.scrollIntoView({ block: 'center', behavior: 'instant' }); $$('.w-new').forEach(x => x.classList.remove('w-new')); (n.matches('.w-pub') ? n : $('.w-shot,.w-pill', n) || n).classList.add('w-new'); setTimeout(() => $$('.w-new').forEach(x => x.classList.remove('w-new')), 2000); }
+  function lit(id, box) { const n = $(`[data-e="${CSS.escape(id)}"]`, box); if (!n) return; const r = n.getBoundingClientRect(); if (r.bottom > innerHeight || r.top < HEAD) n.scrollIntoView({ block: 'center', behavior: 'instant' }); $$('.w-new').forEach(x => x.classList.remove('w-new')); (n.matches('.w-ph') ? $('.w-shot', n) : n.matches('.w-ring') ? $('.w-round', n) : n).classList.add('w-new'); setTimeout(() => $$('.w-new').forEach(x => x.classList.remove('w-new')), 2000); }
 
   /* ---------- меню й розділи екрана ---------- */
   let view = 'arch'; const kept = {};
@@ -674,7 +718,7 @@ function mount(K) {
   function nav(name) {
     const was = view; view = name; build();
     $$('nav [data-go]', side).forEach(b => { const x = b.dataset.go === name; b.classList.toggle('on', x); if (x) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
-    seat(); trail(); if (name === 'search') { hunt(); qbox.focus({ preventScroll: true }); }
+    relay(); seat(); trail(); if (name === 'search') { hunt(); qbox.focus({ preventScroll: true }); }
     if (name === was) return; hold = Date.now() + 120; scrollTo({ top: name === 'arch' ? kept.arch || 0 : 0, behavior: 'instant' }); if (name === 'arch') { wasY = scrollY; edges(); }
   }
 
@@ -861,7 +905,7 @@ function mount(K) {
   function leaveView() {
     const x = vList[vAt]; vRun++; const p_ = $('.w-pic', viewer); (p_._u || []).concat(p_._old || []).forEach(u => URL.revokeObjectURL(u)); $$('video', viewer).forEach(v => v.pause()); viewer.remove(); viewer = null; lock();
     const b = x && x.d && $(`${mode === 'day' ? '#w-one' : '#w-feed'} [data-e="${CSS.escape(x.e.id)}"] [data-m="${CSS.escape(x.m.id)}"]`), r = b && b.getBoundingClientRect();
-    if (r) { const t = b.closest('.w-tr'); if (t) t.scrollTo({ left: [...t.children].indexOf(b) * t.clientWidth, behavior: 'instant' }); if (r.bottom < 60 || r.top > innerHeight - 60) { hold = Date.now() + 200; b.scrollIntoView({ block: 'center', behavior: 'instant' }); mark(x.d); setTimeout(edges, 240); } }
+    if (r) { const t = b.closest('.w-tr'); if (t) t.scrollTo({ left: [...t.children].indexOf(b) * (t.clientWidth + 2), behavior: 'instant' }); if (r.bottom < 60 || r.top > innerHeight - 60) { hold = Date.now() + 200; b.scrollIntoView({ block: 'center', behavior: 'instant' }); mark(x.d); setTimeout(edges, 240); } }
     if (vBack) vBack();
   }
 
