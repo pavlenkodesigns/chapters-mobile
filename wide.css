@@ -294,7 +294,7 @@ html:has(body.hello){overflow:hidden;scrollbar-gutter:auto}
 body.hello #w-side,body.hello #w-unfold,body.hello #w-arch{display:none!important}
 body.hello main{max-width:none;margin:0;padding:0}
 body.hello #gate{position:fixed;inset:0;z-index:8;display:grid;grid-template-columns:minmax(440px,1fr) minmax(0,1.25fr);background:var(--bg);overflow:hidden}
-body.hello #gate::after{content:"";margin-left:-7vh;background:url("hello-wall.webp?v=73") left center/cover;z-index:-1}
+body.hello #gate::after{content:"";margin-left:-7vh;background:url("hello-wall.webp?v=74") left center/cover;z-index:-1}
 body.hello .hello-box{align-items:flex-start;align-self:center;justify-self:center;width:min(max(430px,28vw),100% - 60px);min-height:0;max-height:100%;overflow:auto;padding:24px 0;text-align:left;scrollbar-width:none}
 body.hello .hello-logo{width:60px;height:60px}
 body.hello .hello-box h2{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%)}

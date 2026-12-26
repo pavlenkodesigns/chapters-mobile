@@ -5,6 +5,9 @@ window.CHAPTERS_CONFIG = {
   googleWebClientId: '869001919672-75duli3u0ppvmr5our9cpgqd7nnbt2s8.apps.googleusercontent.com',
   googleClientId: '869001919672-75duli3u0ppvmr5our9cpgqd7nnbt2s8.apps.googleusercontent.com',
   googleRedirectUri: '',
+  // Хто складає архів по днях там, де програми на комп’ютері немає (2.18.0): true — сам застосунок (keeper.js); false — записи
+  // просто чекають у Google Drive, як було раніше
+  keeper: false,
   // Ключ Google для розділів за посиланням: лише читає файли Google Drive, відкриті «усім, у кого є посилання».
   // З 2.14.0 ним користується тільки помічник посилань (functions/), сторінка читача його не знає. Коли ключ перенесемо в
   // налаштування Cloudflare (GOOGLE_KEY), цей рядок звідси зникне

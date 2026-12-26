@@ -1,6 +1,6 @@
 'use strict';
 /* Rozdily (мобільний; до 24.12.2026 — Chapters): повноцінний клієнт архіву + надійна черга відправки (Google Drive та Telegram). */
-const VERSION = '2.17.3';
+const VERSION = '2.18.0';
 const CFG = window.CHAPTERS_CONFIG || {};
 const GW = String(CFG.gateway || '').replace(/\/+$/, '');
 const TG_MAX_FILE = 50 * 1024 * 1024;
@@ -24,7 +24,9 @@ const isAndroid = /Android/.test(navigator.userAgent);
 const standalone = window.navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
 
 /* ---------- Google Drive ---------- */
-const CLOUD = window.GoogleDriveProvider ? window.GoogleDriveProvider.create({ clientId: CFG.googleClientId || '', redirectUri: CFG.googleRedirectUri || '' }) : null;
+const CLOUD = window.GoogleDriveProvider ? window.GoogleDriveProvider.create({ clientId: CFG.googleClientId || '', redirectUri: CFG.googleRedirectUri || '',
+  // (2.18.0) архів без програми на ПК складає сам застосунок (keeper.js). strong — комп’ютер: з Drive можна брати й великі оригінали фото
+  keeper: CFG.keeper === true, strong: () => !!window.matchMedia && matchMedia('(min-width: 901px) and (pointer: fine)').matches }) : null;
 const DRIVE_MAX_FILE = (CLOUD && CLOUD.MAX_FILE) || 200e6;
 const dest = () => (CLOUD && ls.get('lf_dest', 'drive') === 'drive') ? 'drive' : 'telegram';
 
@@ -140,7 +142,8 @@ function compress(file, max = 2560, q = 0.85) {
    iPhone (2.4.1): не вантажить кадри, поки відео не запустити, а перший знімок кадру в нього часто порожній.
    Тому: файл із явним типом відео → адреса з «#t=0.1» → якщо кадрів нема, на мить запускаємо без звуку →
    кілька спроб «перейти на кадр і зняти» (чорний кадр не беремо) → інші способи взяти кадр. Не довше ~12 секунд.
-   Повертає { url, w, h, diag }: url порожній, якщо не вийшло; diag — короткий код кроків (без назви файлу),
+   Повертає { url, w, h, cover, diag }: url порожній, якщо не вийшло; cover — той самий кадр, але чіткий, до 1280 точок (2.18.0; лише коли
+   архів складає сам застосунок); diag — короткий код кроків (без назви файлу),
    для перевірок (на екрані його не показуємо з 2.10.4). Значення: тип файлу; M ширина×висота/стан; f, w — запасні
    способи відкрити; R — помилка відкриття; T — не дочекались; L — кадри є без запуску; P — запуск допоміг;
    Pt — запуск не відповів; X… — запуск заборонено; r — стан перед знімками; S/Sn — перехід на кадр (вдався / ні);
@@ -150,15 +153,15 @@ const waitEv = (el, evs, ms) => new Promise(res => {
   const done = r => { clearTimeout(t); evs.forEach(e => el.removeEventListener(e, h)); res(r); };
   evs.forEach(e => el.addEventListener(e, h)); t = setTimeout(() => done('timeout'), ms);
 });
-async function videoPoster(file, max = 640) {
+async function videoPoster(file, max = 640, sharp = CFG.keeper === true ? 1280 : 0) {
   const t0 = Date.now(), log = [(file.type || '-').replace('video/', '')];
   // без типу (так буває з файлами iPhone) браузер може не відкрити відео: даємо тип за розширенням, файл при цьому не копіюється
   const src = /^video\//.test(file.type || '') ? file : new Blob([file], { type: /\.mov$/i.test(file.name || '') ? 'video/quicktime' : 'video/mp4' });
   const v = document.createElement('video'), url = URL.createObjectURL(src);
-  const out = (u, w, h) => {
+  const out = (u, w, h, cover) => {
     try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) {}
     v.remove(); URL.revokeObjectURL(url);
-    return { url: u || '', w: w || 0, h: h || 0, diag: log.join(' ') + ' ' + (Date.now() - t0) + 'ms' };
+    return { url: u || '', w: w || 0, h: h || 0, cover: cover || null, diag: log.join(' ') + ' ' + (Date.now() - t0) + 'ms' };
   };
   const play = () => { try { return Promise.resolve(v.play()).then(() => 'P', e => 'X' + String((e && e.name) || '').slice(0, 3)); } catch (e) { return Promise.resolve('X!'); } };
   try {
@@ -177,9 +180,8 @@ async function videoPoster(file, max = 640) {
     }
     const w = v.videoWidth, h = v.videoHeight; log.push('M' + w + 'x' + h + '/' + v.readyState);
     if (!w || !h) return out();
-    const k = Math.min(1, max / Math.max(w, h)), c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
-    const g = c.getContext('2d', { willReadFrequently: true });
+    const sized = side => { const k = Math.min(1, side / Math.max(w, h)), x = document.createElement('canvas'); x.width = Math.max(1, Math.round(w * k)); x.height = Math.max(1, Math.round(h * k)); return x; };
+    const c = sized(Math.max(max, sharp)), g = c.getContext('2d', { willReadFrequently: true });
     // знімок кадру: ok — є картинка, b — порожньо, k — суцільно чорне, E… — помилка браузера
     const shoot = s => {
       try {
@@ -189,7 +191,11 @@ async function videoPoster(file, max = 640) {
         return seen ? 'k' : 'b';
       } catch (e) { return 'E' + String((e && e.name) || '?').slice(0, 3); }
     };
-    const done = () => out(c.toDataURL('image/jpeg', 0.7), w, h);
+    const done = async () => {
+      if (sharp <= max) return out(c.toDataURL('image/jpeg', 0.7), w, h);
+      const s = sized(max); s.getContext('2d').drawImage(c, 0, 0, s.width, s.height);
+      return out(s.toDataURL('image/jpeg', 0.7), w, h, await new Promise(res => c.toBlob(res, 'image/jpeg', 0.82)));
+    };
     if (v.readyState < 2) {  // кадрів ще немає: трохи чекаємо, а тоді на мить запускаємо відео без звуку — так iPhone їх вантажить
       await waitEv(v, ['loadeddata', 'canplay', 'seeked'], 1200);
       if (v.readyState < 2) {
@@ -676,6 +682,7 @@ async function createVoiceChain(rawStream) {
 
 /* ---------- голос з прослуховуванням перед збереженням ---------- */
 let rec = null, voicePreviewUrl = '', voiceFile = null;
+const voiceLen = new WeakMap();  // файл голосового → скільки секунд: біля хвильки це видно ще до першого прослуховування (2.18.0)
 // «Перезаписати» і «Скасувати»: попереднє голосове чи кружечок виймаємо з нового запису (за самим файлом: номери в списку змінюються)
 function takeOut(file) {
   const i = file ? tray.findIndex(x => x.file === file) : -1; if (i < 0) return false;
@@ -701,11 +708,11 @@ async function toggleRec() {
     const chunks = [];
     mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
     mr.onstop = () => {
-      clearInterval(rec.t); chain.close(); s.getTracks().forEach(x => x.stop());
+      const sec = (Date.now() - rec.t0) / 1000; clearInterval(rec.t); chain.close(); s.getTracks().forEach(x => x.stop());
       const type = mr.mimeType || mt || 'audio/mp4', ext = type.includes('webm') ? 'webm' : 'm4a';
       rec = null; $('#brec').classList.remove('on'); if ($('#bmic')) $('#bmic').classList.remove('on'); $('#rlab').textContent = 'Перезаписати голос';
       if (chunks.length) {
-        const f = new File(chunks, `voice_${hms(new Date())}.${ext}`, { type });
+        const f = new File(chunks, `voice_${hms(new Date())}.${ext}`, { type }); voiceLen.set(f, sec);
         if (voicePreviewUrl) URL.revokeObjectURL(voicePreviewUrl);
         voicePreviewUrl = URL.createObjectURL(f);
         const vp = $('#vprev'); vp.src = voicePreviewUrl; vp.hidden = false;
@@ -1005,7 +1012,7 @@ async function saveDrive(text, files) {
     // обкладинки відео: ті, що ще робляться, чекаємо, але не довше 4 секунд
     const making = files.filter(it => it.posterP && !it.poster);
     if (making.length) await Promise.race([Promise.all(making.map(it => it.posterP.catch(() => null))), new Promise(r => setTimeout(r, 4000))]);
-    const posters = new Map(files.filter(it => it.poster).map(it => [it.file, it.poster.url]));
+    const posters = new Map(files.filter(it => it.poster).map(it => [it.file, it.poster.url])), covers = new Map(files.filter(it => it.poster && it.poster.cover).map(it => [it.file, it.poster.cover]));
     if (window.CSCircleCache) {
       for (const it of files) {
         if (it.file && /^circle_/i.test(it.file.name || '')) {
@@ -1013,7 +1020,7 @@ async function saveDrive(text, files) {
         }
       }
     }
-    const made = await CLOUD.saveEntry({ date: day, text, files: files.map(x => x.file), type, posters });
+    const made = await CLOUD.saveEntry({ date: day, text, files: files.map(x => x.file), type, posters, covers, lengths: voiceLen });
     resetComposerState(files);
     const cs = CLOUD.state();
     if (cs.status === 'signed_out') dayToast(day, 'Поки на пристрої: увійди в Google, щоб надіслати.', 'Збережено на пристрої. Увійди в Google, щоб надіслати.');
@@ -1294,7 +1301,7 @@ function drawTip(any) {
   box.hidden = !show;
   if (!show || box.firstChild) return;
   box.append(
-    el('img', { src: 'icons/icon-192.png?v=73', width: '46', height: '46', alt: '' }),
+    el('img', { src: 'icons/icon-192.png?v=74', width: '46', height: '46', alt: '' }),
     el('div', {}, el('b', { text: 'Rozdily завжди під рукою' }), el('p', { text: 'Додай значок на початковий екран, щоб відкривати одним дотиком.' }),
       el('button', { class: 'chip', type: 'button', text: 'Показати як', onclick: addIcon })),
     el('button', { class: 'tip-x', type: 'button', 'aria-label': 'Закрити підказку', text: '✕', onclick: () => { ls.set('lf_tip_icon', 1); drawTip(tipFor); } }));
@@ -1332,7 +1339,19 @@ function initCloud() {
     app: { showNav, openComposer, closeComposer, addFiles, toast, save, tab: () => currentNav, tray: () => tray, setDay: d => { $('#day').value = d; updDayLabel(); }, refresh: () => { updType(); updCompReady(); },
       stopRec: () => { if (rec) try { rec.mr.stop(); } catch (e) {} if (crec) stopCircleRec(true); } }
   });
-  let prev = '', prevAsks = false, prevPending = -1, prevRrev = -1;
+  let prev = '', prevAsks = false, prevPending = -1, prevRrev = -1, tidyKey = '';
+  // (2.18.0) програми на ПК немає, записи по днях розкладає сам застосунок: у Налаштуваннях видно, чи все вже на місці
+  const tidyLine = async s => {
+    const p = $('#tidyline'), t = s.tidy, key = [s.status, s.pc, s.syncedAt, s.rrev, s.pending, t && t.n + '/' + t.m].join('|'); if (key === tidyKey) return; tidyKey = key;
+    let text = '';
+    if (t && t.m > 1) text = `Впорядковую архів: ${t.n} з ${t.m}`;
+    else if (!t && s.status === 'ok' && s.pc === false) {
+      const r = await CLOUD.tidied(), at = r && new Date(r.t); if (key !== tidyKey) return;
+      if (r) text = r.busy ? 'Архів зараз упорядковує інший твій пристрій.' : r.e ? 'Архів ще не впорядковано. Спробую ще раз трохи пізніше.' : r.left ? `Ще чекають свого дня записи: ${r.left}. Спробую ще раз трохи пізніше.`
+        : `Архів упорядковано ${isoDay(at) === isoDay(new Date()) ? 'сьогодні' : at.toLocaleDateString('uk-UA', { day: 'numeric', month: 'long' })} о ${pad(at.getHours())}:${pad(at.getMinutes())}.`;
+    }
+    p.hidden = !text; p.textContent = text;
+  };
   const apply = s => {
     // повторний вхід (сесія Google закінчилась) — не новий: людина лишається там, де була (2.15.0)
     const out = s.status === 'signed_out' || (s.status === 'signing_in' && !CLOUD.hasSession());
@@ -1368,6 +1387,7 @@ function initCloud() {
     // фото й відео, надіслані до 2.13.0: застосунок один раз прибирає з них службові дані
     $('#cleanline').hidden = !s.cleaning;
     if (s.cleaning) $('#cleanline').textContent = `Прибираю зі старих фото й відео місце зйомки та інші службові дані. Лишилося записів: ${s.cleaning}`;
+    tidyLine(s);
     $('#crev').hidden = !(CLOUD.hasSession ? CLOUD.hasSession() : CLOUD.isSignedIn());
     // змінилась черга або прийшли записи з іншого пристрою (inbox/ у Google Drive, 2.5.0): тихо оновлюємо архів
     if (((prevPending !== -1 && prevPending !== s.pending) || (prevRrev !== -1 && prevRrev !== s.rrev)) && cloudViewRef) (cloudViewRef.syncQuiet ? cloudViewRef.syncQuiet() : cloudViewRef.refresh());

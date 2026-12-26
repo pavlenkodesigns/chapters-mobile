@@ -1,13 +1,13 @@
 // Rozdily: застосунок відкривається з пам’яті телефона, не чекаючи інтернету (2.16.0).
 // Файли однієї версії лежать в одній коробці V, тому старі з новими не змішуються.
 // Нова версія тихо завантажується, поки застосунок відкритий, і з’являється після наступного відкриття.
-const V = 'chapters-m-73', Q = '?v=' + V.slice(11);
+const V = 'chapters-m-74', Q = '?v=' + V.slice(11);
 
 // без цих файлів застосунок не працює: або складаємо всі разом, або лишаємося на попередній версії
 const SHELL = [
   './',
   './config.js',
-  ...['styles.css', 'wide.css', 'open.js', 'clean-media.js', 'googleDriveProvider.js', 'auth.js', 'preview-card.js', 'wide.js', 'cloudview.js', 'app.js',
+  ...['styles.css', 'wide.css', 'open.js', 'clean-media.js', 'keeper.js', 'googleDriveProvider.js', 'auth.js', 'preview-card.js', 'wide.js', 'cloudview.js', 'app.js',
     'chapter-view.html', 'chapter-page.css', 'chapter-page.js'].map((f) => './' + f + Q)
 ];
 const EXTRA = [

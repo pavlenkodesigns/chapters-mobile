@@ -163,6 +163,7 @@ function mount(K) {
     else if (s.online === false) { cls = 'off'; head = 'Немає інтернету'; small = n ? 'Записи надішлються самі' : 'Видно збережене раніше'; }
     else if (s.failed) { cls = 'warn'; head = 'Не надіслано: ' + s.failed; small = 'Запис чекає в цьому браузері'; act = ['Повторити', () => cloud.retryFailed()]; }
     else if (n) { cls = 'busy'; p = q && q.total ? Math.floor(q.sent / q.total * 100) : 0; head = q && q.total > 1e6 ? `Надсилаю ${p}%` : 'Надсилаю'; small = n > 1 ? `Лишилося: ${n}. Не закривай вкладку` : 'Не закривай вкладку'; }
+    else if (s.tidy && s.tidy.m > 3) { cls = 'busy'; p = Math.floor(s.tidy.n / s.tidy.m * 100); head = 'Впорядковую архів'; small = `${s.tidy.n} з ${s.tidy.m}`; }  // програми на ПК немає: по днях розкладає сам застосунок (2.18.0)
     root.classList.toggle('w-warn', cls === 'warn'); unfold.title = cls === 'warn' ? head : 'Показати панель'; arch.hidden = !!(K.signedOut && K.signedOut());
     const key = [cls, head, small, act && act[0]].join('|');
     if (s.status !== 'signed_out') sync.hidden = false;
@@ -432,8 +433,9 @@ function mount(K) {
   }
 
   /* ---------- записи одного дня ---------- */
-  // яка копія файлу вже є: коли програма на комп’ютері чи відправка додає нову, а картинка й так на місці, запис не перемальовуємо
-  const has = m => m.kind === 'image' ? (hasPic(m) ? 1 : m.transit ? 2 : 0) : m.kind === 'video' ? (m.blob || m.lite || m.full || m.transit || K.isVidPath(m.view) ? 1 : 0) + (m.view || m.thumb || K.isPoster(m.poster) ? 2 : 0) : m.blob || m.voice || m.full || m.transit ? 1 : 0;
+  // яка копія файлу вже є: коли програма на комп’ютері чи відправка додає нову, а картинка й так на місці, запис не перемальовуємо.
+  // Лише мутна маленька копія (lq) поступається місцем чіткій (2.18.0)
+  const has = m => m.kind === 'image' ? (hasPic(m) ? (m.lq ? 3 : 1) : m.transit ? 2 : 0) : m.kind === 'video' ? (m.blob || m.lite || m.full || m.transit || K.isVidPath(m.view) ? 1 : 0) + (m.view || m.thumb || K.isPoster(m.poster) ? 2 : 0) : m.blob || m.voice || m.full || m.transit ? 1 : 0;
   const sig = e => JSON.stringify([K.lookOf(e), words(e), e.links || 0, e.time, !!e.private, (e.media || []).map(m => [m.id, m.kind, has(m)])]);
   const groups = list => list.map(e => {
     const ms = e.media || [], vis = visual(e), one_ = ms.length === 1 && (K.lookOf(e) === 'zam' || !words(e));

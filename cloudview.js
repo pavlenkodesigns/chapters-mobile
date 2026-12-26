@@ -240,7 +240,7 @@ function mount(a) {
       if (!err || err.code !== 'notfound' || !cloud.processedMedia) throw err;
       const pm = await cloud.processedMedia(e.date, e.id, m.id).catch(() => null);
       const p = pm && pick(pm);
-      if (!p) { err.taken = !!pm; throw err; }  // комп’ютер запис уже взяв, а копії ще немає
+      if (!p) { err.taken = !!pm && !pm.left; throw err; }  // комп’ютер запис уже взяв, а копії ще немає
       return cloud.getMedia(p, opt);
     }
   }
@@ -664,19 +664,21 @@ function mount(a) {
         cloud.getMedia(m.view || m.thumb || path).then(b => {
           const u = keep(URL.createObjectURL(b));
           img.src = u; img.classList.remove('ph');
-          img.onclick = () => openLightbox(u, capText, m.full);
+          // оригінал запису, який ще не став на свій день (його чітку копію зробив той, хто надсилав), лежить у transit/ (2.18.0)
+          img.onclick = () => openLightbox(u, capText, m.full || (m.transit ? () => transitMedia(m, e, pm => pm.full || pm.view, { noCache: true }) : null));
         }).catch(() => img.replaceWith(h('div', { class: 'cnote', text: 'Превʼю недоступне' })));
       } else if (isPoster(m.poster)) {
         // фото, якого ПК ще не обробив, з іншого пристрою (2.5.0): маленька копія від телефона, оригінал на весь екран — із Google Drive
         const orig = m.transit ? () => transitMedia(m, e, pm => pm.full || pm.view, { noCache: true }) : null;
         wrap.append(h('img', { alt: m.title || '', src: m.poster, onclick: () => openLightbox(m.poster, capText, orig) }));
-      } else if (m.transit) {
-        // такий самий запис, але від старої версії, без маленької копії: оригінал качаємо лише на дотик, щоб не тягнути мегабайти
+      } else if (m.transit || m.full) {
+        // такий самий запис, але від старої версії, без маленької копії, або фото, копії якого зробити не вийшло (2.18.0): оригінал качаємо
+        // лише на дотик, щоб не тягнути мегабайти
         const btn = h('button', { class: 'cnote cphoto', type: 'button', text: 'Фото · натисни, щоб відкрити' });
         btn.onclick = () => {
           if (btn.disabled) return;
           btn.disabled = true; btn.textContent = 'Фото · завантажую…';
-          transitMedia(m, e, pm => pm.view || pm.full, { noCache: true }).then(b => {
+          (m.transit ? transitMedia(m, e, pm => pm.view || pm.full, { noCache: true }) : cloud.getMedia(m.full, { noCache: true })).then(b => {
             const u = keep(URL.createObjectURL(b));
             btn.replaceWith(h('img', { alt: m.title || '', src: u, onclick: () => openLightbox(u, capText) }));
             openLightbox(u, capText);
@@ -851,7 +853,9 @@ function mount(a) {
   function snapSig(dates, dayDocs) {
     const dPart = (dates || []).slice(0, 30).map(x => `${x.date}:${x.count}`).join(',');
     const has = m => (m.lite || m.full || m.transit ? 1 : 0) + (m.view || m.thumb ? 2 : 0) + (m.voice ? 4 : 0);  // (2.13.2) які копії файлу вже є
-    const ePart = (dayDocs || []).map(d => (d.entries || []).map(e => `${e.id}:${e.updated_at || ''}:${e.pending || ''}:${(e.media || []).map(has).join('')}`).join(';')).join('|');
+    // (2.18.0) програми на ПК немає: «надіслано» на екрані нічим не відрізняється від «уже у своєму дні», тож стрічку заради цього не перемальовуємо
+    const lane = e => e.pending === 'sent' && !hasPc() ? '' : e.pending || '';
+    const ePart = (dayDocs || []).map(d => (d.entries || []).map(e => `${e.id}:${e.updated_at || ''}:${lane(e)}:${(e.media || []).map(has).join('')}`).join(';')).join('|');
     return `${dPart}#${ePart}`;
   }
 
@@ -1319,7 +1323,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '73';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '74';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
@@ -1905,7 +1909,12 @@ function mount(a) {
       const byId = new Map(((fresh && fresh.entries) || []).map(e => [e.id, e]));
       for (const e of d.entries) {
         const fe = e.id && byId.get(e.id);
-        if (!fe) continue;
+        if (!fe) {  // (2.18.0) запис перенесли чи видалили, коли розділ уже був: його файли лишилися в Drive, шукаємо, де саме
+          if (e.id && fresh && !fresh.error) for (const m of e.media) if (m.id && (chBare(m) || (m.transit && !m.full))) {
+            const pm = await cloud.processedMedia(d.date, e.id, m.id).catch(() => null); if (pm) CLOUD_KEYS.forEach(k => { if (pm[k]) m[k] = pm[k]; });
+          }
+          continue;
+        }
         for (const m of e.media) {
           const fm = (fe.media || []).find(x => x && x.id && x.id === m.id);
           if (!fm) continue;
