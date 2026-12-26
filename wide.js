@@ -102,10 +102,9 @@ function mount(K) {
 
   /* ---------- ліва колонка: календар, під ним меню ---------- */
   let side, unfold, calBox, sync, arch, modes, ruler, feed, one, here, chapters, shelf, search, found, qbox;
-  const LOGO = '<svg viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" rx="23"/><path transform="translate(29 21) scale(.58)" d="M9.8 90.2V9.8H35.1a22.1 22.1 0 0 1 0 44.2H9.8M32.83 56.16 59 90.2"/></svg>';
   function build() {
     if (built) return; built = true;
-    const logo = btn('w-logo', 'Rozdily, на початок', () => go('arch')); logo.innerHTML = LOGO; logo.append(el('b', '', 'Rozdily'));
+    const logo = btn('w-logo', 'Rozdily, на початок', () => go('arch'), el('b', '', 'Rozdily'));
     const item = (name, icon, text, cls) => { const b = btn(cls || '', '', () => go(name), ic(icon), el('span', '', text)); b.dataset.go = name; return b; };
     const nav = el('nav', '', item('arch', 'cal', 'Архів'), item('chapters', 'book', 'Розділи'), item('search', 'find', 'Пошук'), item('settings', 'gear', 'Налаштування', 'w-low'));
     nav.setAttribute('aria-label', 'Навігація');
@@ -146,7 +145,13 @@ function mount(K) {
     status();
   }
   const FOLD = 'cs_w_fold';
-  function setFold(v) { root.classList.toggle('w-folded', v); store.set(FOLD, v ? '1' : null); (v ? unfold : $('#w-fold')).focus({ preventScroll: true }); }
+  function setFold(v) { slide(() => root.classList.toggle('w-folded', v)); store.set(FOLD, v ? '1' : null); (v ? unfold : $('#w-fold')).focus({ preventScroll: true }); }
+  // панель ховається або повертається: архів одразу стає на нове місце, а око бачить, як він туди плавно переїжджає разом із нею
+  let glide = null;
+  function slide(fn) {
+    const n = () => mode === 'day' ? one : feed, mid = () => { const r = n().getBoundingClientRect(); return (r.left + r.right) / 2; }, a = atHome() ? mid() : 0; if (glide) glide.cancel(); fn(); if (!atHome()) return;
+    keepSpot(); const d = a - mid(); if (Math.abs(d) > 1 && !calm.matches && arch.animate) glide = arch.animate([{ transform: `translateX(${d}px)` }, { transform: 'none' }], { duration: 240, easing: 'cubic-bezier(.2,.7,.2,1)' });
+  }
 
   // рядок унизу колонки: чи все вже в Google Drive
   function status() {
@@ -448,8 +453,9 @@ function mount(K) {
     return moved;
   }
 
-  /* ---------- місце карток. Як у програмі на комп’ютері: кілька колонок, кожна наступна картка стає туди, де вище вільно ---------- */
-  const GAP = 20, WANT = 320, TALL = 236;  // WANT — ширина картки, до якої прагнемо: у програмі вона 305–336 (найбільшу дають --w-feed і --w-one у wide.css)
+  /* ---------- місце карток. Як у програмі на комп’ютері: кілька колонок, кожна наступна картка стає туди, де вище вільно.
+     Записів у дні менше, ніж колонок, — вони стоять посередині: стрічка тримається осі екрана, а не тулиться ліворуч ---------- */
+  const GAP = 20, WANT = 320, TALL = 236;  // WANT — ширина картки, до якої прагнемо: у програмі вона 305–336 (найбільшу дають #w-feed і #w-one у wide.css)
   function lay(list) {  // спершу всі ширини, потім усі висоти: сторінка перераховується один раз, а не на кожну картку
     const work = [];
     for (const s of list) if (s) { s._W = s.clientWidth; const kids = s._W ? [...s.children].filter(c => c.matches('.w-e')) : []; if (kids.length) work.push({ s, kids }); else if (s._W) s.style.height = ''; }
@@ -457,8 +463,8 @@ function mount(K) {
     tuck(work.flatMap(x => x.kids));
     work.forEach(x => { x.h = x.kids.map(c => c.offsetHeight); });
     for (const x of work) {
-      const col = Array(x.n).fill(0);
-      x.kids.forEach((c, i) => { let k = 0; col.forEach((y, j) => { if (y < col[k] - .5) k = j; }); c.style.left = Math.round(k * (x.s._W + GAP) / x.n) + 'px'; c.style.top = col[k] + 'px'; c._h = x.h[i]; col[k] += x.h[i] + GAP; });
+      const col = Array(x.n).fill(0), aside = Math.max(0, x.n - x.kids.length) / 2;
+      x.kids.forEach((c, i) => { let k = 0; col.forEach((y, j) => { if (y < col[k] - .5) k = j; }); c.style.left = Math.round((k + aside) * (x.s._W + GAP) / x.n) + 'px'; c.style.top = col[k] + 'px'; c._h = x.h[i]; col[k] += x.h[i] + GAP; });
       x.s.style.height = Math.max(...col) - GAP + 'px';
     }
   }
@@ -605,7 +611,7 @@ function mount(K) {
   }
   // місце в стрічці не губиться, коли міняється її ширина: потягли вікно
   let spot = null, girth = 0, still = -1;  // still — куди прокрутили самі: таке місце заново не запам’ятовуємо, щоб не набігали округлення
-  const broad = () => feed.getBoundingClientRect().width;
+  const broad = () => feed.hidden ? 0 : ruler.getBoundingClientRect().width;  // ширина всього місця, а не самої стрічки: порожня стрічка ширша
   function note() {
     if (!inFeed() || broad() !== girth || Math.abs(scrollY - still) < 1) return; spot = null; still = -1; if (scrollY < 40) return;
     const e = topItem(); if (!e) return; const r = e.getBoundingClientRect(); spot = { e, k: Math.max(0, HEAD - r.top) / (r.height || 1), gap: Math.max(0, r.top - HEAD) };
