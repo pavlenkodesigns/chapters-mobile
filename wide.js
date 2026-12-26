@@ -120,9 +120,9 @@ function mount(K) {
     modes = el('div', '', seg); modes.id = 'w-modes';
     feed = el('div'); feed.id = 'w-feed';
     here = el('div'); here.id = 'w-here';
-    one = el('section', '', el('header'), here, el('div', 'w-stuff')); one.id = 'w-one'; one.hidden = true;
+    one = el('section', '', el('header'), el('div', 'w-stuff')); one.id = 'w-one'; one.hidden = true;
     ruler = el('i'); ruler.id = 'w-rule';  // порожня лінійка завширшки зі стрічку: за нею бачимо, що змінилася ширина вікна
-    arch = el('div', 'only-wide', modes, ruler, feed, one); arch.id = 'w-arch';
+    arch = el('div', 'only-wide', modes, here, ruler, feed, one); arch.id = 'w-arch';
 
     shelf = el('div'); shelf.id = 'w-shelf';
     chapters = el('div', 'only-wide', el('header', 'w-top', el('h1', '', 'Розділи'), btn('w-white', '', () => K.newChapter(), ic('plus'), el('span', '', 'Створити розділ'))), shelf); chapters.id = 'w-chapters';
@@ -711,7 +711,7 @@ function mount(K) {
     fill(stuff, groups(list)); lay([stuff]);
   }
   // щойно доданий запис на мить підсвічується
-  function lit(id, box) { const n = $(`[data-e="${CSS.escape(id)}"]`, box); if (!n) return; const r = n.getBoundingClientRect(); if (r.bottom > innerHeight || r.top < HEAD) n.scrollIntoView({ block: 'center', behavior: 'instant' }); $$('.w-new').forEach(x => x.classList.remove('w-new')); (n.matches('.w-ph') ? $('.w-shot', n) : n.matches('.w-ring') ? $('.w-round', n) : n).classList.add('w-new'); setTimeout(() => $$('.w-new').forEach(x => x.classList.remove('w-new')), 2000); }
+  function lit(id, box, stay) { const n = $(`[data-e="${CSS.escape(id)}"]`, box); if (!n) return; const r = n.getBoundingClientRect(); if (!stay && (r.bottom > innerHeight || r.top < HEAD)) n.scrollIntoView({ block: 'center', behavior: 'instant' }); $$('.w-new').forEach(x => x.classList.remove('w-new')); (n.matches('.w-ph') ? $('.w-shot', n) : n.matches('.w-ring') ? $('.w-round', n) : n).classList.add('w-new'); setTimeout(() => $$('.w-new').forEach(x => x.classList.remove('w-new')), 2000); }
 
   /* ---------- меню й розділи екрана ---------- */
   let view = 'arch'; const kept = {};
@@ -771,58 +771,79 @@ function mount(K) {
   function redraw(d) { if (rows.has(d)) redo([d]); if (mode === 'day' && cur === d) paintOne(); emptyCheck(); cal(); snap(); }
   async function touched(d) { if (!d) return syncQuiet(); await readDay(d).then(() => shapes(d)); if (on) redraw(d); }
 
-  /* ---------- «Новий запис»: у «Хронології» — вікно, у «Дні» — поле просто на сторінці. Сама форма одна, з app.js ---------- */
-  let panel, txt, pop, popText, popFile, popDay;
-  const inDay = () => on && atHome() && mode === 'day', sheet = () => $('#composer-sheet'), seated = () => !!panel && here.contains(panel);
+  /* ---------- «Новий запис»: в архіві — поле просто на сторінці, над записами; звідусіль, де його не видно, — вікно. Сама форма одна, з app.js ---------- */
+  let panel, txt, tall, pop, popText, popFile, popDay, boxed = false;  // boxed — архів відкрито, але форма тимчасово у вікні
+  const inDay = () => on && atHome() && mode === 'day', sheet = () => $('#composer-sheet'), opened = () => sheet().classList.contains('is-open'), seated = () => !!panel && here.contains(panel);
+  const taping = () => $('#bmic').classList.contains('on') || !$('#circle-box').hidden, draft = () => !!txt.value.trim() || app.tray().length > 0 || !$('#voice-box').hidden || !$('#circle-box').hidden;
   function buildComposer() {
     panel = $('#composer-sheet .comp-panel'); txt = $('#txt');
-    new MutationObserver(lock).observe(sheet(), { attributes: true, attributeFilter: ['hidden'] });
+    // вікно закрили — форма повертається на сторінку разом із тим, що вже написано
+    let was = false; new MutationObserver(() => { const o = opened(); if (o && !was && on) tall(); if (boxed && (sheet().hidden || (was && !o))) { boxed = false; seat(); } was = o; lock(); }).observe(sheet(), { attributes: true, attributeFilter: ['hidden', 'class'] });
     popText = el('span'); const b = btn('', '', null, popText, ic('down')); b.setAttribute('aria-expanded', 'false');
-    popFile = btn('', '', () => { const v = popFile._d; dates(false); if (v) app.setDay(v); }, 'День зйомки', el('small'));
-    popDay = el('input'); popDay.type = 'date'; popDay.setAttribute('aria-label', 'Інший день'); popDay.onchange = () => { if (popDay.value) app.setDay(popDay.value > today() ? today() : popDay.value); dates(false); };
-    const m = el('div', 'w-menu', btn('', '', () => { app.setDay(today()); dates(false); }, 'Сьогодні'), popFile, el('label', '', 'Інший день', popDay)); m.hidden = true; m.dataset.keep = '1';
+    popFile = btn('', '', () => { if (popFile._d) pickDay(popFile._d); }, 'День зйомки', el('small')); popFile.hidden = true;
+    popDay = el('input'); popDay.type = 'date'; popDay.setAttribute('aria-label', 'Інший день'); popDay.onchange = () => { if (popDay.value) pickDay(popDay.value > today() ? today() : popDay.value); else dates(false); };
+    const m = el('div', 'w-menu', btn('', '', () => pickDay(today()), 'Сьогодні'), popFile, el('label', '', 'Інший день', popDay)); m.hidden = true; m.dataset.keep = '1';
     pop = el('div', 'w-pop only-wide', b, m); $('.comp-ph', panel).append(pop);
     b.onclick = ev => { ev.stopPropagation(); dates(m.hidden); };
     popDay.onclick = () => { try { popDay.showPicker(); } catch (e) {} };
-    const l = $('#day-label'), copy = () => { popText.textContent = $('#day').value === today() || !$('#day').value ? 'Сьогодні' : $('#day').value === add(today(), -1) ? 'Учора' : long($('#day').value) + ($('#day').value.slice(0, 4) === today().slice(0, 4) ? '' : ' ' + $('#day').value.slice(0, 4)); };
+    const l = $('#day-label'), copy = () => { pop.classList.toggle('past', !!$('#day').value && $('#day').value !== today()); popText.textContent = $('#day').value === today() || !$('#day').value ? 'Сьогодні' : $('#day').value === add(today(), -1) ? 'Учора' : long($('#day').value) + ($('#day').value.slice(0, 4) === today().slice(0, 4) ? '' : ' ' + $('#day').value.slice(0, 4)); };
     new MutationObserver(copy).observe(l, { childList: true, characterData: true, subtree: true }); copy();
     $('.comp-tools-left', panel).append(el('small', 'w-hint only-wide', 'або перетягни файли просто сюди'));
-    new MutationObserver(() => { panel.classList.toggle('w-files', !!app.tray().length); widen(false); shotDay(); }).observe($('#tray'), { childList: true });
+    new MutationObserver(() => { widen(false); shotDay(); }).observe($('#tray'), { childList: true });
     txt.addEventListener('focus', () => { if (seated()) widen(true); }); txt.addEventListener('input', () => { if (seated()) widen(false); });
-    grow(txt);
-    document.addEventListener('click', e => { if (seated() && !panel.contains(e.target) && !e.target.closest('#w-add')) widen(false); });
-    panel.addEventListener('click', e => { if (on && !e.target.closest('.w-pop')) dates(false); if (seated() && e.target.closest('#bmic,#bcircle,#ccancel')) setTimeout(() => widen(false), 0); });
+    tall = grow(txt);
+    // клацнули повз порожнє поле: воно згортається ще до того, як спрацює сама кнопка, інакше перехід до дня рахував би старі місця
+    document.addEventListener('click', e => { if (seated() && !panel.contains(e.target) && !e.target.closest('#w-add')) widen(false); }, true);
+    panel.addEventListener('click', e => {
+      if (on && !e.target.closest('.w-pop')) dates(false); if (!seated()) return; if (e.target.closest('#bmic,#bcircle,#ccancel')) setTimeout(() => widen(false), 0);
+      if (!panel.classList.contains('w-open') && !e.target.closest('button')) txt.focus();  // поле згорнуте: писати можна, хоч де б у нього клацнули
+    });
     panel.addEventListener('keydown', e => { if (on && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); app.save(); } });
   }
   function dates(v) {
-    const m = $('.w-menu', pop), b = pop.firstChild; if (v) { shut(); popDay.max = today(); popDay.value = $('#day').value; } m.hidden = !v; b.setAttribute('aria-expanded', String(!!v));
+    const m = $('.w-menu', pop), b = pop.firstChild; if (v) { shut(); popDay.max = today(); popDay.value = $('#day').value || today(); m.classList.toggle('up', seated() && b.getBoundingClientRect().bottom + 170 > innerHeight); } m.hidden = !v; b.setAttribute('aria-expanded', String(!!v));
   }
-  const grow = t => { if (window.CSS && CSS.supports && CSS.supports('field-sizing', 'content')) return; const f = () => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }; t.addEventListener('input', () => { if (on) f(); }); };
-  // чи поле в «Дні» розкрите: коли пишуть, є файли або йде запис
-  const widen = v => { if (!panel) return; panel.classList.toggle('w-open', !!(v || app.tray().length || txt.value.trim() || !$('#voice-box').hidden || !$('#circle-box').hidden || document.activeElement === txt)); if (!v && !panel.classList.contains('w-open')) txt.scrollTop = 0; };
-  // форма переходить туди, де зараз потрібна: у «День» або назад у вікно
+  function pickDay(d) { app.setDay(d); app.refresh(); dates(false); txt.focus({ preventScroll: true }); }
+  // висота поля за текстом: Chrome вміє сам, у Safari й Firefox рахуємо тут
+  const grow = t => { if (window.CSS && CSS.supports && CSS.supports('field-sizing', 'content')) return () => {}; const f = () => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }; t.addEventListener('input', () => { if (on) f(); }); return f; };
+  // чи поле на сторінці розкрите: коли пишуть, є файли або йде запис. Воно вже за верхнім краєм — стрічка під ним не зсувається
+  function widen(v) {
+    if (!panel) return; const o = !!(v || draft() || document.activeElement === txt), f = () => panel.classList.toggle('w-open', o);
+    if (o !== panel.classList.contains('w-open')) { if (seated() && (!o || here.getBoundingClientRect().bottom < HEAD)) steady(f); else f(); }
+    if (o && on) tall(); else txt.style.height = '';
+    if (!o) { txt.scrollTop = 0; if (seated()) theDay(); }
+  }
+  // день, на який піде запис: у «Дні» — відкритий, у «Хронології» — сьогодні; розпочатий там запис тримає день, який уже обрали
+  function theDay() { if (mode === 'day') app.setDay(cur); else if (!draft()) app.setDay(''); app.refresh(); }
+  // форма переходить туди, де зараз потрібна: у «Хронології» — під перемикач, у «Дні» — під дату, на інших екранах — назад у вікно
   function seat() {
-    if (!panel) return; const want = inDay(), s = sheet(); if (want === seated()) { if (want) { app.setDay(cur); app.refresh(); } return; }
-    app.stopRec();
-    if (want) { if (!s.hidden) app.closeComposer(); here.append(panel); app.setDay(cur); } else { panel.classList.remove('w-open'); s.append(panel); }
-    app.refresh(); widen(false);
+    if (!panel) return; const want = on && atHome() && !boxed, day = mode === 'day', s = sheet();
+    steady(() => {
+      if (here.parentNode !== (day ? one : arch)) (day ? $('header', one) : modes).after(here);
+      if (want === seated()) return; app.stopRec();
+      if (want) { if (opened()) app.closeComposer(); here.append(panel); $('#send').before(pop); } else { panel.classList.remove('w-open'); s.append(panel); $('.comp-ph', panel).append(pop); }
+    });
+    if (want) theDay(); else app.refresh(); widen(false);
   }
-  // openComposer у app.js питає, чи показати форму тут. true — уже показали на сторінці дня
+  // openComposer у app.js питає, чи показати форму тут. true — пишемо в полі на сторінці; воно далеко вгорі або запис на інший день — буде вікно, щоб місце в стрічці не загубилося
   function compose(preset) {
-    if (reader) reader.close(); if (viewer) leaveView();
-    if (!inDay() || (preset && preset !== cur)) return false;
-    scrollTo({ top: 0, behavior: calm.matches ? 'instant' : 'smooth' }); widen(true); txt.focus({ preventScroll: true }); return true;
+    if (reader) reader.close(); if (viewer) leaveView(); if (boxed || !on || !atHome()) return false;
+    const mine = !preset || preset === (mode === 'day' ? cur : today()), near = here.getClientRects().length > 0 && (taping() || (mine && (mode === 'day' || here.getBoundingClientRect().bottom > -innerHeight / 2)));
+    if (!near) { boxed = true; seat(); return false; }
+    widen(true); scrollTo({ top: 0, behavior: calm.matches ? 'instant' : 'smooth' }); txt.focus({ preventScroll: true }); return true;
   }
   function addNew() { app.openComposer('note'); }
-  function composed() { $('#voice-box').hidden = true; if (seated()) { app.setDay(cur); txt.blur(); widen(false); } }  // форму щойно очистили після збереження
-  const hint = () => inDay() && cur !== today() ? `Що було ${long(cur)}?` : '';
+  function composed() { $('#voice-box').hidden = true; if (seated()) { theDay(); txt.blur(); widen(false); } }  // форму щойно очистили після збереження
+  const hint = () => { const d = $('#day').value; return on && d && d !== today() ? `Що було ${long(d)}?` : ''; };
   // запис збережено: показуємо його на своєму дні
   async function saved(d, id) {
     if (!on) return; const ld = await cloud.listDates({}).catch(() => null); if (ld && (ld.dates || []).length) setDates(ld.dates);
     await readDay(d).then(() => shapes(d)); if (!on) return;
     if (inDay()) { if (d === cur) { paintOne(); lit(id, one); } else show('day', d, id); cal(); syncQuiet(); return; }
     if (!atHome()) go('arch'); if (mode !== 'feed') setMode('feed'); place(d); cal();
-    await jump(d, id, true); await frame(); const b = rows.get(d); if (b && id) lit(id, b); emptyCheck(); said(); snap(); syncQuiet();
+    // новий запис уже перед очима: стрічка лишається на місці, інакше переходимо до його дня
+    const n = rows.has(d) && id && $(`[data-e="${CSS.escape(id)}"]`, rows.get(d)), y = n ? n.getBoundingClientRect().top : -1, near = y >= HEAD && y < innerHeight * .75; if (near) mark(d); else await jump(d, id, true);
+    await frame(); const b = rows.get(d); if (b && id) lit(id, b, near); emptyCheck(); said(); snap(); syncQuiet();
   }
   /* день зйомки: з самого фото, а для відео — з дати файлу */
   const days_ = new WeakMap();
@@ -835,7 +856,7 @@ function mount(K) {
     })(); days_.set(f, p); return p;
   }
   async function shotDay() {
-    const t = app.tray(); popFile._d = ''; popFile.disabled = true; const s = $('small', popFile); s.textContent = ''; if (!t.length) return;
+    const t = app.tray(); popFile._d = ''; popFile.hidden = !t.length; popFile.disabled = true; const s = $('small', popFile); s.textContent = ''; if (!t.length) return;
     const f = (t.find(x => x.kind === 'image') || t[0]).file, d = await dayOf(f); if (!app.tray().some(x => x.file === f)) return; popFile._d = d; popFile.disabled = false; s.textContent = fully(d);
   }
 
@@ -864,8 +885,7 @@ function mount(K) {
   }
   function bring(f) {
     if (!f.length || !canBring()) return; if (viewer) leaveView();
-    if (seated()) { app.addFiles(f, false); widen(true); scrollTo({ top: 0, behavior: 'smooth' }); txt.focus({ preventScroll: true }); return; }
-    app.addFiles(f, sheet().hidden);
+    app.addFiles(f, !opened());
   }
 
   /* ---------- фото на весь екран ---------- */
@@ -1240,7 +1260,7 @@ function mount(K) {
   function flip() {
     if (on === big.matches) return; on = big.matches; K.hush(); shut();
     if (!on) { if (built) seat(); lock(); K.phone(); return; }
-    build(); nav(app.tab()); status(); if (K.live()) W.show(); K.drawChapters(); lock();
+    build(); boxed = opened(); nav(app.tab()); status(); if (K.live()) W.show(); K.drawChapters(); lock();
   }
   big.addEventListener('change', flip);
   let st0 = '';
@@ -1251,10 +1271,11 @@ function mount(K) {
   const W = {
     on: () => on, nav, leave, compose, composed, hint, saved, light, ask, lock, read, wizard, card, clear,
     show() { live = true; build(); trail(); status(); if (!listed && !starting) start(); else syncQuiet(); },
-    current: () => ({ mode: inDay() ? 'day' : 'timeline', day: cur }),
+    // день для нового запису; у розпочатого запису він уже свій
+    current: () => seated() && draft() ? { mode: 'day', day: $('#day').value || today() } : { mode: inDay() ? 'day' : 'timeline', day: cur },
     syncQuiet: () => syncQuiet(), refresh: () => syncQuiet(true), openDay: (d, id) => show('day', d, id),
     // сторінку можна оновити: стрічка стоїть угорі, нічого не відкрито, не набрано, не надсилається і не грає
-    rested: () => inFeed() && live && scrollY < 200 && !root.classList.contains('w-lock') && !unsaved() && !K.playing(),
+    rested: () => inFeed() && live && scrollY < 200 && !root.classList.contains('w-lock') && !unsaved() && !K.playing() && document.activeElement !== txt,
     shelf: () => shelf
   };
   if (on) { build(); nav('arch'); }
