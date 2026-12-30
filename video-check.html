@@ -1,5 +1,5 @@
 <!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'unsafe-inline'; img-src 'self'; media-src blob:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'unsafe-inline'; img-src 'self'; media-src 'self' blob:; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <meta name="description" content="Перевіряє, чи може цей телефон сам зробити легку копію відео">
@@ -25,7 +25,8 @@ p{margin:8px 0 0;color:#c7c7cc}
 .two{display:flex;gap:4px;margin-top:18px;padding:4px;border-radius:12px;background:#161618}
 .two button{flex:1;height:40px;border:0;border-radius:9px;background:none;color:#c7c7cc;font:inherit;font-size:15px;cursor:pointer}
 .two button[aria-pressed=true]{background:#2c2c2e;color:#f5f5f7;font-weight:600}
-video{display:block;width:auto;max-width:100%;max-height:70vh;margin:12px auto 0;border-radius:14px;background:#161618}
+.try{position:absolute;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none}
+#v{display:block;width:auto;max-width:100%;max-height:70vh;margin:12px auto 0;border-radius:14px;background:#161618}
 </style>
 </head><body><main>
 <h1 id="head">Проба відео</h1>
@@ -39,5 +40,5 @@ video{display:block;width:auto;max-width:100%;max-height:70vh;margin:12px auto 0
 </div>
 </main>
 <script src="lite-video.js?v=1"></script>
-<script src="video-check.js?v=1"></script>
+<script src="video-check.js?v=2"></script>
 </body></html>
