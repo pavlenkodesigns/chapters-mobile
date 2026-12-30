@@ -355,6 +355,7 @@ function create(k) {
       if (str(m.title, 200)) r.title = str(m.title, 200); if (num(m.duration)) r.duration = m.duration;
       if (g && Number.isFinite(g.lat) && Number.isFinite(g.lon)) r.geo = Object.assign({ lat: g.lat, lon: g.lon }, Number.isFinite(g.alt) ? { alt: g.alt } : {});
       const f = await original(o, id, m, r); if (r.kind === 'image' || r.kind === 'video') await copies(o, id, m, r, f);
+      if (r.kind === 'video' && isPath(m.lite)) { r.lite = m.lite; if (m.ids && isFile(m.ids.l)) r.ids.l = m.ids.l; }  // легка копія довгого відео вже на місці: її поклав той, хто надсилав (2.19.0)
       if (!Object.keys(r.ids).length) delete r.ids; out.push(r);
     }
     if (!out.length && FILES.includes(o.p.kind)) throw err('odd', 'У записі немає файлу.');
@@ -401,6 +402,7 @@ function create(k) {
       const f = inTransit(m), ids = m.ids || {}; if (f) { await bin(f.id); box.transit.delete(m.transit.slice(8)); }
       await binPath(parts.concat(fullName(id, m)).join('/'));
       if (isPath(m.view)) { await binPath(m.view, ids.v); if (isPath(m.thumb)) await binPath(m.thumb, ids.t); }
+      if (isPath(m.lite)) await binPath(m.lite, ids.l);
     }
   }
 

@@ -1,5 +1,6 @@
-/* Rozdily: легка копія довгого відео силами самого телефона чи браузера (WebCodecs). 30.12.2026, поки що лише для сторінки video-check.html.
-   На сторінці: const v = LiteVideo.open(); await v.make(file, { onProgress }) -> { blob, w, h, sec, … }; v.close().
+/* Rozdily: легка копія довгого відео силами самого телефона чи браузера (WebCodecs, 2.19.0).
+   Для архіву: await LiteVideo.copy(file, { onProgress, signal }) -> { blob, w, h } або null, коли копія не вийшла чи не потрібна.
+   Для проби (video-check.html): const v = LiteVideo.open(); await v.make(file, { onProgress }) -> { blob, w, h, sec, … }; v.close().
    Працює в окремому потоці: це цей самий файл, відкритий як Worker, тому екран не завмирає.
    Копія така, як робить програма на комп’ютері (cloudsync.py, make_lite_file): H.264 до 1280 точок по довшому боці, до 30 кадрів за секунду,
    звук без змін, без місця зйомки й інших службових даних. Читає MP4 і MOV з H.264 або HEVC — те, що пишуть телефони.
@@ -301,6 +302,18 @@ async function compare(orig, copy, opt) {
   return { diff: +(diff / n / 2.55).toFixed(2), light: +(light / n / 2.55).toFixed(2) };
 }
 
+/* Копія без необов’язкових частин заголовка: colr — запис про кольори (програвач прочитає їх із самого відео), edts — зсув звуку (кілька сотих секунди),
+   pasp — пропорції точки, якщо точка квадратна. Частину не вирізаємо, а перейменовуємо на free: розміри не міняються, тож кадри лишаються на місцях */
+async function strip(blob, names) {
+  const top = await topBoxes(blob), mv = top.find(x => x.type === 'moov'), u = await read(blob, 0, mv.p + mv.size), d = new DataView(u.buffer), hide = k => d.setUint32(k.a - 4, 0x66726565);
+  for (const tr of [...kids(d, mv.p + mv.hd, u.length)].filter(k => k.type === 'trak')) {
+    const sound = str(d, path(d, tr, 'mdia', 'hdlr').a + 8) === 'soun', sd = path(d, tr, 'mdia', 'minf', 'stbl', 'stsd');
+    if (sound) { const e = kid(d, tr, 'edts'); if (e && names.includes('edts')) hide(e); }
+    else for (const k of [...kids(d, sd.a + 94, sd.b)]) if (names.includes(k.type) && (k.type === 'colr' || (k.type === 'pasp' && d.getUint32(k.a) === d.getUint32(k.a + 4)))) hide(k);
+  }
+  return new Blob([u, blob.slice(u.length)], { type: 'video/mp4' });
+}
+
 /* ---------- окремий потік ---------- */
 const JOBS = { make, info, compare };
 if (typeof root.document === 'undefined') {
@@ -310,8 +323,16 @@ if (typeof root.document === 'undefined') {
   };
 } else {
   const here = document.currentScript && document.currentScript.src;
+  // телефон, який заблокували або згорнули, забирає в сторінки відеочип: робота чекає. Схована вкладка на комп’ютері працює далі
+  const PHONE = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (/Mac/.test(navigator.platform || '') && navigator.maxTouchPoints > 1);
+  // чи відкриває цей файл програвач. Не відповів за вісім секунд — вважаємо, що ні
+  const load = blob => new Promise(done => {
+    const v = document.createElement('video'), u = URL.createObjectURL(blob), end = ok => { clearTimeout(t); v.onloadedmetadata = v.onerror = null; v.removeAttribute('src'); try { v.load(); } catch (e) {} v.remove(); URL.revokeObjectURL(u); done(ok); }, t = setTimeout(() => end(false), 8000);
+    v.muted = v.defaultMuted = v.playsInline = true; v.preload = 'metadata'; v.style.cssText = 'position:fixed;left:0;bottom:0;width:48px;height:48px;opacity:.01;pointer-events:none;z-index:-1';
+    v.onloadedmetadata = () => end(v.videoWidth > 0 && v.duration > 0); v.onerror = () => end(false); document.body.append(v); v.src = u;
+  });
   root.LiteVideo = { LiteError, open() {
-    const w = new Worker(here), jobs = new Map(); let n = 0; const seen = () => w.postMessage({ hidden: document.hidden });
+    const w = new Worker(here), jobs = new Map(); let n = 0; const seen = () => w.postMessage({ hidden: PHONE && document.hidden });
     const over = e => { for (const j of jobs.values()) j.no(e); jobs.clear(); };
     w.onmessage = ev => { const { id, p, done, bad } = ev.data, j = jobs.get(id); if (!j) return; if (p !== undefined) return j.tell && j.tell(p); jobs.delete(id); if (bad) j.no(new LiteError(bad.code, bad.msg)); else j.ok(done); };
     w.onerror = e => { e.preventDefault(); over(new LiteError('broken', 'потік зупинився: ' + (e.message || ''))); };
@@ -319,6 +340,40 @@ if (typeof root.document === 'undefined') {
     const ask = (job, args, tell) => new Promise((ok, no) => { jobs.set(++n, { ok, no, tell }); w.postMessage({ id: n, job, args }); });
     return { info: f => ask('info', [f]), make: (f, { onProgress, ...o } = {}) => ask('make', [f, o], onProgress), compare: (a, b, o) => ask('compare', [a, b, o || {}]),
       close() { document.removeEventListener('visibilitychange', seen); w.terminate(); over(new LiteError('stop')); } };
+  },
+  // Схована сторінка відео не відкриває. На телефоні чекаємо, поки людина повернеться; на комп’ютері віримо звірці кадрів (compare)
+  async opens(blob) {
+    for (;;) {
+      if (document.hidden && !PHONE) return true;
+      while (document.hidden) await new Promise(r => document.addEventListener('visibilitychange', r, { once: true }));
+      let left = false; const mark = () => { left = true; }; document.addEventListener('visibilitychange', mark);
+      const yes = await load(blob); document.removeEventListener('visibilitychange', mark); if (yes || !left) return yes;
+    }
+  },
+  /* Програвач iPhone буває вибагливий (30.12.2026 одну копію він не відкрив). Тоді ту саму копію пробуємо ще: складену наново в пам’яті сторінки
+     і без необов’язкових частин заголовка. Повертає копію, яка відкривається, або null */
+  async playable(blob) {
+    const opens = root.LiteVideo.opens; if (await opens(blob)) return blob;
+    const own = new Blob([await blob.arrayBuffer()], { type: 'video/mp4' }); if (await opens(own)) return own;
+    for (const names of [['colr'], ['edts'], ['pasp'], ['colr', 'edts', 'pasp']]) { const b = await strip(own, names); if (await opens(b)) return b; }
+    return null;
+  },
+  /* Копія для архіву. Віддаємо її лише тоді, коли певні: кадри такі самі, як в оригіналі, і програвач її відкриває. Інакше null — гратиме оригінал.
+     Відео, яке й так стиснене, не чіпаємо: копія вийшла б майже така сама завбільшки.
+     Спосіб: у Safari швидше, коли кадр зменшує сам кодувальник (на iPhone втричі), у решти — через полотно. HDR — лише через полотно: воно перераховує кольори */
+  async copy(file, { onProgress, signal } = {}) {
+    if (!root.VideoEncoder || !root.VideoDecoder || !root.OffscreenCanvas || (signal && signal.aborted)) return null;
+    let lv = null; const stop = () => { if (lv) lv.close(); };
+    try {
+      lv = root.LiteVideo.open(); if (signal) signal.addEventListener('abort', stop);
+      const f = await lv.info(file); if (f.sec * (BASE.rate / 8 + 16e3) > file.size * 0.6) return null;
+      for (const how of f.hdr || f.bits > 8 ? ['canvas'] : /Apple/.test(navigator.vendor || '') ? ['direct', 'canvas'] : ['canvas', 'direct']) try {
+        const r = await lv.make(file, { how, onProgress }), look = await lv.compare(file, r.blob), good = look.diff < 6 && r.blob.size < file.size * 0.8 && await root.LiteVideo.playable(r.blob);
+        if (good) return { blob: good, w: r.w, h: r.h, sec: r.sec, how, diff: look.diff };
+      } catch (e) { if (signal && signal.aborted) return null; }
+      return null;
+    } catch (e) { return null; }
+    finally { if (signal) signal.removeEventListener('abort', stop); stop(); }
   } };
 }
 })(typeof self !== 'undefined' ? self : this);

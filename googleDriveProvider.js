@@ -103,8 +103,8 @@ function create(opts) {
     hist: root.history, doc: root.document, crypto: root.crypto, now: () => Date.now(), redirectUri: '',
     cleaner: root.CleanMedia, cleanDelay: 5000, wait: 75000,  // wait — скільки чекати на відповідь Google (gfetch)
     // (2.18.0) keeper: true — там, де програми на ПК немає, архів збирає сам застосунок; strong() — комп’ютер: можна брати з Drive оригінали фото;
-    // rootName — інша назва папки архіву (лише для перевірок)
-    Keeper: root.ArchiveKeeper, keeper: false, strong: () => false, sharpDelay: 1500, locks: root.navigator && root.navigator.locks, rootName: '' }, opts || {});
+    // rootName — інша назва папки архіву (лише для перевірок); liteWait — скільки чекати на легку копію відео, коли оригінал уже надіслано (2.19.0)
+    Keeper: root.ArchiveKeeper, keeper: false, strong: () => false, sharpDelay: 1500, liteWait: 120000, locks: root.navigator && root.navigator.locks, rootName: '' }, opts || {});
 
   /* --- IndexedDB: kv, docs (кеш JSON), blobs (кеш превʼю), ops (черга й надіслане) --- */
   let dbp;
@@ -134,11 +134,11 @@ function create(opts) {
     return rq;
   });
   const saveUp = x => setUp(x.opid, { state: x.state, error: x.error || '', tries: x.tries || 0,
-    files: Object.fromEntries((x.files || []).map(f => [f.mid, { done: !!f.done, url: f.uploadUrl || null, id: f.id || '' }])) });
+    files: Object.fromEntries((x.files || []).map(f => [f.mid, Object.assign({ done: !!f.done, url: f.uploadUrl || null, id: f.id || '' }, f.lite ? { lite: f.lite } : {})])) });
   const withUp = (x, u) => {
     if (!u || x.sentAt) return x;
     x.state = u.state; x.error = u.error; x.tries = u.tries;
-    for (const f of x.files || []) { const v = u.files[f.mid]; if (v) { f.done = v.done; f.uploadUrl = v.url; f.id = v.id || ''; } }
+    for (const f of x.files || []) { const v = u.files[f.mid]; if (v) { f.done = v.done; f.uploadUrl = v.url; f.id = v.id || ''; f.lite = v.lite || ''; } }
     return x;
   };
   const allOps = () => Promise.all([kvGet('up'), tx('ops', 'readonly', s => s.getAll())])
@@ -167,7 +167,8 @@ function create(opts) {
   const st = { status: 'signed_out', email: '', online: true, error: null, folder: 'unknown', syncedAt: 0, pending: 0, failed: 0, busy: false, quota: null,
     pc: lsGet(PCKEY) === '1' ? true : lsGet(PCKEY) === '0' ? false : null, pcDrive: lsGet(PDKEY) === '1',
     cleaning: 0,  // скільки надісланих раніше записів ще треба очистити від службових даних (2.13.0)
-    sending: null,  // який запис із файлами надсилається просто зараз: { opid, id, sent, total } у байтах (2.13.1)
+    sending: null,  // який запис із файлами надсилається просто зараз: { opid, id, sent, total } у байтах (2.13.1); lite: 0…1 — файли вже в
+                    // Google Drive, а легка копія відео ще готується (2.19.0)
     renewing: false,  // вхід закінчився, але саме продовжується сам, без людини: «Увійти» поки не просимо (2.17.0)
     tidy: null,  // застосунок саме розкладає записи по днях: { n: скільки вже, m: усього } (2.18.0)
     trev: 0,     // зростає, коли розкладання скінчилося і tidied() каже щось нове (2.18.1)
@@ -332,7 +333,7 @@ function create(opts) {
   async function signOut(a) {
     a = a || {};
     if (a.revoke && sess.token) { try { await o.fetch('https://oauth2.googleapis.com/revoke?' + qs({ token: sess.token }), { method: 'POST' }); } catch (e) {} }
-    sess = {}; saveSess(); lsDel('cs_gd_state'); lsDel(PCKEY); lsDel(PDKEY); dirs = {}; rootP = null; rIdxP = null; rGen++; near.clear(); idOf.clear(); blurs.clear(); freshDirs.clear(); if (keeper) keeper.stop();
+    sess = {}; saveSess(); lsDel('cs_gd_state'); lsDel(PCKEY); lsDel(PDKEY); dirs = {}; rootP = null; rIdxP = null; rGen++; near.clear(); idOf.clear(); blurs.clear(); freshDirs.clear(); dropLites(); if (keeper) keeper.stop();
     await Promise.all([tx('docs', 'readwrite', s => s.clear()), tx('blobs', 'readwrite', s => s.clear()), tx('kv', 'readwrite', s => s.clear())]).catch(() => {});
     rIdxP = null;  // ще раз: поки чистили базу, хтось міг прочитати старий список
     set({ status: 'signed_out', email: '', error: null, folder: 'unknown', syncedAt: 0, quota: null, pc: null, pcDrive: false, cleaning: 0, sending: null, tidy: null });
@@ -473,7 +474,7 @@ function create(opts) {
   /* --- медіа: превʼю з кешем (LRU). opt.noCache — великий файл (оригінал фото, відео): не кладемо в кеш, щоб він не витіснив превʼю;
      opt.onProgress(отримано, усього) — для відсотків під час завантаження --- */
   const idOf = new Map();  // шлях → номер файлу (2.18.0): номер відомий — беремо файл одним запитом, без пошуку за назвою
-  const learn = m => { for (const [z, p] of [['v', m.view], ['t', m.thumb], ['f', m.full], ['f', m.transit]]) if (p && m.ids && m.ids[z]) idOf.set(p, m.ids[z]); };
+  const learn = m => { for (const [z, p] of [['v', m.view], ['t', m.thumb], ['l', m.lite], ['f', m.full], ['f', m.transit]]) if (p && m.ids && m.ids[z]) idOf.set(p, m.ids[z]); };
   async function getMedia(path, opt) {
     opt = opt || {};
     const c = opt.noCache ? null : await tx('blobs', 'readonly', s => s.get(path));
@@ -612,7 +613,7 @@ function create(opts) {
       updated_at: p.updated_at, sentAt: x.sentAt || 0, hasOriginalOnDesktop: false, cloudPreviewOnly: false, pending: x.state,
       media: (x.files || []).map(f => [f, sent(f.mid)]).map(([f, m]) => (learn(m), { id: f.mid, name: f.name, kind: f.kind, size: f.size, title: f.title || '', blob: cleanBlob(f),
         // (2.18.0) чіткі копії, які поклав у Drive той, хто надсилав, форма фото й довжина голосового
-        thumb: m.thumb || null, view: m.view || null, full: null, ...(m.w && m.h ? { w: m.w, h: m.h } : {}), ...(m.duration ? { duration: m.duration } : {}),
+        thumb: m.thumb || null, view: m.view || null, full: null, ...(m.lite ? { lite: m.lite } : {}), ...(m.w && m.h ? { w: m.w, h: m.h } : {}), ...(m.duration ? { duration: m.duration } : {}),
         // копії в телефоні вже немає (або в телефоні лише зменшена копія фото), а сам файл лежить у Google Drive (transit/):
         // звідти його й відкриваємо, поки ПК не обробив запис
         transit: (!f.blob || f.small) && f.done && f.transitName ? 'transit/' + f.transitName : null,
@@ -668,9 +669,10 @@ function create(opts) {
         // (2.18.0) чіткі копії, тип і форма файлу, довжина голосового, номери файлів у Drive
         if (KINDS.indexOf(m.kind) > 1) x.kind = m.kind;
         if (okPath(m.view)) { x.view = m.view; if (okPath(m.thumb)) x.thumb = m.thumb; }
+        if (okPath(m.lite)) x.lite = m.lite;  // легка копія довгого відео (2.19.0)
         if (okNum(m.w, 1e5) && okNum(m.h, 1e5)) { x.w = m.w; x.h = m.h; }
         if (okNum(m.duration, 1e5)) x.duration = m.duration;
-        for (const z of ['v', 't', 'f']) if (m.ids && typeof m.ids[z] === 'string' && /^[\w-]{3,120}$/.test(m.ids[z])) (x.ids = x.ids || {})[z] = m.ids[z];
+        for (const z of ['v', 't', 'l', 'f']) if (m.ids && typeof m.ids[z] === 'string' && /^[\w-]{3,120}$/.test(m.ids[z])) (x.ids = x.ids || {})[z] = m.ids[z];
         return x;
       });
     }
@@ -1351,19 +1353,27 @@ function create(opts) {
   let flushing = null;
   const idIn = async r => { try { const j = await r.json(); return j && typeof j.id === 'string' ? j.id : ''; } catch (e) { return ''; } };
   const dropped = new Set();  // записи, які людина прибрала з черги, поки цей застосунок відкритий (2.13.1)
-  // запис прибрали посеред відправки: файли, які вже встигли лягти в transit/, нікому не потрібні
+  /* Запис прибрали з черги, коли частина його файлів уже лежала в Google Drive: вони нікому не потрібні, тож видаляємо. Якщо ж запис насправді дійшов
+     (загубилася лише відповідь), нічого не чіпаємо: він або ще чекає в inbox/, або вже стоїть на своєму дні. Копії шукаємо в папці дня за номером
+     файлу. Немає зв’язку — пам’ятаємо в kv 'up' (gone) і приберемо наступного разу (2.19.0) */
   async function forget(x) {
-    await setUp(x.opid, null).catch(() => {});
+    const mids = x.files.map(f => f.mid), [y, m, d] = x.op.date.split('-'), bye = f => gfetch(`${API}/files/${f.id}`, { method: 'DELETE' }).catch(e => { if (e.code !== 'notfound') throw e; });
     try {
-      if (await findFile(`inbox/${x.opid}.json`)) return;  // цей запис уже надсилали раніше (повтор): його файли чекають на ПК
-      const media = (x.op.media || []).flatMap(m => [m.view, m.thumb]).filter(Boolean);
-      for (const p of x.files.filter(f => f.done).map(f => 'transit/' + f.transitName).concat(media)) { const old = await findFile(p); if (old) await gfetch(`${API}/files/${old.id}`, { method: 'DELETE' }); }
-    } catch (e) {}
+      if (x.files.length && !(await findFile(`inbox/${x.opid}.json`))) {
+        const day = selfKept() ? await readJson(`days/${y}/${x.op.date}.json`, { force: true }) : {}; if (day.stale) throw day.error;
+        if (!((day.data && day.data.entries) || []).some(e => e.id === x.op.id)) {
+          for (const f of x.files) { const t = f.transitName && await findFile('transit/' + f.transitName); if (t) await bye(t); }
+          const dir = selfKept() ? await dirId(['media', y, m, d], false) : null; if (dir) for (const f of await list(dir)) if (mids.some(id => f.name.startsWith(id + '.'))) await bye(f);
+        }
+      }
+    } catch (e) { if (['offline', 'auth', 'rate'].includes(e.code)) return; }
+    await setUp(x.opid, null).catch(() => {});
   }
+  const leftovers = async () => { for (const u of Object.values((await kvGet('up').catch(() => null)) || {})) if (u.gone) await forget(u.gone); };
   function flush() {
     if (flushing) return flushing;
     flushing = (async () => {
-      await keep();
+      await keep(); if (sessionStatus() === 'ok') await leftovers();
       while (sessionStatus() === 'ok') {
         const q = (await allOps()).filter(x => x.state === 'queued');
         if (!q.length) break;
@@ -1377,6 +1387,7 @@ function create(opts) {
             if (dropped.has(x.opid)) throw new CloudError('dropped', 'Запис прибрано з черги.');
             if (total) set({ sending: { opid: x.opid, id: x.op.id, sent: Math.min(total, x.files.reduce((s, f) => s + (f.done ? f.size || 0 : 0), n || 0)), total } });
           };
+          const lites = selfKept() ? liteRound(x, v => { if (st.sending && st.sending.opid === x.opid) set({ sending: Object.assign({}, st.sending, { lite: v }) }); }) : null;
           try {
             for (const f of x.files) if (!f.done) { step(); await cleanQueued(x, f); }
             // (2.18.0) чіткі копії робимо й надсилаємо одночасно з оригіналами: так запис із ними йде майже так само швидко, як без них
@@ -1385,14 +1396,17 @@ function create(opts) {
                 step(); f.id = await idIn(await upload(['transit'], f.transitName, cleanBlob(f), f.mime || 'application/octet-stream', f, () => saveUp(x), null, step));
                 f.done = true; f.uploadUrl = null; await saveUp(x);
               }
-            }, both = await Promise.allSettled([originals(), selfKept() ? addCopies(x) : null, x.files.length ? dirId(['inbox'], true) : null]), no = both.find(r => r.status === 'rejected');
+              step();
+            }, sent = originals(); if (lites) sent.then(lites.last, lites.stop);
+            const both = await Promise.allSettled([sent, lites ? addCopies(x).then(lites.run) : null, x.files.length ? dirId(['inbox'], true) : null]), no = both.find(r => r.status === 'rejected');
             if (no) throw no.reason; if (selfKept()) fileIds(x); step(); await addPreviews(x).catch(() => {}); step();
             await upload(['inbox'], x.opid + '.json', new Blob([JSON.stringify(x.op)], { type: 'application/json' }), 'application/json');
             x.state = 'sent'; x.sentAt = o.now(); x.error = ''; x.files.forEach(f => { if (f.kind !== 'image') { f.blob = null; f.parts = null; } else if (f.view) { f.blob = f.view; f.small = true; f.parts = null; } f.view = f.cover = null; });
+            dropLites(x.opid);
             if (!dropped.has(x.opid)) await putOp(x);
             await setUp(x.opid, null);
           } catch (e) {
-            if (e.code === 'dropped') { await forget(x); continue; }
+            if (e.code === 'dropped') { dropLites(x.opid); await forget(x); continue; }
             if (['offline', 'rate', 'auth'].includes(e.code)) {
               x.state = 'queued'; x.error = e.message; await saveUp(x); setErr(e); stop = true; break;
             }
@@ -1402,7 +1416,7 @@ function create(opts) {
               continue;
             }
             x.tries = (x.tries || 0) + 1; x.error = e.message; x.state = x.tries >= 5 ? 'failed' : 'queued'; await saveUp(x);
-          } finally { if (st.sending) set({ sending: null }); }
+          } finally { if (lites) lites.stop(); if (st.sending) set({ sending: null }); }
         }
         await countOps();
         if (stop) break;
@@ -1500,6 +1514,58 @@ function create(opts) {
       for (const i of [0, 1]) await keepBlob(base + names[i], put[i]).catch(() => {});
       if (f.kind === 'image') f.view = c.view; if (dropped.has(x.opid)) return;
     }
+  }
+  /* --- легкі копії довгих відео (2.19.0) --- те саме, що програма на ПК робить із відео понад 20 МБ (make_lite_file у cloudsync.py): до 1280 точок,
+     до 30 кадрів. Таке відео відкривається швидко на будь-якому пристрої, а оригінал лежить поруч. Копію робить сам телефон (lite-video.js),
+     поки оригінал іде в Google Drive. Оригінал важливіший: не вийшло або триває задовго — запис іде без копії, як раніше.
+     Робота належить файлу, а не спробі відправки: зник зв’язок — копія робиться далі, і наступна спроба візьме вже готову.
+     kv 'ltry' — скільки разів починали й не закінчили, для кожного файлу. Пишемо до початку: якщо iPhone двічі закрив застосунок посеред роботи,
+     втретє не беремося, інакше він закривався б щоразу. 0 — копію вже робили, і вона могла лягти в Google Drive. lite — номер копії, яка точно там */
+  const LITE_MIN = 20e6, LITE_TRIES = 2;
+  const makeLite = 'makeLite' in o ? o.makeLite : (root.LiteVideo && root.LiteVideo.copy) || null;
+  const liteJobs = new Map();  // номер файлу → { opid, ctl, made: обіцянка копії, p: 0…1, tell, up: адреса завантаження }
+  const liteTry = (mid, n) => tx('kv', 'readwrite', s => { const rq = s.get('ltry'); rq.onsuccess = () => s.put(Object.assign({}, rq.result, { [mid]: n }), 'ltry'); return rq; });
+  const dropLites = opid => { for (const [mid, j] of liteJobs) if (!opid || j.opid === opid) { liteJobs.delete(mid); j.ctl.abort(); } };
+  function liteJob(x, f) {
+    let j = liteJobs.get(f.mid);
+    if (!j) {
+      j = { opid: x.opid, ctl: new AbortController(), p: 0, tell: null, up: {} }; liteJobs.set(f.mid, j);
+      j.made = makeLite(f.blob, { signal: j.ctl.signal, onProgress: p => { j.p = p; if (j.tell) j.tell(); } }).catch(() => null)
+        .then(async c => { if (!j.ctl.signal.aborted) await liteTry(f.mid, c ? 0 : LITE_TRIES).catch(() => {}); return c; });  // не вийшла чи не потрібна: удруге не пробуємо
+    }
+    return j;
+  }
+  /* Одна спроба відправки. run() — зробити копії й покласти в Google Drive. last() — оригінали вже там: на саму роботу чекаємо ще щонайбільше
+     liteWait (рахуємо свої кроки, а не час: заблокований телефон стоїть, і робота теж). stop() — більше не чекаємо. show(частка) — скільки
+     зроблено; кажемо це екрану, лише коли все інше вже надіслано */
+  function liteRound(x, show) {
+    const OVER = {}; let end = null, timer = 0, alone = false; const over = new Promise(r => { end = r; }), stop = () => { clearInterval(timer); end(OVER); };
+    const run = async () => {
+      if (x.op.op !== 'add' || !makeLite) return;
+      const dir = ['media'].concat(x.op.date.split('-'));
+      for (const f of x.files) {
+        const m = (x.op.media || []).find(z => z.id === f.mid), name = f.mid + '.lite.mp4', put = () => Object.assign(m, { lite: dir.concat(name).join('/'), ids: Object.assign({}, m.ids, f.lite.length > 2 ? { l: f.lite } : {}) });
+        if (!m || f.kind !== 'video' || !f.blob || f.blob.size <= LITE_MIN) continue;
+        if (f.lite) { put(); continue; }  // минулої спроби копія вже лягла в Google Drive
+        let j = null, up = 0;
+        try {
+          if (!liteJobs.has(f.mid)) {
+            // минулого разу копія могла лягти в Google Drive, а відповідь загубилася: тоді беремо її й удруге не робимо
+            const n = ((await kvGet('ltry')) || {})[f.mid], old = n != null ? await findFile(dir.concat(name).join('/')) : null; if (old) { f.lite = old.id; put(); await saveUp(x); continue; }
+            if (n >= LITE_TRIES) continue;
+            await liteTry(f.mid, (n || 0) + 1);
+          }
+          j = liteJob(x, f); j.tell = () => { if (alone) show(Math.min(1, j.p * 0.8 + up * 0.2)); }; j.tell();
+          const c = await Promise.race([j.made, over]); if (c === OVER || j.ctl.signal.aborted) return;
+          if (!c) { liteJobs.delete(f.mid); continue; }
+          // почали класти в Google Drive — дочікуємося кінця, інакше там лишився б файл, про який не знає жоден запис
+          const r = await upload(dir, name, c.blob, 'video/mp4', j.up, null, null, n => { if (dropped.has(x.opid)) throw new CloudError('dropped'); up = n / c.blob.size; j.tell(); });
+          f.lite = (await idIn(r)) || '-'; put(); await saveUp(x); liteJobs.delete(f.mid);
+        } catch (e) { if (['offline', 'auth', 'rate', 'dropped'].includes(e.code)) throw e; }  // не вмістилася чи Google не прийняв: запис піде без неї
+        finally { if (j) j.tell = null; }
+      }
+    };
+    return { run, stop, last: () => { alone = true; for (const j of liteJobs.values()) if (j.opid === x.opid && j.tell) j.tell(); let left = o.liteWait; timer = setInterval(() => { if ((left -= 1000) <= 0) stop(); }, Math.min(1000, left)); } };
   }
   // що зменшувати: фото, вже надіслане в transit/, більше 300 КБ, ще не зменшене і не спробуване; GIF не чіпаємо (там анімація)
   const slimOk = f => f.kind === 'image' && f.done && f.blob && !f.small && !f.slimTried && f.blob.size > SLIM_MIN && !/gif/i.test(f.mime || f.blob.type || '');
@@ -1681,7 +1747,12 @@ function create(opts) {
     if (!x) return;
     await again(x); await countOps(); return flush();
   }
-  async function dropOp(id) { dropped.add(id); await delOp(id); await setUp(id, null); await countOps(); }
+  async function dropOp(id) {
+    dropped.add(id); dropLites(id); const x = (await allOps()).find(z => z.opid === id), tries = (await kvGet('ltry').catch(() => null)) || {};
+    const began = x && !x.sentAt && x.op.op === 'add' && (x.files || []).some(f => f.done || f.uploadUrl || tries[f.mid] != null);
+    await delOp(id); await setUp(id, began ? { gone: { opid: id, op: { id: x.op.id, date: x.op.date }, files: x.files.map(f => ({ mid: f.mid, transitName: f.transitName })) } } : null);
+    await countOps(); if (began) flush().catch(() => {});
+  }
 
   async function init() {
     try { dirs = (await kvGet('dirs')) || {}; } catch (e) {}
@@ -1689,7 +1760,8 @@ function create(opts) {
     set({ status: sessionStatus(), email: sess.email || '', renewing: sessionStatus() === 'expired' && canFrame() });
     const ops = await allOps().catch(() => []), ids = new Set(ops.filter(x => !x.sentAt).map(x => x.opid));
     for (const x of ops) if (x.state === 'sending') { x.state = 'queued'; await saveUp(x).catch(() => {}); }  // застосунок закрили посеред відправки: продовжимо
-    for (const id of Object.keys((await kvGet('up').catch(() => null)) || {})) if (!ids.has(id)) await setUp(id, null).catch(() => {});
+    for (const [id, u] of Object.entries((await kvGet('up').catch(() => null)) || {})) if (!ids.has(id) && !u.gone) await setUp(id, null).catch(() => {});
+    const tries = await kvGet('ltry').catch(() => null); if (tries) await kvSet('ltry', Object.fromEntries(Object.entries(tries).filter(([mid]) => ops.some(x => !x.sentAt && (x.files || []).some(f => f.mid === mid))))).catch(() => {});
     await countOps().catch(() => {});
     if (knownClient()) loadGis().catch(() => {});  // вхід у вікні має стартувати прямо з натискання, тож скрипт Google вантажимо заздалегідь
     if (st.status === 'ok') afterAuth().catch(() => {});

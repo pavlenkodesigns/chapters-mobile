@@ -65,7 +65,7 @@ function mount(a) {
     }
     a.gate.textContent = '';
     a.gate.append(h('div', { class: app ? 'hello-box hello-in' : 'hello-box' },
-      h('img', { class: 'hello-logo', src: 'icons/icon-192.png?v=75', width: '84', height: '84', alt: '' }),
+      h('img', { class: 'hello-logo', src: 'icons/icon-192.png?v=76', width: '84', height: '84', alt: '' }),
       h('h2', { text: 'Rozdily' }),
       h('p', { class: 'hello-tag', text: 'Твоє життя, розділ за розділом' }),
       h('ul', { class: 'hello-why' }, WHY.map(([p, t, d]) => h('li', {}, ic(p), h('div', {}, h('b', { text: t }), h('small', { text: d }))))),
@@ -94,10 +94,11 @@ function mount(a) {
     // великі файли йдуть хвилинами: показуємо, скільки вже в Google Drive (2.13.1). На iPhone у фоні відправка стає на паузу
     const q = s.sending && s.sending.total > 4e6 ? s.sending : null;
     if (q) {
-      const p = Math.floor(q.sent / q.total * 100);
-      b.append(h('div', { class: 'bmsg bsend' }, h('span', { text: `Надсилаю в Google Drive: ${p}%` }), h('span', { class: 'bnum', text: `${mb(q.sent)} з ${mb(q.total)} МБ` }),
-        h('progress', { class: 'bprog', max: '100', value: String(p), 'aria-label': 'Надіслано' }),
-        h('span', { class: 'bhint', text: 'Не закривай і не згортай Rozdily, поки не буде 100%.' + (s.pending > 1 ? ` У\u00a0черзі\u00a0ще:\u00a0${s.pending - 1}.` : '') })));
+      // файли вже в Google Drive, а легка копія довгого відео ще робиться (2.19.0)
+      const lite = q.lite != null, p = Math.floor((lite ? q.lite : q.sent / q.total) * 100), more = s.pending > 1 ? ` У\u00a0черзі\u00a0ще:\u00a0${s.pending - 1}.` : '';
+      b.append(h('div', { class: 'bmsg bsend' }, h('span', { text: lite ? `Готую легку копію відео: ${p}%` : `Надсилаю в Google Drive: ${p}%` }), h('span', { class: 'bnum', text: lite ? '' : `${mb(q.sent)} з ${mb(q.total)} МБ` }),
+        h('progress', { class: 'bprog', max: '100', value: String(p), 'aria-label': lite ? 'Готово' : 'Надіслано' }),
+        h('span', { class: 'bhint', text: (lite ? 'Саме відео вже в Google Drive. З легкою копією воно відкриватиметься швидко, тож ще трохи не згортай Rozdily.' : 'Не закривай і не згортай Rozdily, поки не буде 100%.') + more })));
     } else if (s.pending) b.append(h('div', { class: 'bmsg' }, h('span', { text: `У черзі: ${s.pending}` }), s.online && s.status === 'ok' ? h('button', { class: 'link', type: 'button', text: 'Надіслати зараз', onclick: () => cloud.flush() }) : null));
     if (s.failed) b.append(h('div', { class: 'bmsg', role: 'alert' }, h('span', { text: `Не вдалося надіслати: ${s.failed}` }), h('button', { class: 'link', type: 'button', text: 'Повторити', onclick: () => cloud.retryFailed() })));
   }

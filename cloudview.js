@@ -123,12 +123,13 @@ function mount(a) {
 
   const keep = u => { urls.push(u); return u; };
   // великий файл іде хвилинами: біля запису видно, скільки вже в Google Drive (2.13.1). Картку заради цифри не перемальовуємо: у ній може грати відео
-  const sentPct = (pending, id) => {
+  // Файли вже там, а легка копія довгого відео ще робиться — «майже готово»: 100%, які довго стоять, виглядали б так, ніби щось застрягло (2.19.0)
+  const sentText = (text, pending, id) => {
     const q = pending === 'sending' && cloud.state ? cloud.state().sending : null;
-    return q && q.id === id && q.total > 4e6 ? ` ${Math.floor(q.sent / q.total * 100)}%` : '';
+    return !q || q.id !== id || q.total <= 4e6 ? text : q.lite != null ? text.replace('надсилається', 'майже готово') : `${text} ${Math.floor(q.sent / q.total * 100)}%`;
   };
   if (cloud.onChange) cloud.onChange(() => document.querySelectorAll('.cmeta[data-snd]').forEach(el => {
-    const t = el.getAttribute('data-txt') + sentPct('sending', el.getAttribute('data-snd')); if (el.textContent !== t) el.textContent = t;
+    const t = sentText(el.getAttribute('data-txt'), 'sending', el.getAttribute('data-snd')); if (el.textContent !== t) el.textContent = t;
   }));
   const closeAllMenus = except => {
     document.querySelectorAll('.more-menu').forEach(m => { if (m !== except) m.hidden = true; });
@@ -805,7 +806,7 @@ function mount(a) {
       }
     }, dotsSvg);
     const topRow = h('div', { class: 'cen-top' },
-      h('div', { class: 'cmeta', text: meta + sentPct(e.pending, e.id), 'data-snd': e.pending === 'sending' ? e.id : null, 'data-txt': e.pending === 'sending' ? meta : null }),
+      h('div', { class: 'cmeta', text: sentText(meta, e.pending, e.id), 'data-snd': e.pending === 'sending' ? e.id : null, 'data-txt': e.pending === 'sending' ? meta : null }),
       h('div', { class: 'more-wrap' }, moreBtn, menu)
     );
     el.append(topRow, body, act);
@@ -1330,7 +1331,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '75';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '76';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
@@ -1564,7 +1565,7 @@ function mount(a) {
           } else if (m.kind === 'video') {
             // (2.10.3) розмір дізнаємося ще до завантаження: що однаково не вміститься у файл, не качаємо (раніше довге відео
             // качалося цілим і випадало з файлу навіть без обкладинки). Коли оригінали в Google Drive, повних версій глав
-            // комп’ютер не збирає — тоді замість завеликого оригіналу кладемо легку версію, якщо вона вміщується
+            // комп’ютер не збирає — тоді замість завеликого оригіналу кладемо легку версію, якщо вона вміщується. Те саме там, де програми на ПК немає (2.19.0)
             // Обкладинка замість відео підписана так само, як і раніше (pcVideoNote): «оригінал на ПК» або «завелике для цього файлу»
             const room = Math.max(0, Math.min(MAX_EMBED_SINGLE, MAX_EMBED_TOTAL - totalBytes));
             const vidOf = async p => {
@@ -1577,7 +1578,7 @@ function mount(a) {
             };
             const vp = m.full || (m.view && /\.(mp4|mov|webm|m4v|ogv)(\?|$)/i.test(m.view) ? m.view : '');
             if (vp) blob = await vidOf(vp);
-            if (!blob && m.lite && pcDrive()) blob = await vidOf(m.lite);
+            if (!blob && m.lite && (pcDrive() || !hasPc())) blob = await vidOf(m.lite);
             else if (!blob && !vp && m.transit && e && !(m.size > MAX_EMBED_SINGLE) && !(totalBytes + (m.size || 0) > MAX_EMBED_TOTAL)) {
               // відео з телефона, яке ПК ще не обробив: оригінал лежить у Google Drive. Завеликі не качаємо — однаково не вмістяться
               blob = videoTyped(await transitMedia(m, e, vidPick, { noCache: true }).catch(() => null), m.name);
@@ -2945,7 +2946,7 @@ function mount(a) {
   const signedOut = () => { const c = cloud.state ? cloud.state() : {}; return c.status === 'signed_out' || (c.status === 'signing_in' && !(cloud.hasSession && cloud.hasSession())); };
   if (window.CSWide) W = window.CSWide.mount({
     cloud, app: a.app, onTimeline: a.onTimeline, isoDay, pad, CH_MONTHS, CH_MONTHS_N, CH_WEEKDAYS, CH_THEMES, CH_V, chPlural, fmtSec, isDeletedLocal, markDeletedLocal, hasPc, pcDrive,
-    isPoster, posterBlob, isVidPath, isVisual, isCircleMedia, textOf, lookOf, sentPct, mediaEl, voicePlayerEl, transitMedia, readTlSnap, saveTlSnap, startBlock,
+    isPoster, posterBlob, isVidPath, isVisual, isCircleMedia, textOf, lookOf, sentText, mediaEl, voicePlayerEl, transitMedia, readTlSnap, saveTlSnap, startBlock,
     chapterBodyHtml, chViewMedia, chViewLoader, chWhole, coverOf, coverBlob, chRange, chNormStyle, chFocusPair, chPcOnlyVideos, chOrigText, entryKey, mediaKey, draftOf, shareSheet, askDeleteChapter, drawChapters, signedOut,
     newChapter: () => editOrCreateChapter(null),
     hush: () => pauseOtherVideos(null), playing: () => voices.size > 0 || [...document.querySelectorAll('video,audio')].some(v => !v.paused),

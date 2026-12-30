@@ -162,7 +162,7 @@ function mount(K) {
     else if (s.status === 'expired' && !s.renewing) { cls = 'warn'; head = 'Google просить увійти'; small = 'Щоб бачити й надсилати нове'; act = ['Увійти', () => cloud.resume()]; }
     else if (s.online === false) { cls = 'off'; head = 'Немає інтернету'; small = n ? 'Записи надішлються самі' : 'Видно збережене раніше'; }
     else if (s.failed) { cls = 'warn'; head = 'Не надіслано: ' + s.failed; small = 'Запис чекає в цьому браузері'; act = ['Повторити', () => cloud.retryFailed()]; }
-    else if (n) { cls = 'busy'; p = q && q.total ? Math.floor(q.sent / q.total * 100) : 0; head = q && q.total > 1e6 ? `Надсилаю ${p}%` : 'Надсилаю'; small = n > 1 ? `Лишилося: ${n}. Не закривай вкладку` : 'Не закривай вкладку'; }
+    else if (n) { cls = 'busy'; const lite = q && q.lite != null; p = q && q.total ? Math.floor((lite ? q.lite : q.sent / q.total) * 100) : 0; head = lite ? `Готую легку копію ${p}%` : q && q.total > 1e6 ? `Надсилаю ${p}%` : 'Надсилаю'; small = n > 1 ? `Лишилося: ${n}. Не закривай вкладку` : 'Не закривай вкладку'; }
     else if (s.tidy && s.tidy.m > 3) { cls = 'busy'; p = Math.floor(s.tidy.n / s.tidy.m * 100); head = 'Впорядковую архів'; small = `${s.tidy.n} з ${s.tidy.m}`; }  // програми на ПК немає: по днях розкладає сам застосунок (2.18.0)
     root.classList.toggle('w-warn', cls === 'warn'); unfold.title = cls === 'warn' ? head : 'Показати панель'; arch.hidden = !!(K.signedOut && K.signedOut());
     const key = [cls, head, small, act && act[0]].join('|');
@@ -288,7 +288,7 @@ function mount(K) {
   const para = e => { const t = words(e), p = t ? say(el('p', 'w-word'), t) : null; if (p) p._raw = true; return p; };
   // час і те, чи запис уже надісланий
   const WAY = { queued: 'очікує відправки', sending: 'надсилається', failed: 'не надіслано' };
-  const stampText = e => [e.time ? e.time.slice(0, 5) : '', e.pending === 'sent' ? (K.hasPc() ? 'надіслано, чекає на ПК' : '') : WAY[e.pending] ? WAY[e.pending] + K.sentPct(e.pending, e.id) : ''].filter(Boolean).join(' · ');
+  const stampText = e => [e.time ? e.time.slice(0, 5) : '', e.pending === 'sent' ? (K.hasPc() ? 'надіслано, чекає на ПК' : '') : WAY[e.pending] ? K.sentText(WAY[e.pending], e.pending, e.id) : ''].filter(Boolean).join(' · ');
   function restamp(n) { const e = entry(n.dataset.i); if (!e) return; const t = stampText(e); if (n.textContent !== t) n.textContent = t; n.classList.toggle('say', !!WAY[e.pending]); n.toggleAttribute('data-p', !!e.pending); }
   const stamp = e => { const n = el('span', 'w-time', stampText(e)); n.dataset.i = e.id; n.classList.toggle('say', !!WAY[e.pending]); n.toggleAttribute('data-p', !!e.pending); return n; };
   const lk = () => { const n = el('span', 'w-lk', ic('lock')); n.title = 'Не потрапляє до розділів'; return n; };

@@ -1,6 +1,6 @@
 'use strict';
 /* Rozdily (мобільний; до 24.12.2026 — Chapters): повноцінний клієнт архіву + надійна черга відправки (Google Drive та Telegram). */
-const VERSION = '2.18.1';
+const VERSION = '2.19.0';
 const CFG = window.CHAPTERS_CONFIG || {};
 const GW = String(CFG.gateway || '').replace(/\/+$/, '');
 const TG_MAX_FILE = 50 * 1024 * 1024;
@@ -948,6 +948,23 @@ $('#lightbox').onclick = e => { if (e.target.id === 'lightbox') closeLightbox();
   lb.addEventListener('touchcancel', endDrag, { passive: true });
 })();
 
+/* ---------- екран не гасне, поки великі файли йдуть у Google Drive (2.19.0) ----------
+   iPhone гасить екран за пів хвилини без дотиків, а тоді відправка стає на паузу й робота над легкою копією відео обривається.
+   Уперше Safari дозволяє тримати екран лише у відповідь на дотик, тому просимо одразу в saveDrive(), до будь-якого await; далі
+   дозволяє й без дотику. Відпускаємо за хвилину після того, як надсилати вже нічого */
+const BIG_SEND = 4e6, lit = { lock: null, timer: 0, at: 0 };  // те саме число, що й для рядка з відсотками (auth.js)
+const bigSend = () => { const q = CLOUD && CLOUD.state().sending; return !!q && q.total > BIG_SEND; };
+function dim() { clearTimeout(lit.timer); lit.timer = 0; const l = lit.lock; lit.lock = null; if (l) l.release().catch(() => {}); }
+async function keepLit() {
+  clearTimeout(lit.timer); lit.timer = setTimeout(() => { if (bigSend()) keepLit(); else dim(); }, 60000);
+  if (lit.lock || document.hidden || !navigator.wakeLock || Date.now() - lit.at < 3000) return;
+  lit.at = Date.now();
+  try {
+    const l = await navigator.wakeLock.request('screen'); if (!lit.timer || lit.lock) { l.release().catch(() => {}); return; }
+    lit.lock = l; l.addEventListener('release', () => { if (lit.lock === l) lit.lock = null; });
+  } catch (e) {}
+}
+
 /* ---------- збереження в чергу ---------- */
 async function filePart(it, caption, date, mode, i) {
   const f = it.file; let blob = f, name = niceName(f, it.kind === 'video' ? 'video' : it.kind === 'audio' ? 'audio' : it.kind === 'image' ? 'photo' : 'file', i), type = f.type || 'application/octet-stream', kind = 'document';
@@ -1007,6 +1024,7 @@ async function saveDrive(text, files) {
     const total = files.reduce((s, it) => s + it.file.size, 0) + new Blob([text]).size;
     if (total > q.available) { toast(`У Google Drive недостатньо місця (потрібно ${sz(total)}, доступно ${sz(q.available)}).`); return; }
   }
+  if (files.reduce((n, it) => n + it.file.size, 0) > BIG_SEND) keepLit();
   $('#send').disabled = true;
   try {
     // обкладинки відео: ті, що ще робляться, чекаємо, але не довше 4 секунд
@@ -1109,8 +1127,8 @@ function tgStatus(e) {
 }
 function driveStatus(x) {
   if (x.state === 'sending') {
-    const q = CLOUD ? CLOUD.state().sending : null, p = q && q.opid === x.opid && q.total > 4e6 ? ` ${Math.floor(q.sent / q.total * 100)}%` : '';  // (2.13.1)
-    return { icon: '↻', text: 'Надсилається…' + p, kind: 'sending' };
+    const q = CLOUD ? CLOUD.state().sending : null, my = q && q.opid === x.opid && q.total > 4e6, lite = my && q.lite != null, p = my ? ` ${Math.floor((lite ? q.lite : q.sent / q.total) * 100)}%` : '';  // (2.13.1, 2.19.0)
+    return { icon: '↻', text: (lite ? 'Готую легку копію відео…' : 'Надсилається…') + p, kind: 'sending' };
   }
   if (x.state === 'failed') return { icon: '⚠️', text: 'Помилка відправки', kind: 'fail' };
   if (x.state === 'queued') {
@@ -1301,7 +1319,7 @@ function drawTip(any) {
   box.hidden = !show;
   if (!show || box.firstChild) return;
   box.append(
-    el('img', { src: 'icons/icon-192.png?v=75', width: '46', height: '46', alt: '' }),
+    el('img', { src: 'icons/icon-192.png?v=76', width: '46', height: '46', alt: '' }),
     el('div', {}, el('b', { text: 'Rozdily завжди під рукою' }), el('p', { text: 'Додай значок на початковий екран, щоб відкривати одним дотиком.' }),
       el('button', { class: 'chip', type: 'button', text: 'Показати як', onclick: addIcon })),
     el('button', { class: 'tip-x', type: 'button', 'aria-label': 'Закрити підказку', text: '✕', onclick: () => { ls.set('lf_tip_icon', 1); drawTip(tipFor); } }));
@@ -1393,6 +1411,7 @@ function initCloud() {
     // змінилась черга або прийшли записи з іншого пристрою (inbox/ у Google Drive, 2.5.0): тихо оновлюємо архів
     if (((prevPending !== -1 && prevPending !== s.pending) || (prevRrev !== -1 && prevRrev !== s.rrev)) && cloudViewRef) (cloudViewRef.syncQuiet ? cloudViewRef.syncQuiet() : cloudViewRef.refresh());
     prevPending = s.pending; prevRrev = s.rrev || 0;
+    if (s.sending && s.sending.total > BIG_SEND) keepLit();
     render();
     if (OPEN && out) OPEN.ready();  // екран входу вже на місці: анімація відкриття може приземлятися
   };
