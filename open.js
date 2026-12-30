@@ -3,7 +3,8 @@
    Це лише анімація завантаження: на самій сторінці нічого не змінюється, відкривається те саме, що й без неї.
    Файл працює двічі. На сторінці: заставка, дата, верхнє фото, шапка й меню (їх рухає сам браузер). В окремому потоці (Worker):
    тунель із фото, який малює відеокарта. Тому завантаження застосунку політ не смикає.
-   Старий телефон (iPhone до iOS 17), «Зменшення руху» в налаштуваннях телефона або будь-яка помилка — сторінка просто проявляється. */
+   Старий телефон (iPhone до iOS 17), «Зменшення руху» в налаштуваннях телефона або будь-яка помилка — сторінка просто проявляється.
+   З 2.21.0 той самий політ відкриває і розділ за посиланням (c.html): функція link нижче. */
 (function () {
 'use strict';
 const LEN = 600, DEEP = 8, N = 91;          // тривалість польоту, мс; довжина тунелю; скільки днів пролітає
@@ -17,6 +18,8 @@ const PATH = (() => { const v = u => (.25 + .75 * smooth(clamp(u / .16))) * (u <
 const path = u => { u = clamp(u) * 240; const i = Math.min(u | 0, 239); return lerp(PATH[i], PATH[i + 1], u - i); };
 // де стоїть кожен день: останній тиждень просторіший, щоб його дні було видно окремо
 const STEP = (() => { const a = [0]; for (let j = 1; j < N; j++) { const r = N - j; a.push(a[j - 1] + (r < 8 ? 3.2 - r * .3 : 1)); } return a.map(x => x / a[N - 1]); })();
+// котрий за рахунком день саме пролітає
+const dayAt = p => { const c = p * DEEP / (DEEP - .85); if (c >= 1) return p * DEEP > DEEP - .5 ? N : N - 1; let i = 0; while (i < N - 1 && STEP[i + 1] <= c) i++; return i; };
 // куди дивиться камера: від середини екрана до місця верхнього фото
 const eye = (u, p) => { const k = smooth(seg(u, .04, .7)); return [lerp(p.W / 2, p.X, k), lerp(p.H / 2, p.Y, k)]; };
 /* Продовження входу (2.17.0, googleDriveProvider.js, frameToken): у невидиму рамку Google повернув новий ключ. Віддаємо його сторінці,
@@ -25,12 +28,12 @@ function handed() {
   if (window.parent === window || !/[#&]state=/.test(location.hash)) return false;
   window.parent.postMessage({ gd: location.hash.slice(1) }, location.origin); window.stop(); return true;
 }
-if (typeof document === 'undefined') worker(); else if (!handed()) page();
+if (typeof document === 'undefined') worker(); else if (document.documentElement.dataset.fly === 'link') link(); else if (!handed()) page();
 
 /* ================= окремий потік: тунель і лист зі своїх фото ================= */
 function worker() {
   const SPOT = Array.from({ length: N }, (_, j) => { const an = j * TILT + 1.1, r = .7 + .3 * ((j * 7919 % 97) / 97); return [Math.cos(an) * r * .95, Math.sin(an) * r * 1.2]; });
-  let gl = null, cv = null, loc = {}, data = null, run = null, frames = 0, slow = 0, prev = 0;
+  let gl = null, cv = null, loc = {}, data = null, run = null, frames = 0, slow = 0, prev = 0, give = null;
 
   // --- сховище: один запис «days» — лист фото й список, з якого дня яке. Окрема база, щоб не чіпати базу застосунку
   const base = () => new Promise((res, rej) => { const r = indexedDB.open('rozdily-fly', 1); r.onupgradeneeded = () => r.result.createObjectStore('s'); r.onsuccess = () => res(r.result); r.onerror = r.onblocked = () => rej(r.error || new Error('idb')); });
@@ -100,7 +103,7 @@ void main() {
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
   }
   async function prepare(m) {
-    const pics = sheet(m); pics.catch(() => {});  // лист читаємо, поки відеокарта готує програму
+    const pics = m.later ? new Promise(r => { give = r; }) : sheet(m); pics.catch(() => {});  // лист читаємо, поки відеокарта готує програму; розділ за посиланням (later) передає свій пізніше
     cv = m.cv; cv.width = Math.round(m.p.W * m.p.D); cv.height = Math.round(m.p.C * m.p.D);
     gl = cv.getContext('webgl2', { alpha: true, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' }); if (!gl) throw new Error('no webgl2');
     cv.addEventListener('webglcontextlost', () => { if (!gl) return; gl = run = null; self.postMessage({ fail: 'context lost' }); });  // gl = null — самі відпустили відеокарту після польоту
@@ -148,12 +151,135 @@ void main() {
     const m = e.data;
     try {
       if (m.cv) await prepare(m);
+      else if (m.sheet) give({ img: m.sheet, tiles: Array.from({ length: m.n }, (_, i) => ({ i })) });
       else if (m.go) { run = { t: 0, at: here(m.go), rate: 1, p: m.p }; frames = slow = prev = 0; requestAnimationFrame(step); }
       else if (m.skip) { if (run) { const n = here(m.skip); run.t += (n - run.at) * run.rate; run.at = n; run.rate = m.rate; } }
       else if (m.free) { run = null; if (gl) { const x = gl.getExtension('WEBGL_lose_context'), g = gl; gl = null; if (x && g) x.loseContext(); } }
       else if (m.job) self.postMessage({ id: m.id, res: await JOBS[m.job](m) });
     } catch (x) { self.postMessage(m.job ? { id: m.id, err: String(x && x.message || x) } : { fail: String(x && x.message || x).slice(0, 200) }); }
   };
+}
+
+/* ================= розділ за посиланням (2.21.0) =================
+   Сторінка c.html. Поки розділ завантажується, видно ту саму заставку з буквою R. Далі повз пролітають маленькі знімки самого розділу,
+   від останнього дня до першого, і обкладинка стає на своє місце. Фото й обкладинку дає link-view.js, на самій сторінці нічого не
+   змінюється. Політ лише там, де він не затримує: мало фото, обкладинка довго йде, старий телефон, «Зменшення руху», сторінку
+   відновлено посередині — розділ просто проявляється */
+function link() {
+  const doc = document, root = doc.documentElement, $ = s => doc.querySelector(s), now = () => performance.now(), ME = doc.currentScript.src;
+  const MON = ['січня', 'лютого', 'березня', 'квітня', 'травня', 'червня', 'липня', 'серпня', 'вересня', 'жовтня', 'листопада', 'грудня'];
+  const FEW = 5, WAIT = 2600;               // скільки різних знімків треба для польоту; скільки щонайбільше чекаємо після вмісту розділу, мс
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches, info = { how: '', why: '' };
+  let state = 'wait', gpu = 'wait', work = null, cv = null, day = null, pic = null, films = [], days = [], T0 = 0, end = 0, timer = 0, hurry = false, rate = 1, skipT = 0, skipAt = 0, shown = -1, landed;
+  const over = new Promise(r => { landed = r; }), can = () => gpu !== 'no' && !hurry && state === 'wait';
+  function no(why) { if (gpu === 'no') return; const was = gpu; gpu = 'no'; info.why = info.why || why; if (state === 'go' && was === 'ok') land(); }
+
+  // розміри — як у польоті на запуску: на телефоні все від ширини екрана, на великому екрані — від висоти вікна
+  const fit = () => {
+    const W = innerWidth, H = Math.max(innerHeight, root.clientHeight), B = W <= 480 ? W : clamp(H * .6, 360, 620), D = Math.min(devicePixelRatio || 1, 2, Math.sqrt(2.4e6 / (W * H)));
+    cv.style.height = '100lvh'; const C = clamp(cv.offsetHeight, H, H + 140); cv.style.width = W + 'px'; cv.style.height = C + 'px'; return { W, H, B, D, C };
+  };
+  // відеокарту готуємо одразу, поки вміст розділу ще в дорозі
+  function raise() {
+    if (!$('#fly-bg')) return no('gone');  // розділ не відкрився: на сторінці вже повідомлення, а не заставка
+    if (calm) return no('calm');
+    if (!(window.Worker && window.OffscreenCanvas && HTMLCanvasElement.prototype.transferControlToOffscreen && Element.prototype.animate)) return no('old');
+    try { const n = performance.getEntriesByType('navigation')[0]; if (n && n.type === 'back_forward') return no('back'); } catch (e) {}
+    if (navigator.connection && navigator.connection.saveData) return no('save');  // людина просила берегти інтернет
+    try {
+      cv = doc.createElement('canvas'); cv.id = 'fly-sky'; cv.className = 'fly'; cv.setAttribute('aria-hidden', 'true'); doc.body.append(cv);
+      work = new Worker(ME); work.onerror = () => no('worker');
+      work.onmessage = e => { const m = e.data; if (m.ready) { if (gpu === 'wait') gpu = 'ok'; } else if (m.end) { info.frames = m.frames; info.slow = m.slow; } else if (m.fail) no(m.fail); };
+      const off = cv.transferControlToOffscreen(); work.postMessage({ cv: off, p: fit(), later: 1 }, [off]);
+    } catch (e) { no('start ' + (e && e.message)); }
+  }
+  // маленькі квадрати — на один лист, лист — відеокарті
+  async function hand(list) {
+    const c = doc.createElement('canvas'), g = c.getContext('2d', { alpha: false }); c.width = COLS * T; c.height = Math.ceil(list.length / COLS) * T; g.imageSmoothingQuality = 'high';
+    list.forEach((im, i) => { const w = im.naturalWidth, h = im.naturalHeight, s = Math.min(w, h); g.drawImage(im, (w - s) / 2, (h - s) * .4, s, s, i % COLS * T, (i / COLS | 0) * T, T, T); });
+    const sheet = await createImageBitmap(c); info.pics = list.length; if (work) work.postMessage({ sheet, n: list.length }, [sheet]);
+  }
+
+  /* --- link-view.js уже склав сторінку під заставкою. cover — обіцянка, що обкладинка відкрилася (або її немає); pics() — обіцянки
+     маленьких знімків за порядком розділу. Повертає обіцянку, що все скінчилося --- */
+  async function show(cover, pics) {
+    const t0 = now(), most = clamp(5200 - t0, 900, WAIT), got = []; let seen = 0, left = 0, n = 0, given = false;  // сторінка й так довго йшла — чекаємо менше
+    cover.then(() => { seen = now(); });
+    if (can()) pics().forEach((p, i) => { left++; p.then(im => { got[i] = im; n++; }, () => {}).then(() => { left--; }); });
+    while (can() && now() - t0 < most && (left || n >= FEW)) {
+      // обкладинка вже є, а кілька знімків ще йдуть: довго на них не чекаємо
+      if (!given && (!left || (seen && n >= FEW && now() > Math.max(seen + 600, t0 + 1500)))) { given = true; hand(got.filter(Boolean)).catch(e => no('sheet ' + (e && e.message))); }
+      if (seen && gpu === 'ok') break;
+      await nap(16);
+    }
+    if (can() && !(seen && gpu === 'ok')) info.why = n < FEW ? 'few' : seen ? 'late' : 'cover';
+    info.wait = Math.round(now() - t0);
+    await Promise.race([new Promise(r => requestAnimationFrame(r)), (async () => { do await nap(800); while (doc.hidden); })()]);  // вкладка у тлі: чекаємо, поки її покажуть
+    if (state !== 'wait') return over;
+    try { if (can() && seen && gpu === 'ok' && scrollY < 5) fly(); else soft(); } catch (e) { info.why = String(e && e.message || e).slice(0, 120); land(); }
+    return over;
+  }
+  function film(el, fn, ms) {
+    if (!el) return; const k = [], n = 30; for (let i = 0; i <= n; i++) k.push(Object.assign({ offset: i / n }, fn(i / n)));
+    const a = el.animate(k, { duration: ms || LEN, fill: 'both', easing: 'linear' }); films.push(a); return a;
+  }
+  function fly() {
+    const p = fit(), U = p.B / 390, hero = $('header.hero'), img = hero && hero.classList.contains('img') ? hero.style.backgroundImage : '', text = hero && hero.querySelector('.in'), aim = (img ? hero : text || doc.body).getBoundingClientRect();
+    p.X = aim.left + aim.width / 2; p.Y = (Math.max(aim.top, 0) + Math.min(aim.bottom, p.H)) / 2;
+    // останні знімки розділу — попереду, перші — біля самої обкладинки; коли їх менше, ніж місць, вони йдуть по колу
+    const P = info.pics, hop = [7, 11, 13, 5, 3, 1].find(x => P % x) || 1; p.slots = Array.from({ length: N }, (_, j) => { const i = N - 1 - j; return i < P ? i : i * hop % P; });
+    days = [...doc.querySelectorAll('section.day[id^="d-"]')].map(s => s.id.slice(2)).filter(s => /^\d{4}-\d\d-\d\d$/.test(s));
+    if (days.length) { day = doc.createElement('div'); day.id = 'fly-day'; day.className = 'fly'; day.setAttribute('aria-hidden', 'true'); day.append(doc.createElement('b'), doc.createElement('span')); day.style.setProperty('--u', U + 'px'); doc.body.append(day); stamp(0); }
+    if (img) {  // точна копія обкладинки летить, а справжня чекає під нею
+      pic = doc.createElement('div'); pic.id = 'fly-pic'; pic.className = 'fly'; const b = doc.createElement('b'); b.style.backgroundImage = img; b.style.backgroundPosition = hero.style.backgroundPosition; b.append(doc.createElement('i')); pic.append(b); hero.prepend(pic);
+      pic.style.transformOrigin = `50% ${(p.Y - aim.top).toFixed(1)}px`;
+    }
+    const wait = $('#fly-wait'); if (wait) wait.remove();
+    state = 'go'; root.classList.add('fly-on'); T0 = now() + 50; end = T0 + LEN; work.postMessage({ go: performance.timeOrigin + T0, p });
+    film($('#fly-r'), u => ({ opacity: 1 - smooth(seg(u, .02, .24)), transform: `scale(${(1 + 7 * seg(u, 0, .28) ** 2).toFixed(4)})` }));
+    if (pic) {
+      film(pic, u => { const [x, y] = eye(u, p); return { opacity: seg(u, .03, .16), transform: `translate(${(x - p.X).toFixed(2)}px,${(y - p.Y).toFixed(2)}px) scale(${(1 / (1 + DEEP * (1 - path(u)))).toFixed(4)})` }; });
+      film(pic.firstChild, u => ({ clipPath: `inset(0px round ${(58 * U * (1 - smooth(seg(u, .42, .97)))).toFixed(1)}px)` })); film(pic.firstChild.firstChild, u => ({ opacity: smooth(seg(u, .7, .95)) }));
+    }
+    film(text, u => { const a = smooth(seg(u, .74, .97)); return { opacity: a, transform: `translateY(${((1 - a) * 16 * U).toFixed(1)}px)` }; });
+    film(day, u => ({ opacity: seg(u, .08, .18) * (1 - smooth(img ? seg(u, .7, .88) : seg(u, .56, .74))), transform: `translateY(${(p.H * .43 - 92 * U).toFixed(1)}px)` }));
+    film($('#fly-bg'), u => ({ opacity: 1 - smooth(seg(u, .5, .92)) }));
+    for (const a of films) a.startTime = T0;
+    info.how = 'fly'; requestAnimationFrame(tick); timer = setTimeout(land, LEN + 300);
+  }
+  // дата біжить від останнього дня розділу до першого
+  function stamp(i) {
+    const k = Math.round((1 - Math.min(1, i / (N - 1))) * (days.length - 1)); if (k === shown) return; shown = k;
+    const d = new Date(days[k] + 'T12:00'), b = day.firstChild, s = day.lastChild, m = MON[d.getMonth()] + (d.getFullYear() !== new Date().getFullYear() ? ' ' + d.getFullYear() : ''); b.textContent = d.getDate(); if (s.textContent !== m) s.textContent = m;
+  }
+  function tick() {
+    if (state !== 'go') return; const n = now(); if (n >= end) return land();
+    if (day) stamp(dayAt(path((skipAt ? skipT + (n - skipAt) * rate : n - T0) / LEN))); requestAnimationFrame(tick);
+  }
+  // дотик чи прокрутка під час польоту одразу його закінчують; дотик до заставки — відкриваємо без польоту
+  function tap() {
+    if (state === 'wait') { hurry = true; info.why = info.why || 'tap'; return; }
+    if (state !== 'go' || info.how !== 'fly' || skipAt || now() - T0 < 60) return; const n = now(), left = end - n; if (left < 140) return;
+    skipT = n - T0; skipAt = n; rate = left / 120; end = n + 120; clearTimeout(timer); timer = setTimeout(land, 300);
+    for (const a of films) try { a.updatePlaybackRate(rate); } catch (x) {}
+    if (work) work.postMessage({ skip: performance.timeOrigin + n, rate });
+  }
+  // без польоту: буква R розчиняється, розділ проявляється
+  function soft() {
+    state = 'go'; info.how = calm ? 'calm' : 'soft'; const wait = $('#fly-wait'), ms = 280; if (wait) wait.remove(); if (cv) cv.remove(); if (doc.hidden || !Element.prototype.animate) return land();
+    film($('#fly-r'), u => Object.assign({ opacity: 1 - smooth(seg(u, 0, .6)) }, calm ? {} : { transform: `scale(${(1 + 1.6 * u * u).toFixed(3)})` }), ms); film($('#fly-bg'), u => ({ opacity: 1 - smooth(seg(u, .15, 1)) }), ms);
+    timer = setTimeout(land, ms);
+  }
+  function land() {
+    if (state === 'over') return; state = 'over'; clearTimeout(timer); removeEventListener('pointerdown', tap, true); removeEventListener('wheel', tap, true);
+    root.classList.remove('fly-on'); films.forEach(a => { try { a.cancel(); } catch (e) {} }); films = [];
+    const mine = pic; pic = day = cv = null; doc.querySelectorAll('body > .fly').forEach(e => e.remove()); if (mine) setTimeout(() => mine.remove(), 200);  // копія ще мить лежить на справжній обкладинці, щоб та встигла намалюватися
+    if (work) { const w = work; work = null; w.postMessage({ free: 1 }); setTimeout(() => w.terminate(), 1000); }
+    landed();
+  }
+  addEventListener('pointerdown', tap, true); addEventListener('wheel', tap, { capture: true, passive: true });
+  window.CSLink = { show, over, quit: land, state: () => ({ state, gpu, info }) };
+  raise();
 }
 
 /* ================= сторінка ================= */
@@ -215,7 +341,6 @@ function page() {
     for (let i = m; i < N; i++) { slots[N - 1 - i] = pool[tiles ? (i * hop) % P : (P - 1 - (i - m) % P)]; days[N - 1 - i] = shift(first, m - 1 - i); }
     return { slots, days: days.concat(top) };
   }
-  const dayAt = p => { const c = p * DEEP / (DEEP - .85); if (c >= 1) return p * DEEP > DEEP - .5 ? N : N - 1; let i = 0; while (i < N - 1 && STEP[i + 1] <= c) i++; return i; };
 
   /* --- на що приземляємось: знак на екрані входу, фото (чи картка) верхнього запису, картка-зразок порожньої «Хронології» --- */
   function find() {

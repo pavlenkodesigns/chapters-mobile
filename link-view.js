@@ -37,6 +37,18 @@ async function askPics() {
   try { const r = await fetch('/pics?f=' + now.map(x => x.code).join('.'), { cache: 'no-store' }); if (r.ok) u = (await r.json()).u || []; } catch (_) {}
   now.forEach((x, i) => x.res(typeof u[i] === 'string' && PHOTO.test(u[i]) ? u[i] : ''));
 }
+/* Маленькі квадратні знімки розділу для прольоту (2.21.0, open.js, link): щонайбільше 39, рівномірно з тих, що вже відомі. Разом з
+   обкладинкою це якраз один запит про адреси. Перемалювати фото з Google сторінка може лише з позначкою crossOrigin */
+async function small(code) {
+  const u = await picAddr(code);
+  if (!u) throw new Error('none');
+  const im = new Image(); im.crossOrigin = 'anonymous'; im.src = u.replace(/=[a-z0-9-]+$/, '=s192-c'); await im.decode();
+  return im;
+}
+function squares(media, cover) {
+  const all = [...new Set(media.map(m => !m ? '' : m.k === 'vid' ? m.p : m.k === 'img' || m.k === 'vthumb' ? m.f : ''))].filter(c => c && c !== cover), n = Math.min(PICS - 1, all.length);
+  return Array.from({ length: n }, (_, i) => small(all[Math.floor(i * all.length / n)]));
+}
 let miss = 0;  // скільки фото поспіль Google не віддав, а через помічника вони відкрилися: після двох питаємо спершу помічника
 async function either(code, fn) {  // fn(адреса) показує фото й каже, чи вийшло
   const via = () => fn(fileUrl(code));
@@ -56,7 +68,7 @@ function msg(title, text, retry) {
   const b = document.createElement('b'); b.textContent = title; box.append(b);
   if (text) { const p = document.createElement('p'); p.textContent = text; box.append(p); }
   if (retry) { const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = 'Спробувати ще раз'; btn.onclick = () => location.reload(); box.append(btn); }
-  document.body.replaceChildren(box);
+  document.body.replaceChildren(box); if (window.CSLink) window.CSLink.quit();  // заставка вже не потрібна
 }
 
 // чому не вийшло взяти файл: 'net' — немає інтернету, 'gone' — файлу немає або доступ до нього закрито, 'busy' — він є, а Google його не віддає
@@ -192,14 +204,17 @@ function loader(media, more) {
     else load(el, 'show').catch(() => {});
   };
   const cov = document.querySelector('header.hero[data-g]');
-  if (cov) load(cov, 'show').catch(() => {});
+  const first = cov ? load(cov, 'show').catch(() => {}) : Promise.resolve();
   const targets = [...new Set([...document.querySelectorAll('[data-g]')].map(el => el.closest('.car, .ap') || el))].filter(el => el !== cov);
   // за 1200 точок до того, як до файлу догорнули; root: document — щоб так було й тоді, коли сторінку відкрито у вбудованому вікні
   let io = null;
   const cb = es => es.forEach(en => { if (en.isIntersecting) { io.unobserve(en.target); show(en.target); } });
   try { io = new IntersectionObserver(cb, { root: document, rootMargin: '1200px 0px' }); }
   catch (_) { try { io = new IntersectionObserver(cb, { rootMargin: '1200px 0px' }); } catch (x) { io = null; } }
-  targets.forEach(el => { if (io) io.observe(el); else show(el); });
+  // заставку знімає проліт (open.js). Поки він збирається, решта фото чекає: обкладинка й маленькі знімки мають прийти першими
+  const rise = window.CSLink ? window.CSLink.show(first, () => squares(media, cov && (media[Number(cov.dataset.g)] || {}).f)).catch(() => {}) : Promise.resolve();
+  rise.then(() => document.querySelectorAll('body > .fly').forEach(el => el.remove()));  // що б не сталося з прольотом, розділ видно
+  Promise.race([rise, new Promise(r => setTimeout(r, 3500))]).then(() => targets.forEach(el => { if (io) io.observe(el); else show(el); }));
 }
 
 // чому не відкрився сам розділ: число від помічника → що сказати
@@ -237,7 +252,8 @@ async function main() {
   const parsed = new DOMParser().parseFromString('<!doctype html><html><body>' + doc.body, 'text/html');
   dropComments(parsed.body);
   clean(parsed.body);
-  document.body.replaceChildren(...[...parsed.body.childNodes].map(n => document.adoptNode(n)));
+  if (document.readyState === 'loading') await Promise.race([new Promise(r => document.addEventListener('DOMContentLoaded', r)), new Promise(r => setTimeout(r, 1500))]);  // open.js ще йде
+  document.body.replaceChildren(...[...parsed.body.childNodes].map(n => document.adoptNode(n)), ...document.querySelectorAll('body > .fly'));  // заставка лишається зверху
   loader(doc.media.map(item), rest(doc));
   if (typeof window.chapterInit === 'function') window.chapterInit();
 }

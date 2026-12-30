@@ -498,7 +498,8 @@ function mount(a) {
       // після відправки в телефоні лишається лише копія для показу (2.4.2): оригінал на весь екран — із Google Drive.
       // Не кешуємо його в телефоні, інакше фото знову зайняло б там місце
       const orig = m.small && m.transit ? () => transitMedia(m, e, pm => pm.full || pm.view, { noCache: true }) : null;
-      wrap.append(h('img', { alt: '', src: u, onclick: () => openLightbox(u, capText, orig) }));
+      const img = h('img', { alt: '', src: u, onclick: () => openLightbox(u, capText, orig) });
+      wrap.append(img); if (window.CSDevelop) window.CSDevelop.on(wrap, img, e, m, () => cloud.state(), mode === 'day' || e.date === isoDay(new Date()));  // щойно додане фото проявляється, поки надсилається (2.21.0)
       return wrap;
     }
     if (m.kind === 'video') {
@@ -1332,7 +1333,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '77';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '78';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))

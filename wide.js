@@ -328,7 +328,7 @@ function mount(K) {
     const u = URL.createObjectURL(src);
     img.onload = () => shaped(b, m, img.naturalWidth, img.naturalHeight);
     img.onerror = () => { img.onerror = null; URL.revokeObjectURL(u); if (K.isPoster(m.poster)) { img.src = m.poster; haze(b, m.poster); } else rawPic(b, m, e); };
-    img.src = u; haze(b, u);
+    img.src = u; haze(b, u); if (m.blob && window.CSDevelop) window.CSDevelop.on(b, img, e, m, () => cloud.state());
   }
   // показати нічого: оригінал ще лише в черзі Google Drive або цей браузер такого формату не вміє (наприклад, HEIC)
   function rawPic(b, m, e) {
