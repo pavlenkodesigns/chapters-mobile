@@ -1,0 +1,43 @@
+<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'unsafe-inline'; img-src 'self'; media-src blob:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="description" content="Перевіряє, чи може цей телефон сам зробити легку копію відео">
+<!-- Проба відео (30.12.2026): чи впорається телефон із легкою копією довгого відео (lite-video.js). Відео лишається на пристрої: сторінка нічого не надсилає -->
+<title>Проба відео · Rozdily</title>
+<link rel="icon" href="icons/favicon-32.png?v=75">
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}[hidden]{display:none!important}
+body{margin:0;background:#0b0b0d;color:#f5f5f7;font:16px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%}
+main{max-width:460px;margin:0 auto;padding:16px 16px calc(24px + env(safe-area-inset-bottom,0px))}
+h1{margin:0;font-size:26px;line-height:1.2;font-weight:700;letter-spacing:-.02em}
+p{margin:8px 0 0;color:#c7c7cc}
+.big{display:flex;align-items:center;justify-content:center;width:100%;height:50px;margin-top:18px;border-radius:14px;background:#f5f5f7;color:#0b0b0d;font-weight:600;cursor:pointer}
+#file:focus-visible+.big,.two button:focus-visible{outline:2px solid #0a84ff;outline-offset:2px}
+#file{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+#pct{margin-top:28px;font-size:64px;line-height:1;font-weight:700;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+#bar{height:6px;margin-top:14px;border-radius:3px;background:#232326;overflow:hidden}
+#bar i{display:block;height:100%;width:100%;background:#30d158;transform:scaleX(0);transform-origin:0 50%}
+#left{min-height:22px;font-variant-numeric:tabular-nums}
+#tech{margin-top:14px;padding:9px 12px 11px;border-radius:14px;background:#161618;font-size:12px;line-height:16px;color:#d1d1d6}
+#tech b{font-weight:600;color:#8e8e93}
+#tech div{margin-top:4px;overflow-wrap:anywhere}
+.two{display:flex;gap:4px;margin-top:18px;padding:4px;border-radius:12px;background:#161618}
+.two button{flex:1;height:40px;border:0;border-radius:9px;background:none;color:#c7c7cc;font:inherit;font-size:15px;cursor:pointer}
+.two button[aria-pressed=true]{background:#2c2c2e;color:#f5f5f7;font-weight:600}
+video{display:block;width:auto;max-width:100%;max-height:70vh;margin:12px auto 0;border-radius:14px;background:#161618}
+</style>
+</head><body><main>
+<h1 id="head">Проба відео</h1>
+<p id="say" role="status">Обери з галереї довге відео, на дві-три хвилини. iPhone спершу сам його підготує, а потім ця сторінка зробить легку копію. Відео нікуди не надсилається.</p>
+<div id="pick"><input id="file" type="file" accept="video/*"><label class="big" for="file" id="pickname">Обрати відео</label></div>
+<div id="work" hidden><div id="pct">0%</div><div id="bar"><i></i></div><p id="left"></p></div>
+<div id="tech" hidden></div>
+<div id="see" hidden>
+<div class="two" role="group" aria-label="Що показувати"><button type="button" id="copy" aria-pressed="true">Легка копія</button><button type="button" id="orig" aria-pressed="false">Оригінал</button></div>
+<video id="v" playsinline controls preload="metadata"></video>
+</div>
+</main>
+<script src="lite-video.js?v=1"></script>
+<script src="video-check.js?v=1"></script>
+</body></html>
