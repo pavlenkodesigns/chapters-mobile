@@ -232,7 +232,7 @@ async function main() {
   if (!r.ok) return msg(...(NO[r.status] || ['Розділ не відкрився', 'Зараз його не вдається прочитати. Спробуйте трохи пізніше.', true]));
   try { doc = await r.json(); } catch (_) {}
   if (!doc || doc.chapters_link !== 1 || typeof doc.body !== 'string' || !Array.isArray(doc.media)) return msg('Розділ не відкрився', 'За цим посиланням немає розділу Rozdily.');
-  document.documentElement.dataset.theme = ['auto', 'dark', 'light', 'paper'].includes(doc.theme) ? doc.theme : 'dark';
+  document.documentElement.dataset.theme = doc.theme === 'paper' ? 'light' : ['auto', 'dark', 'light'].includes(doc.theme) ? doc.theme : 'dark';  // тему «Папір» прибрано у 2.20.0
   document.title = String(doc.title || 'Розділ').slice(0, 200);
   const parsed = new DOMParser().parseFromString('<!doctype html><html><body>' + doc.body, 'text/html');
   dropComments(parsed.body);

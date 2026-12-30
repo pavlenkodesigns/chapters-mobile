@@ -41,7 +41,7 @@ function mount(a) {
   const WHY = [
     ['<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>', 'Зберігай моменти', 'Фото, відео, голос або кілька слів'],
     ['<rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/>', 'Повертайся до будь-якого дня', 'Усе саме складається за датами'],
-    ['<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>', 'Збирай розділи й ділися', 'Відпустка, місяць або цілий рік']
+    ['<rect x="3" y="7.5" width="13" height="13.5" rx="3.2"/><path d="M8.5 3H17a4 4 0 0 1 4 4v9.5"/>', 'Збирай розділи й ділися', 'Відпустка, місяць або цілий рік']
   ];
   const ic = p => { const t = document.createElement('template'); t.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`; return t.content.firstChild; };
   const app = inApp();
@@ -65,7 +65,7 @@ function mount(a) {
     }
     a.gate.textContent = '';
     a.gate.append(h('div', { class: app ? 'hello-box hello-in' : 'hello-box' },
-      h('img', { class: 'hello-logo', src: 'icons/icon-192.png?v=76', width: '84', height: '84', alt: '' }),
+      h('img', { class: 'hello-logo', src: 'icons/icon-192.png?v=77', width: '84', height: '84', alt: '' }),
       h('h2', { text: 'Rozdily' }),
       h('p', { class: 'hello-tag', text: 'Твоє життя, розділ за розділом' }),
       h('ul', { class: 'hello-why' }, WHY.map(([p, t, d]) => h('li', {}, ic(p), h('div', {}, h('b', { text: t }), h('small', { text: d }))))),

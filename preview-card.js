@@ -1,21 +1,18 @@
-/* Rozdily: картинка превʼю розділу (2.11.0, 24.12.2026). Telegram, WhatsApp та iMessage показують її під посиланням на розділ.
-   Вигляд — «розворот книги»: ліворуч фото з обкладинки (вертикальне видно майже цілим), праворуч сторінка в темі розділу з назвою
-   й датами. Розділ без фото на обкладинці — титульна сторінка: назва й дати посередині.
-   Малює сам телефон або програма на комп’ютері, коли створюють чи оновлюють посилання; картинка лежить у Google Drive автора поруч
-   зі сторінкою розділу (chapters/links/). Файл однаковий у телефоні (chapters-mobile/preview-card.js) і в програмі
-   (ui/preview-card.js): змінили один — скопіюйте в другий (перевіряє tests/phone/card_test.js). */
+/* Rozdily: скляна картка розділу (3-тя версія, 30.12.2026). Тут два малюнки з одного скла:
+   1) картинка превʼю — її Telegram, WhatsApp та iMessage показують під посиланням на розділ (2.11.0). Малює сам телефон або програма на
+      комп’ютері, коли створюють чи оновлюють посилання; картинка лежить у Google Drive автора поруч зі сторінкою розділу (chapters/links/);
+   2) ребристе скло для карток у списку розділів (pane, light — cards.js).
+   Вигляд: фото на всю картку, ліва частина — під товстим ребристим склом, унизу назва й дати. Фото зсуваємо так, щоб головне на ньому
+   було праворуч від скла, а під склом його продовжує відбиток. Розділ без фото на обкладинці — м’яке кольорове світло замість знімка.
+   Файл однаковий у телефоні (chapters-mobile/preview-card.js) і в програмі (ui/preview-card.js): змінили один — скопіюйте в другий
+   (перевіряє tests/phone/card_test.js). */
 (function () {
 'use strict';
 const W = 1200, H = 630;  // розмір, який месенджери показують великою картинкою
-const REV = 2;            // змінили вигляд картинки — збільште число: відкриті посилання перемалюють її самі
+const REV = 3;            // змінили вигляд картинки — збільште число: відкриті посилання перемалюють її самі
 const MAX_BYTES = 300000; // WhatsApp не показує важких картинок
-const SANS = '-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif', SERIF = 'Georgia,"Iowan Old Style","Times New Roman",serif';
-// кольори тем розділу (chapter-page.css); «Авто» малюємо темною: яка тема в того, хто отримає посилання, невідомо
-const THEMES = {
-  dark: { page: '#1c1c1e', t: '#f5f5f7', t2: '#98989f', line: '#48484c', fold: 'rgba(0,0,0,.42)', head: SANS },
-  light: { page: '#ffffff', t: '#1d1d1f', t2: '#6e6e73', line: '#c7c7cc', fold: 'rgba(60,45,25,.16)', head: SANS },
-  paper: { page: '#faf6ee', t: '#2a2622', t2: '#8a7e70', line: '#cfc4b3', fold: 'rgba(60,45,25,.16)', head: SERIF }
-};
+const SANS = '-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif';
+const CUT = 600, RIB = 60;  // скільки картинки закриває скло і яка завширшки одна грань
 
 // дати коротко: «3 жовтня 2026 — 9 жовтня 2026» → «3–9 жовтня 2026», «28 вересня 2026 — 3 жовтня 2026» → «28 вересня — 3 жовтня 2026»
 function dates(s) {
@@ -25,9 +22,9 @@ function dates(s) {
   if (m[2] === m[5] && m[1] === m[4]) return `${m[1]} ${m[2]} ${m[3]}`;
   return m[2] === m[5] ? `${m[1]}–${m[4]} ${m[5]} ${m[6]}` : `${m[1]} ${m[2]} — ${m[4]} ${m[5]} ${m[6]}`;
 }
-// мітка картинки: змінилося те, що на ній видно, — змінилася й мітка. o: { title, dates, theme, cover (яке фото), fx, fy }
+// мітка картинки: змінилося те, що на ній видно, — змінилася й мітка. o: { title, dates, cover (яке фото), fx, fy }
 function mark(o) {
-  const s = JSON.stringify([REV, o.title || '', o.dates || '', o.theme || '', o.cover || '', o.cover ? [o.fx, o.fy] : 0]);
+  const s = JSON.stringify([REV, o.title || '', o.dates || '', o.cover || '', o.cover ? [o.fx, o.fy] : 0]);
   let x = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 0x01000193) >>> 0; }
   return x.toString(36) + s.length.toString(36);
@@ -85,10 +82,78 @@ function fit(g, s, max, rows, from, to, font, em) {
   }
 }
 
-// фото у своє поле: зайве зрізаємо з того боку, який людина вибрала, коли рухала обкладинку пальцем
-function photo(g, img, x, y, w, h, fx, fy) {
-  const iw = img.naturalWidth, ih = img.naturalHeight, k = Math.max(w / iw, h / ih), sw = w / k, sh = h / k;
-  g.drawImage(img, (iw - sw) * fx / 100, (ih - sh) * fy / 100, sw, sh, x, y, w, h);
+/* --- фото під склом --- */
+const clamp = (x, a, b) => x < a ? a : x > b ? b : x, smooth = t => t * t * (3 - 2 * t);
+/* Де стоїть фото на картці w × h, ліві cut точок якої закриває скло. Головне на фото — середина того, що видно на обкладинці розділу
+   (кадр телефона, 2:3, з точкою fx, fy, яку людина вибрала пальцем): ставимо його посередині відкритої частини.
+   Зліва від фото може лишитися місце — воно завжди під склом, і там відбиток. Повертає масштаб і лівий верхній кут фото */
+function spot(iw, ih, w, h, cut, fx, fy) {
+  const f = iw / ih, a = Math.min(1, .66 / f), b = Math.min(1, f / .66), cx = a / 2 + (1 - a) * fx / 100, cy = b / 2 + (1 - b) * fy / 100;
+  const most = cut * .88, k = Math.max((w - most) / iw, h / ih), pw = iw * k, ph = ih * k;
+  return { k, x: clamp((cut + w) / 2 - cx * pw, w - pw, most), y: clamp(h * .46 - cy * ph, h - ph, 0) };
+}
+// фото й відбиток зліва від нього
+function lay(g, img, iw, ih, at) {
+  const pw = iw * at.k, ph = ih * at.k;
+  g.drawImage(img, 0, 0, iw, ih, at.x, at.y, pw, ph);
+  if (at.x > 0) { g.save(); g.translate(at.x + 1, 0); g.scale(-1, 1); g.drawImage(img, 0, 0, iw, ih, 0, at.y, pw, ph); g.restore(); }
+}
+/* Ребристе скло. src — точки того, що лежить під ним, q — скільки точок у одиниці розміру. o: { cut, w, h — скільки закриває скло й
+   розмір картки, rib — ширина грані, r — скруглення картки, rim — чи є в скла товстий край ліворуч, угорі й унизу }.
+   Кожна грань — вузька лінза: стискає картинку всередині себе, розмиває її вздовж, а червоне й синє трохи розходяться, як у призмі */
+const TAPS = 13, KR = [], KG = [], KB = [];
+{ const add = (a, m) => { let s = 0; for (let i = 0; i < TAPS; i++) s += a[i] = Math.max(0, 1.05 - Math.abs(i / 6 - 1 - m)); for (let i = 0; i < TAPS; i++) a[i] /= s; }; add(KR, .42); add(KG, 0); add(KB, -.42); }
+const NOISE = (() => { const a = new Float32Array(4096); let x = 7; for (let i = 0; i < 4096; i++) { x = Math.imul(x, 1103515245) + 12345 & 0x7fffffff; a[i] = (x / 0x7fffffff - .5) * 7.6; } return a; })();
+function ribbed(src, q, o) {
+  const { cut, w, h, rib, r = 0, rim } = o, X = Math.round(cut * q), Y = Math.round(h * q), out = new ImageData(X, Y), S = src.data, D = out.data, SW = src.width, SH = src.height;
+  const at = new Int32Array(X * TAPS), mul = new Float32Array(X), plus = new Float32Array(X), bend = new Float32Array(X), px = (v, n) => clamp(Math.round(v * q - .5), 0, n - 1);
+  for (let x = 0; x < X; x++) {
+    const u = (x + .5) / q, s = (u / rib % 1 - .5) * 2, edge = smooth(clamp((Math.abs(s) - .72) / .28, 0, 1)), lit = .17 * Math.exp(-(((s + .93) / .075) ** 2)) + .03 * (1 - s * s);
+    bend[x] = rib * .5 * s * (.95 + .95 * s * s); mul[x] = 1 - .12 * s - .2 * edge * (s > 0 ? 1 : 0) + lit; plus[x] = lit * .55 * 255;
+    for (let i = 0; i < TAPS; i++) at[x * TAPS + i] = px(u + bend[x] + (i / 6 - 1) * rib * .27, SW) * 4;
+  }
+  for (let y = 0; y < Y; y++) {
+    const v = (y + .5) / q, row = px(v, SH) * SW * 4, sky = (.055 * (1 - smooth(clamp(v / h / .55, 0, 1))) + .02) * 255;
+    for (let x = 0; x < X; x++) {
+      const u = (x + .5) / q, to = (y * X + x) * 4; let R = 0, G = 0, B = 0, a = 1, d = -99, nx = 0, ny = 0, lens = 0;
+      if (rim && (u < 25 || v < 25 || v > h - 25)) {
+        const cx = u - w / 2, cy = v - h / 2, ax = Math.abs(cx) - w / 2 + r, ay = Math.abs(cy) - h / 2 + r, mx = Math.max(ax, 0), my = Math.max(ay, 0), l = Math.hypot(mx, my);
+        d = Math.min(Math.max(ax, ay), 0) + l - r; if (d * q > .5) continue;
+        if (l > 0) { nx = mx / l * Math.sign(cx); ny = my / l * Math.sign(cy); } else if (ax > ay) nx = Math.sign(cx); else ny = Math.sign(cy);
+        lens = (1 - clamp(-d / 24, 0, 1)) ** 2.6; a = clamp(.5 - d * q, 0, 1);
+      }
+      if (lens > .002) {
+        const sp = rib * .27 + lens * 5, vx = u - nx * lens * 32 + bend[x], vy = v - ny * lens * 32;
+        for (let i = 0; i < TAPS; i++) { const f = i / 6 - 1, j = px(clamp(vy + ny * f * lens * 3, 1, h - 1), SH) * SW * 4 + px(clamp(vx + f * sp + nx * f * lens * 3, 1, w - 1), SW) * 4; R += S[j] * KR[i]; G += S[j + 1] * KG[i]; B += S[j + 2] * KB[i]; }
+      } else for (let i = 0, k = x * TAPS; i < TAPS; i++) { const j = row + at[k + i]; R += S[j] * KR[i]; G += S[j + 1] * KG[i]; B += S[j + 2] * KB[i]; }
+      let m = mul[x], p = plus[x] + sky + NOISE[x * 7 + y * 131 & 4095];
+      if (d > -24) {  // товстий край: темна смужка всередині й світла кромка, яскравіша там, де на неї падає світло
+        const lit = -.6 * nx - .8 * ny, side = Math.max(lit, 0) ** 2.2 + .62 * Math.max(-lit, 0) ** 3, dark = 1 - .3 * Math.exp(-(((d + 3.6) / 1.7) ** 2));
+        m *= dark; p = p * dark + (Math.exp(-(((d + 1) / .8) ** 2)) * (.12 + .95 * side) + Math.exp(-(((d + 6) / 5) ** 2)) * (.05 + .16 * side) + lens * lens * .05) * 255;
+      }
+      D[to] = R * m + p; D[to + 1] = G * m + p; D[to + 2] = B * m + p; D[to + 3] = a * 255;
+    }
+  }
+  return out;
+}
+const sheet = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; };
+const size = i => [i.naturalWidth || i.width, i.naturalHeight || i.height];
+/* Скляна частина картки окремою картинкою (canvas): її кладуть на фото ліворуч. o: { w, h, cut, rib, r, rim, q, fx, fy } */
+function pane(img, o) {
+  const { w, h, cut, rib, q } = o, [iw, ih] = size(img), at = o.at || spot(iw, ih, w, h, cut, num(o.fx), num(o.fy)), sw = cut + rib * 1.4;
+  // спершу вдвічі менше, потім назад: скло трохи матове, і це прибирає зерно
+  const a = sheet(sw * q / 2, h * q / 2), g = a.getContext('2d'); g.imageSmoothingQuality = 'high'; g.setTransform(q / 2, 0, 0, q / 2, 0, 0); lay(g, img, iw, ih, at);
+  const b = sheet(sw * q, h * q), e = b.getContext('2d', { willReadFrequently: true }); e.imageSmoothingQuality = 'high'; e.drawImage(a, 0, 0, b.width, b.height);
+  const c = sheet(cut * q, h * q); c.getContext('2d').putImageData(ribbed(e.getImageData(0, 0, b.width, b.height), q, o), 0, 0); return c;
+}
+/* Розділ без фото: темне тло і два м’які світла. Кольори — за назвою, щоб картки в списку відрізнялися */
+const GLOW = [['#4d6df0', '#7a4ee0'], ['#1f9fb8', '#3f5fd8'], ['#e0683f', '#a83c7c'], ['#2f9d6e', '#2c6fb0'], ['#b9557f', '#5a4fd0'], ['#c98a2e', '#b4483f']];
+function light(name, w, h) {
+  let n = 0; for (const c of String(name || '')) n = n * 31 + c.codePointAt(0) >>> 0;
+  const c = sheet(w, h), g = c.getContext('2d'), [p, s] = GLOW[n % GLOW.length], z = Math.max(w, h);
+  g.fillStyle = '#141418'; g.fillRect(0, 0, w, h);
+  for (const [t, x, y, r, a] of [[p, .22, .12, .72, .85], [s, .92, .62, .66, .8], [p, .5, 1.1, .5, .45]]) { const f = g.createRadialGradient(x * w, y * h, 0, x * w, y * h, r * z); f.addColorStop(0, t); f.addColorStop(1, t + '00'); g.globalAlpha = a; g.fillStyle = f; g.fillRect(0, 0, w, h); }
+  return c;
 }
 // src — файл (Blob) або адреса картинки в самій програмі. Фото з телефона показуємо так, як його тримали (EXIF враховує сам браузер)
 async function picture(src) {
@@ -111,51 +176,49 @@ async function jpeg(c) {
 }
 const num = v => typeof v === 'number' && isFinite(v) ? Math.max(0, Math.min(100, v)) : 50;
 
-/* o: { title, dates, theme, fx, fy } — назва, дати (вже короткі), тема розділу, яку частину фото показати (у відсотках, як на обкладинці).
+// наскільки світлий шматок картинки: 0 — чорний, 1 — білий
+function bright(c, x, y, w, h) {
+  const s = sheet(24, 12), g = s.getContext('2d', { willReadFrequently: true }); g.drawImage(c, x, y, w, h, 0, 0, 24, 12);
+  const p = g.getImageData(0, 0, 24, 12).data; let n = 0;
+  for (let i = 0; i < p.length; i += 4) n += p[i] * .3 + p[i + 1] * .59 + p[i + 2] * .11;
+  return n / (p.length / 4) / 255;
+}
+/* Картинка превʼю. o: { title, dates, fx, fy } — назва, дати (вже короткі), яку частину фото показати (у відсотках, як на обкладинці).
    src — фото обкладинки (Blob або адреса) чи null. Повертає JPEG */
 async function draw(o, src) {
-  const img = src ? await picture(src) : null;
-  const c = document.createElement('canvas'); c.width = W; c.height = H;
-  const g = c.getContext('2d', { alpha: false }), th = THEMES[o.theme] || THEMES.dark;
+  const img = src ? await picture(src) : null, c = sheet(W, H), g = c.getContext('2d', { alpha: false });
   const title = String(o.title || '').replace(/\s+/g, ' ').trim() || 'Розділ', when = String(o.dates || '').replace(/\s+/g, ' ').trim();
   g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.textBaseline = 'alphabetic';
-  g.fillStyle = th.page; g.fillRect(0, 0, W, H);
-  const P = 54;
-  let x = 120, max = W - 240, big = 116, mid = true;  // без фото: титульна сторінка
-  if (img) {
-    // горизонтальне фото займає майже квадрат, вертикальне — три чверті висоти завширшки: так на ньому майже нічого не зрізається
-    const w = Math.round(Math.max(H * 0.75, Math.min(H * 0.95, H * img.naturalWidth / img.naturalHeight)));
-    photo(g, img, 0, 0, w, H, num(o.fx), num(o.fy));
-    const sh = g.createLinearGradient(w, 0, w + 46, 0);  // тінь біля корінця
-    sh.addColorStop(0, th.fold); sh.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = sh; g.fillRect(w, 0, 46, H);
-    x = w + P; max = W - w - P * 2 + 12; big = 92; mid = false;
-  }
-  const at = (s, k) => mid ? (W - width(g, s, k)) / 2 : x;
-  // дати — одним рядком, а довгі — двома, з переносом лише після тире: «28 вересня 2026 —» / «3 жовтня 2027»
-  let d = { l: [] };
+  const art = img || light(title, W, H), [iw, ih] = size(art), at = img ? spot(iw, ih, W, H, CUT, num(o.fx), num(o.fy)) : { k: 1, x: 0, y: 0 };
+  lay(g, art, iw, ih, at);
+  g.drawImage(pane(art, { w: W, h: H, cut: CUT, rib: RIB, q: 1, at }), 0, 0);
+  // край скла: тоненька світла риска й тінь праворуч від неї
+  const sh = g.createLinearGradient(CUT, 0, CUT + 64, 0); sh.addColorStop(0, 'rgba(0,0,0,.32)'); sh.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = sh; g.fillRect(CUT, 0, 64, H); g.fillStyle = 'rgba(255,255,255,.5)'; g.fillRect(CUT, 0, 3, H);
+  // назва й дати внизу ліворуч. Назва — до чотирьох рядків; короткі слова («у», «на») не лишаються самі в кінці рядка
+  const x = 60, max = W - 2 * x, foot = 58;
+  let d = null;
   if (when) {
-    const f = z => `400 ${z}px ${th.head}`, one = when.replace(/ /g, '\u00a0');
-    g.font = f(36);
-    d = width(g, one, 0) <= max ? fit(g, one, max, () => 1, 44, 36, f, 0) : fit(g, when.replace(/ (?!\d+ \S+ \d{4}$)/g, '\u00a0'), max, () => 2, 44, 30, f, 0);
+    const f = z => `500 ${z}px ${SANS}`, one = when.replace(/ /g, '\u00a0'); g.font = f(36);
+    d = width(g, one, 0) <= max ? fit(g, one, max, () => 1, 46, 36, f, 0) : fit(g, when.replace(/ (?!\d+ \S+ \d{4}$)/g, '\u00a0'), max, () => 2, 46, 30, f, 0);
   }
-  const top = P, room = H - P * 2 - 62, under = d.l.length ? 58 + d.l.length * 54 : 0;
-  // назва: короткі слова («у», «на») не лишаються самі в кінці рядка; рядків — скільки вміщується у висоту, але не більше п’яти
-  const t = fit(g, title.replace(/(^| )(\S{1,2}) (?=\S)/g, '$1$2\u00a0'), max, z => Math.max(1, Math.min(5, Math.floor((room - under) / (z * 1.08)))), big, 46, z => `700 ${z}px ${th.head}`, -0.03);
-  const lh = t.z * 1.08;
-  let y = top + Math.max(0, (room - t.l.length * lh - under) / 2) + t.z * 0.84;
-  g.fillStyle = th.t; g.font = `700 ${t.z}px ${th.head}`;
-  for (const l of t.l) { put(g, l, at(l, t.k), y, t.k); y += lh; }
-  if (d.l.length) {
-    y += 30 - lh + t.z * 0.24;
-    g.fillStyle = th.line; g.fillRect(mid ? (W - 64) / 2 : x, y, 64, 3);
-    g.fillStyle = th.t2; g.font = `400 ${d.z}px ${th.head}`;
-    y += 66;
-    for (const l of d.l) { put(g, l, at(l, 0), y, 0); y += 54; }
+  const under = d ? d.l.length * d.z * 1.3 + 20 : 0;
+  const t = fit(g, title.replace(/(^| )(\S{1,2}) (?=\S)/g, '$1$2\u00a0'), max, z => z > 88 ? 2 : z > 68 ? 3 : 4, 112, 52, z => `700 ${z}px ${SANS}`, -0.03), lh = t.z * 1.05;
+  const top = H - foot - under - t.l.length * lh;
+  // затемнення під текстом: починається трохи вище за назву, а на світлому фото густіше
+  const lum = bright(c, 0, Math.max(0, top - 20), W, H - Math.max(0, top - 20));
+  const more = clamp((lum - .3) * .55, 0, .3), y0 = Math.max(0, top - 190), dim = g.createLinearGradient(0, y0, 0, H), k = clamp((top - y0) / (H - y0), 0, .8);
+  dim.addColorStop(0, `rgba(0,0,0,${y0 ? 0 : (.25 + more).toFixed(2)})`); dim.addColorStop(k, `rgba(0,0,0,${(.32 + more).toFixed(2)})`); dim.addColorStop(1, `rgba(0,0,0,${(.66 + more).toFixed(2)})`);
+  g.fillStyle = dim; g.fillRect(0, y0, W, H - y0);
+  let y = top + t.z * .86; g.fillStyle = '#fff'; g.font = `700 ${t.z}px ${SANS}`;
+  for (const l of t.l) { put(g, l, x, y, t.k); y += lh; }
+  if (d) { y = H - foot - d.l.length * d.z * 1.3 + d.z * 1.02; g.fillStyle = 'rgba(255,255,255,.86)'; g.font = `500 ${d.z}px ${SANS}`; for (const l of d.l) { put(g, l, x, y, 0); y += d.z * 1.3; } }
+  if (top > 130) {  // слово Rozdily вгорі ліворуч; на світлому фото — теж із легким затемненням
+    const l = clamp((bright(c, 40, 30, 220, 70) - .42) * 1.1, 0, .5);
+    if (l) { const f = g.createRadialGradient(0, 0, 0, 0, 0, 1); f.addColorStop(0, `rgba(0,0,0,${l.toFixed(2)})`); f.addColorStop(.55, `rgba(0,0,0,${(l * .62).toFixed(2)})`); f.addColorStop(1, 'rgba(0,0,0,0)'); g.save(); g.setTransform(330, 0, 0, 190, 90, 40); g.fillStyle = f; g.fillRect(-1, -1, 2, 2); g.restore(); }
+    g.fillStyle = 'rgba(255,255,255,.88)'; g.font = `600 32px ${SANS}`; put(g, 'Rozdily', x, 78, 0);
   }
-  g.fillStyle = th.t2; g.font = `600 30px ${SANS}`; g.globalAlpha = 0.85;
-  put(g, 'Rozdily', at('Rozdily', 0), H - P + 6, 0);
   return jpeg(c);
 }
-window.ChapterCard = { W, H, dates, mark, draw };
+window.ChapterCard = { W, H, dates, mark, draw, spot, pane, light, picture };
 })();

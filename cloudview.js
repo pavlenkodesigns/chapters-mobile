@@ -1122,7 +1122,7 @@ function mount(a) {
   let qt; q.oninput = () => { clearTimeout(qt); qt = setTimeout(doSearch, 280); };
   doSearch();
 
-  /* ---------- 4. CHAPTERS (бібліотека глав) ---------- */
+  /* ---------- 4. РОЗДІЛИ ---------- */
   function openChapterModal(renderFn) {
     const m = document.querySelector('#ch-modal'), p = document.querySelector('#ch-panel');
     if (!m || !p) return;
@@ -1169,7 +1169,8 @@ function mount(a) {
   };
   const chNormStyle = ch => {
     const st = (ch && ch.style) || {};
-    const theme = ['auto', 'dark', 'light', 'paper'].includes(st.theme || (ch && ch.theme)) ? (st.theme || ch.theme) : 'auto';
+    // тему «Папір» (зі шрифтом старої книги) прибрано у 2.20.0: розділи, де її вибрали, показуємо світлими
+    const said = st.theme || (ch && ch.theme), theme = said === 'paper' ? 'light' : ['auto', 'dark', 'light'].includes(said) ? said : 'auto';
     const cover = ['big', 'compact', 'minimal'].includes(st.cover) ? st.cover : 'big';
     const layout = 'rhythm';  // розкладка фото з телефона поки одна — «Ритмічні ряди» (2.8.0), і в старих главах теж
     const intro = String(st.intro || (ch && ch.intro) || '');
@@ -1331,7 +1332,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '76';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '77';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
@@ -1696,12 +1697,10 @@ function mount(a) {
   const CH_THEMES = {
     auto:  { label: 'Авто',   desc: 'Системна',  cls: 'ch-theme-dark' },
     dark:  { label: 'Темна',  desc: 'Обсидіан',  cls: 'ch-theme-dark' },
-    light: { label: 'Світла', desc: 'Чиста',     cls: 'ch-theme-light' },
-    paper: { label: 'Папір',  desc: 'З антиквою', cls: 'ch-theme-paper' }
+    light: { label: 'Світла', desc: 'Чиста',     cls: 'ch-theme-light' }
   };
   const chThemeClass = t => {
     if (t === 'light') return 'ch-theme-light';
-    if (t === 'paper') return 'ch-theme-paper';
     if (t === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) return 'ch-theme-light';
     return 'ch-theme-dark';
   };
@@ -1796,7 +1795,8 @@ function mount(a) {
       }
       throw new Error('none');
     }
-    const put = (el, role, u) => { if (role === 'bg') el.style.backgroundImage = `url('${u}')`; else el.setAttribute(role === 'poster' ? 'poster' : 'src', u); };
+    // обкладинка: маленька копія з картки вже стоїть (el._first, 2.20.0), велика лягає поверх неї й не блимає
+    const put = (el, role, u) => { if (role === 'bg') el.style.backgroundImage = `url('${u}')` + (el._first ? `,url('${el._first}')` : ''); else el.setAttribute(role === 'poster' ? 'poster' : 'src', u); };
     const nameOf = (it, role) => { const n = it.k === 'cover' ? it.m.path : it.m.id; return urls && n ? role + ':' + n : ''; };
     const old = (el, it, role) => { const x = urls && urls.get(nameOf(it, role)); if (!x) return false; const ap = x.d && el.closest('.ap'); if (ap && !ap.dataset.d) ap.dataset.d = x.d; put(el, role, x.u); return true; };
     function load(el, want) {
@@ -1821,7 +1821,7 @@ function mount(a) {
         });
         p.catch(() => {
           jobs.delete(key);
-          if (role === 'bg') { el.className = 'hero minimal'; el.removeAttribute('style'); }  // обкладинка не завантажилась: як глава без обкладинки
+          if (role === 'bg' && !el._first) { el.className = 'hero minimal'; el.removeAttribute('style'); }  // обкладинка не завантажилась: як глава без обкладинки
         });
         jobs.set(key, p);
       }
@@ -2254,7 +2254,14 @@ function mount(a) {
     });
   }
 
-  function buildChapterReader(ch) {
+  // обкладинка, яку вже видно на картці, одразу стає верхом сторінки розділу; велику завантажить chViewLoader (2.20.0)
+  async function heroFirst(win, doc, blob) {
+    const el = blob && doc.querySelector('header.hero.img'); if (!el) return;
+    el._first = win.URL.createObjectURL(blob); el.style.backgroundImage = `url('${el._first}')`;
+    const im = new win.Image(); im.src = el._first; await Promise.race([im.decode().catch(() => {}), new Promise(r => setTimeout(r, 400))]);
+  }
+  // o: { first — ця обкладинка (Blob), after — коли картка вже виросла: важку сторінку вставляємо лише тоді, щоб ріст не смикався }
+  function buildChapterReader(ch, o = {}) {
     const box = h('div', { class: 'ch-frame' });
     const fr = h('iframe', { title: ch.title || 'Розділ', src: `chapter-view.html?v=${CH_V}` });
     fr.style.visibility = 'hidden';
@@ -2262,52 +2269,99 @@ function mount(a) {
     const R = chViewMedia();
     const built = chWhole(ch).then(c => chapterBodyHtml(c, R));
     const loaded = new Promise(res => fr.addEventListener('load', res, { once: true }));
-    Promise.all([built, loaded]).then(([pg]) => {
+    box._ready = Promise.all([built, loaded, o.after]).then(async ([pg]) => {
       const win = fr.contentWindow, doc = fr.contentDocument;
       if (!win || !doc || !doc.body || typeof win.chapterInit !== 'function') throw new Error('view');
       doc.title = pg.title;
       doc.documentElement.dataset.theme = pg.theme;
       doc.body.innerHTML = pg.body;
+      const first = heroFirst(win, doc, o.first);
       chViewLoader(win, doc, R.items);
       win.chapterInit();
       fr.style.visibility = '';
+      await first;
     }).catch(() => {
       fr.remove();
       box.append(h('p', { class: 'ch-frame-err', text: 'Не вдалося відкрити розділ. Перевір інтернет і спробуй ще раз.' }));
     });
+    box._top = () => { try { return fr.contentWindow.scrollY || 0; } catch (_) { return 0; } };
     return box;
   }
 
-  function viewChapter(ch) {
-    const w = big(); if (w) { w.read(ch); return; }
+  /* Картка розділу для списку — на телефоні (tall) і на комп’ютері (wide). Фото — маленька копія обкладинки */
+  const chWords = (ch, kind) => { const rng = chRange(ch); return { title: ch.title || 'Розділ', sub: kind === 'tall' ? ch.subtitle : '', when: kind === 'wide' ? window.ChapterCard.dates(rng).replace(/ (?!\d+ \S+ \d{4}$)/g, '\u00a0') : rng }; };
+  function chFace(ch, kind, open) {
+    const st = chNormStyle(ch), cov = st.cover !== 'minimal' ? coverOf(ch) : null, [fx, fy] = chFocusPair(ch.coverFocus), t = chWords(ch, kind), title = t.title, m = cov && cov.m;
+    return window.CSCards.face({ kind, title, sub: t.sub, when: t.when, fx, fy, open,
+      key: [kind, ch.id, ...(cov ? [cov.path, fx, fy, m && (m.view || m.thumb) ? 'v' : 'p'] : ['light', title])].join('|'), get: cov ? () => coverBlob(cov, true) : null, again: !!m && !m.view && !m.thumb });
+  }
+  // картка цього розділу, яка зараз у списку (список могли намалювати знову, поки розділ був відкритий). show — її не видно: гортаємо список до неї
+  const chBox = (id, show) => {
+    const root = big() ? document.querySelector('#w-shelf') : a.chaptersRoot, n = root && root.querySelector(`[data-c="${CSS.escape(String(id))}"] .gc`); if (!n || n.offsetParent === null) return null;
+    if (show) { const r = n.getBoundingClientRect(); if (r.bottom < 60 || r.top > window.innerHeight - 100) n.scrollIntoView({ block: 'center', behavior: 'instant' }); }
+    return n;
+  };
+  /* Плавне відкриття розділу з картки й повернення в неї (cards.js). host — вікно розділу, view — місце під сторінку, start — картка, з якої росте
+     (без нього — тихо проявляється). Кольори — фон сторінки (chapter-page.css) */
+  function chOpen(ch, o) {
+    const st = chNormStyle(ch), [fx, fy] = chFocusPair(ch.coverFocus);
+    return window.CSCards.open(Object.assign({ title: ch.title || 'Розділ', sub: ch.subtitle, when: chRange(ch), cover: coverOf(ch) ? st.cover : 'minimal', fx, fy, page: chThemeClass(st.theme) === 'ch-theme-light' ? '#f6f6f4' : '#1c1c1e' }, o));
+  }
+
+  // from — картка у списку, з якої відкривають; start — картка, яку щойно зібрали на очах (making.js)
+  function viewChapter(ch, from, start) {
+    const w = big(); if (w) return w.read(ch, from, start);
     const old = document.querySelector('#ch-wizard');
     if (old) old.remove();
-    const st = chNormStyle(ch);
-    const wrap = h('div', { id: 'ch-wizard', class: 'ch-wiz ' + chThemeClass(st.theme) });
-    document.documentElement.classList.add('sheet-open');
-    document.body.classList.add('sheet-open');
-    const close = () => {
-      wrap.classList.remove('is-open');
-      setTimeout(() => {
-        wrap.remove();
-        if (!document.querySelector('.sheet:not([hidden])')) {
-          document.documentElement.classList.remove('sheet-open');
-          document.body.classList.remove('sheet-open');
-        }
-      }, 300);
+    const st = chNormStyle(ch), go = start || window.CSCards.fromCard(from);
+    const wrap = h('div', { id: 'ch-wizard', class: 'ch-wiz ch-read ' + chThemeClass(st.theme) });
+    // список під розділом не гортається. Замок ставимо, лише коли його вже не видно: із замком верхня смуга списку від’їжджає разом із ним
+    const hold = on => { if (on || !document.querySelector('.sheet:not([hidden])')) [document.documentElement, document.body].forEach(n => n.classList.toggle('sheet-open', on)); };
+    let film = null, gone = false;
+    const close = async () => {
+      if (gone) return; gone = true; hold(false);
+      const box = chBox(ch.id, true); if (box) window.CSCards.fit(a.chaptersRoot);
+      await film.close(box);
+      wrap.remove();
     };
-    wrap.append(
-      h('div', { class: 'ch-wiz-top ch-view-top' },
-        h('button', { class: 'ch-wiz-btn', type: 'button', text: 'Закрити', onclick: close }),
-        h('div', { class: 'ch-wiz-step-lbl', text: 'Розділ' }),
-        h('div', { class: 'ch-view-r' },
-          h('button', { class: 'ch-wiz-btn ch-wiz-btn-r', type: 'button', text: 'Поділитися', onclick: () => shareSheet(ch) }),
-          ch.source !== 'cloud' ? moreMenu('Ще', [['Видалити', () => askDeleteChapter(ch, close), 'danger']]) : null)
-      ),
-      h('div', { class: 'ch-wiz-body ch-view-body ch-wiz-body-frame' }, h('div', { class: 'ch-wiz-preview-wrap' }, buildChapterReader(ch)))
-    );
+    const bar = h('div', { class: 'ch-wiz-top ch-view-top' },
+      h('button', { class: 'ch-wiz-btn', type: 'button', text: 'Закрити', onclick: close }),
+      h('div', { class: 'ch-wiz-step-lbl', text: 'Розділ' }),
+      h('div', { class: 'ch-view-r' },
+        h('button', { class: 'ch-wiz-btn ch-wiz-btn-r', type: 'button', text: 'Поділитися', onclick: () => shareSheet(ch) }),
+        ch.source !== 'cloud' ? moreMenu('Ще', [['Видалити', () => askDeleteChapter(ch, close), 'danger']]) : null));
+    const place = h('div', { class: 'ch-wiz-preview-wrap' });
+    wrap.append(bar, h('div', { class: 'ch-wiz-body ch-view-body ch-wiz-body-frame' }, place));
     document.body.append(wrap);
-    requestAnimationFrame(() => requestAnimationFrame(() => wrap.classList.add('is-open')));
+    let page = null;
+    film = chOpen(ch, { host: wrap, bar, view: place, start: go, ready: () => page._ready, top: () => page._top() });
+    page = buildChapterReader(ch, { first: go && go.shot && go.shot.blob, after: film.grown });
+    place.append(page);
+    film.grown.then(() => { if (!gone) hold(true); });
+    return film.grown;
+  }
+
+  /* Новий розділ збирається на очах (making.js, 2.20.0): із днів календаря в скляну картку злітаються його записи, і готова картка виростає в розділ.
+     makingOf — заготовка (маленькі картинки наперед); null — сцени не буде, розділ просто плавно відкриється */
+  async function smallPic(m, e) {
+    for (const p of [m.thumb, isImgPath(m.view) ? m.view : '']) if (p) { try { return await cloud.getMedia(p); } catch (_) {} }
+    if (isPoster(m.poster)) return posterBlob(m.poster);
+    return m.kind === 'image' ? coverBlob({ path: '', m, e: { id: e.id, date: e.date } }, true) : null;
+  }
+  function makingOf(ch) {
+    if (!window.CSMake) return null;
+    const w = big(), kind = w ? 'wide' : 'tall', cov = chNormStyle(ch).cover !== 'minimal' ? coverOf(ch) : null, [fx, fy] = chFocusPair(ch.coverFocus);
+    return window.CSMake.prepare(ch, { kind, words: c => chWords(c, kind), zoom: w ? w.zoom : null, cover: cov && cov.m ? cov : null, coverBlob: () => coverBlob(cov, true), small: smallPic, circle: isCircleMedia, textOf, sec: fmtSec, months: CH_MONTHS_N, fx, fy });
+  }
+  // leave() — прибрати майстра: розділ уже збережено. Не зберігся — помилка йде далі, і майстер лишається на місці
+  async function birth(dr, made, leave) {
+    const ch = dr.build(); let yes, no; const stored = new Promise((res, rej) => { yes = res; no = rej; }), job = dr.save(ch, yes); stored.catch(() => {}); job.then(() => yes(), no);
+    const film = made ? await window.CSMake.play(made, stored).catch(() => null) : null, end = () => { if (film) film.end(); if (made) made.end(); };
+    try { await stored; } catch (e) { end(); throw e; }
+    leave();
+    const list = () => drawChapters().then(() => { chBox(ch.id, true); }).catch(() => {}), grown = () => { end(); list(); };
+    viewChapter(ch, null, film && film.start).then(grown, grown);
+    job.then(() => drawChapters().catch(() => {}), () => {});  // розділ уже в Google Drive: примітка на картці зникає
   }
 
   /* Чернетка розділу — спільна для майстра на телефоні й на комп’ютері (2.17.0): що обрано, записи періоду, готовий розділ */
@@ -2440,18 +2494,21 @@ function mount(a) {
       days
     });
     const preview = () => { const f = filtered(); return look(state.title.trim() || 'Без назви', f.days, f.count); };
-    async function save() {
+    const build = () => {
       const f = filtered(), nv = hasPc() && !pcDrive() ? chPcOnlyVideos(f.days) : 0;  // без програми на ПК (чи з оригіналами в Drive) повну версію ніхто не збирає
-      const ch = Object.assign({ id: existing ? existing.id : ('ch-' + Date.now()) }, look(state.title.trim(), f.days, f.count), {
+      return Object.assign({ id: existing ? existing.id : ('ch-' + Date.now()) }, look(state.title.trim(), f.days, f.count), {
         full: nv ? { rev: Date.now(), videos: nv } : null, // запит до ПК: зібрати главу з оригіналами відео
         created: existing ? existing.created : Date.now(),
         source: 'local'
       });
-      await cloud.saveLocalChapter(ch);
+    };
+    // stored() — розділ уже в пам’яті цього пристрою; далі він ще йде в Google Drive (2.20.0)
+    async function save(ch = build(), stored) {
+      await cloud.saveLocalChapter(ch, stored);
       if (existing) relinkQuiet(ch);  // до розділу відкрито посилання — воно оновиться саме (адреса та сама)
       return ch;
     }
-    return { state, dates, photos, keepCover, filtered, loaded, load, split, preview, save };
+    return { state, dates, photos, keepCover, filtered, loaded, load, split, preview, build, save };
   }
 
   function editOrCreateChapter(existing) {
@@ -2479,8 +2536,9 @@ function mount(a) {
     document.body.append(wrap);
     requestAnimationFrame(() => requestAnimationFrame(() => wrap.classList.add('is-open')));
 
+    let made = null; const unmake = () => { if (made) made.end(); made = null; };  // заготовка сцени, у якій розділ збирається на очах
     const close = () => {
-      wrap.classList.remove('is-open');
+      unmake(); wrap.classList.remove('is-open');
       setTimeout(() => {
         wrap.remove();
         if (!document.querySelector('.sheet:not([hidden])')) {
@@ -2542,9 +2600,8 @@ function mount(a) {
           if (state.saving) return;
           state.saving = true; updateChrome();
           try {
-            await dr.save();
-            close(); drawChapters();
-          } finally { state.saving = false; updateChrome(); }
+            if (existing) { await dr.save(); close(); drawChapters(); } else { const m = made; made = null; await birth(dr, m, () => {}); }
+          } catch (_) { toastMsg('Не вдалося зберегти розділ. Спробуй ще раз.'); } finally { state.saving = false; updateChrome(); }
         };
       }
     };
@@ -2770,11 +2827,12 @@ function mount(a) {
         h('small', { class: 'ch-full-n', text: `${chOrigText(nv)} Коли на комп’ютері буде відкрита програма Rozdily, вона сама збере повну версію з оригіналами. Тут, у списку розділів, буде видно, коли вона готова.`
           + (cloud.state && Number(cloud.state().pending) > 0 ? ` Спершу цей телефон надішле свої нові файли (${Number(cloud.state().pending)}): не закривай Rozdily, доки вони не надішлються.` : '') })));
       body.classList.add('ch-wiz-body-frame');  // попередній перегляд — сторінка глави на всю висоту, гортається сама
-      body.append(h('div', { class: 'ch-wiz-preview-wrap' }, buildChapterReader(dr.preview())));
+      const ch = dr.preview(); body.append(h('div', { class: 'ch-wiz-preview-wrap' }, buildChapterReader(ch)));
+      if (!existing) { const m = made = makingOf(ch); if (m) setTimeout(() => window.CSMake.warm(m), 1200); }
     };
 
     const renderStep = () => {
-      body.textContent = ''; body.scrollTop = 0; body.classList.remove('ch-wiz-body-frame');
+      unmake(); body.textContent = ''; body.scrollTop = 0; body.classList.remove('ch-wiz-body-frame');
       if (state.step === 1) renderStep1();
       else if (state.step === 2) renderStep2();
       else if (state.step === 3) renderStep3();
@@ -2809,6 +2867,7 @@ function mount(a) {
       h('button', { class: 'primary', type: 'button', text: has ? 'Створити розділ' : 'Додати перший запис', onclick: go }));
   }
   let chFullTimer = 0, chGen = 0;
+  if (window.ResizeObserver) new ResizeObserver(() => { if (!big()) window.CSCards.fit(a.chaptersRoot); }).observe(a.chaptersRoot);  // вкладку відкрили чи телефон повернули
   async function drawChapters() {
     clearTimeout(chFullTimer);
     const gen = ++chGen;
@@ -2818,12 +2877,9 @@ function mount(a) {
     const all = cloudList.concat(localList), has = all.length ? true : await hasEntries();
     if (gen !== chGen || w !== big()) return;  // список уже малюють заново
     if (!all.length) { root.replaceChildren(guide(has, 'Збери свій перший розділ')); return; }
-    if (!w) root.replaceChildren(
-      h('div', { class: 'ch-top' },
-        h('p', { text: `Розділів у бібліотеці: ${all.length}` }),
-        h('button', { class: 'ch-create-btn', type: 'button', text: 'Створити', onclick: () => editOrCreateChapter(null) })
-      )
-    );
+    const top = w ? null : h('div', { class: 'ch-top' },
+      h('p', { text: `${all.length} ${chPlural(all.length, ['розділ', 'розділи', 'розділів'])}` }),
+      h('button', { class: 'ch-create-btn', type: 'button', text: 'Створити', onclick: () => editOrCreateChapter(null) }));
     const grid = w ? [] : h('div', { class: 'ch-grid' });
     const fulls = [];
     all.forEach(ch => {
@@ -2838,30 +2894,19 @@ function mount(a) {
         chPaintFull(fullEl, ch, builds, retry);
         fulls.push([fullEl, ch, retry]);
       }
-      if (w) { const l = links[ch.id]; grid.push(w.card(ch, { link: !!(l && l.id && !l.closing), full: fullEl })); return; }  // на комп’ютері розділ — розворот книги
-      const cov = h('div', { class: 'ch-cover' + (ch.coverPath ? ' has' : ''), onclick: () => viewChapter(ch) },
-        h('span', { text: ch.period || '' })
-      );
-      if (ch.coverPath) {
-        coverBlob(coverOf(ch), true).then(b => { cov.style.backgroundImage = `url('${keep(URL.createObjectURL(b))}')`; }).catch(() => {});
-      }
-      const acts = h('div', { class: 'ch-actions' },
-        h('button', { class: 'link', type: 'button', text: 'Відкрити', onclick: () => viewChapter(ch) }),
-        h('button', { class: 'link', type: 'button', text: 'Поділитися', onclick: () => shareSheet(ch) })
-      );
-      if (ch.source !== 'cloud') {
-        acts.append(
-          h('button', { class: 'link', type: 'button', text: 'Змінити', onclick: () => editOrCreateChapter(ch) })
-        );
-      }
-      const syncTxt = ch.source === 'cloud' ? 'Google Drive' : (ch.syncState === 'synced' ? 'Синхронізовано з Drive' : (ch.syncState === 'quota_full' ? 'Диск переповнено (локально)' : 'Очікує синхронізації'));
-      const card = h('article', { class: 'ch-card' }, cov, h('div', { class: 'ch-body' },
-        h('div', { class: 'ch-head' }, h('b', { text: ch.title }),
-          ch.source !== 'cloud' ? moreMenu('Ще', [['Видалити', () => askDeleteChapter(ch, () => card.remove()), 'danger']]) : null),
-        ch.subtitle ? h('small', { text: ch.subtitle }) : null, h('small', { text: `Записів: ${ch.count || (ch.days ? ch.days.reduce((s, d) => s + d.entries.length, 0) : 0)}` }), h('small', { class: 'ch-sync-badge', text: syncTxt }), fullEl, acts));
+      if (w) { const l = links[ch.id]; grid.push(w.card(ch, { link: !!(l && l.id && !l.closing), full: fullEl })); return; }
+      const n = ch.count || (ch.days || []).reduce((s, d) => s + d.entries.length, 0), own = ch.source !== 'cloud';
+      // пишемо про Google Drive, лише коли щось не так
+      const note = !own || ch.syncState === 'synced' ? '' : ch.syncState === 'quota_full' ? 'У Google Drive немає місця: розділ лише на цьому телефоні' : 'Ще не в Google Drive';
+      const face = chFace(ch, 'tall', box => viewChapter(ch, box));
+      const share = h('button', { type: 'button', 'aria-label': 'Поділитися', title: 'Поділитися', onclick: () => shareSheet(ch) });
+      share.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M8 7.5l4-4 4 4M6 11.5v7A1.5 1.5 0 0 0 7.5 20h9a1.5 1.5 0 0 0 1.500-1.500v-7"/></svg>';
+      face.append(h('span', { class: 'gc-cnt', text: `${n} ${chPlural(n, ['запис', 'записи', 'записів'])}` }), h('div', { class: 'gc-bts' }, share,
+        own ? moreMenu('Дії з розділом', [['Змінити', () => editOrCreateChapter(ch)], ['Видалити', () => askDeleteChapter(ch, () => card.remove()), 'danger']]) : null));
+      const card = h('article', { class: 'ch-card', 'data-c': ch.id }, face, note ? h('p', { class: 'gc-note', text: note }) : null, fullEl);
       grid.append(card);
     });
-    if (w) root.replaceChildren(...grid); else root.append(grid);
+    if (w) root.replaceChildren(...grid); else { root.replaceChildren(top, grid); window.CSCards.fit(root); }
     // поки якась повна версія ще в дорозі, раз на 30 секунд перевіряємо стан від ПК (лише коли список глав на екрані)
     const pending = () => fulls.some(([el]) => !el.hidden && el.dataset.final !== '1');
     const poll = () => {
@@ -2947,7 +2992,7 @@ function mount(a) {
   if (window.CSWide) W = window.CSWide.mount({
     cloud, app: a.app, onTimeline: a.onTimeline, isoDay, pad, CH_MONTHS, CH_MONTHS_N, CH_WEEKDAYS, CH_THEMES, CH_V, chPlural, fmtSec, isDeletedLocal, markDeletedLocal, hasPc, pcDrive,
     isPoster, posterBlob, isVidPath, isVisual, isCircleMedia, textOf, lookOf, sentText, mediaEl, voicePlayerEl, transitMedia, readTlSnap, saveTlSnap, startBlock,
-    chapterBodyHtml, chViewMedia, chViewLoader, chWhole, coverOf, coverBlob, chRange, chNormStyle, chFocusPair, chPcOnlyVideos, chOrigText, entryKey, mediaKey, draftOf, shareSheet, askDeleteChapter, drawChapters, signedOut,
+    chapterBodyHtml, chViewMedia, chViewLoader, chWhole, coverOf, coverBlob, chRange, chNormStyle, chFocusPair, chPcOnlyVideos, chOrigText, entryKey, mediaKey, draftOf, chFace, chBox, chOpen, heroFirst, makingOf, birth, shareSheet, askDeleteChapter, drawChapters, signedOut,
     newChapter: () => editOrCreateChapter(null),
     hush: () => pauseOtherVideos(null), playing: () => voices.size > 0 || [...document.querySelectorAll('video,audio')].some(v => !v.paused),
     live: () => live,

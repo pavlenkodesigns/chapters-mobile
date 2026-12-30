@@ -1016,9 +1016,11 @@ function create(opts) {
       if (!m.blob || m.small) return m;
       const c = Object.assign({}, m); delete c.blob; return c;
     }) })) })) });
-  async function saveLocalChapter(ch) {
+  // stored() — розділ уже збережено на цьому пристрої; далі ще відправка в Google Drive (2.20.0)
+  async function saveLocalChapter(ch, stored) {
     const rec = Object.assign(leanChapter(ch), { updated: o.now(), source: 'local', syncState: 'pending', syncError: '' });
     await tx('chapters', 'readwrite', s => s.put(rec));
+    if (typeof stored === 'function') stored(rec);
     if (sessionStatus() === 'ok' && st.online) {
       if (chSyncP) await chSyncP.catch(() => {});  // відправка, що вже йде, могла взяти список ще без цієї глави
       const sr = await syncChaptersToDrive();
