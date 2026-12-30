@@ -224,14 +224,16 @@ function link() {
     const a = el.animate(k, { duration: ms || LEN, fill: 'both', easing: 'linear' }); films.push(a); return a;
   }
   function fly() {
-    const p = fit(), U = p.B / 390, hero = $('header.hero'), img = hero && hero.classList.contains('img') ? hero.style.backgroundImage : '', text = hero && hero.querySelector('.in'), aim = (img ? hero : text || doc.body).getBoundingClientRect();
+    const p = fit(), U = p.B / 390, hero = $('header.hero'), img = hero && hero.classList.contains('img') ? hero.style.backgroundImage : '', text = hero && hero.querySelector('.in'), aim = (hero || doc.body).getBoundingClientRect();
     p.X = aim.left + aim.width / 2; p.Y = (Math.max(aim.top, 0) + Math.min(aim.bottom, p.H)) / 2;
     // останні знімки розділу — попереду, перші — біля самої обкладинки; коли їх менше, ніж місць, вони йдуть по колу
     const P = info.pics, hop = [7, 11, 13, 5, 3, 1].find(x => P % x) || 1; p.slots = Array.from({ length: N }, (_, j) => { const i = N - 1 - j; return i < P ? i : i * hop % P; });
     days = [...doc.querySelectorAll('section.day[id^="d-"]')].map(s => s.id.slice(2)).filter(s => /^\d{4}-\d\d-\d\d$/.test(s));
     if (days.length) { day = doc.createElement('div'); day.id = 'fly-day'; day.className = 'fly'; day.setAttribute('aria-hidden', 'true'); day.append(doc.createElement('b'), doc.createElement('span')); day.style.setProperty('--u', U + 'px'); doc.body.append(day); stamp(0); }
-    if (img) {  // точна копія обкладинки летить, а справжня чекає під нею
-      pic = doc.createElement('div'); pic.id = 'fly-pic'; pic.className = 'fly'; const b = doc.createElement('b'); b.style.backgroundImage = img; b.style.backgroundPosition = hero.style.backgroundPosition; b.append(doc.createElement('i')); pic.append(b); hero.prepend(pic);
+    // точна копія обкладинки летить, а справжня чекає на її місці. Обкладинка без фото — така сама картка, лише одного кольору
+    const curb = innerWidth > 640 ? [36, 36] : [0, 38 * aim.width / 390];  // скруглення на місці: угорі й унизу, як у chapter-page.css
+    if (hero) {
+      pic = doc.createElement('div'); pic.id = 'fly-pic'; pic.className = 'fly'; const b = doc.createElement('b'); if (img) { const c = doc.createElement('div'), veil = doc.createElement('i'); c.className = 'cpic'; veil.className = 'cveil'; c.append(veil); b.className = 'ph'; b.style.backgroundImage = img; b.style.backgroundPosition = hero.style.backgroundPosition; b.append(c); } pic.append(b); hero.prepend(pic);
       pic.style.transformOrigin = `50% ${(p.Y - aim.top).toFixed(1)}px`;
     }
     const wait = $('#fly-wait'); if (wait) wait.remove();
@@ -239,10 +241,10 @@ function link() {
     film($('#fly-r'), u => ({ opacity: 1 - smooth(seg(u, .02, .24)), transform: `scale(${(1 + 7 * seg(u, 0, .28) ** 2).toFixed(4)})` }));
     if (pic) {
       film(pic, u => { const [x, y] = eye(u, p); return { opacity: seg(u, .03, .16), transform: `translate(${(x - p.X).toFixed(2)}px,${(y - p.Y).toFixed(2)}px) scale(${(1 / (1 + DEEP * (1 - path(u)))).toFixed(4)})` }; });
-      film(pic.firstChild, u => ({ clipPath: `inset(0px round ${(58 * U * (1 - smooth(seg(u, .42, .97)))).toFixed(1)}px)` })); film(pic.firstChild.firstChild, u => ({ opacity: smooth(seg(u, .7, .95)) }));
+      film(pic.firstChild, u => { const k = smooth(seg(u, .42, .97)), [a, b] = curb.map(r => (58 * U + (r - 58 * U) * k).toFixed(1) + 'px'); return { clipPath: `inset(0px round ${a} ${a} ${b} ${b})` }; }); film(pic.querySelector('.cveil'), u => ({ opacity: smooth(seg(u, .7, .95)) }));
     }
     film(text, u => { const a = smooth(seg(u, .74, .97)); return { opacity: a, transform: `translateY(${((1 - a) * 16 * U).toFixed(1)}px)` }; });
-    film(day, u => ({ opacity: seg(u, .08, .18) * (1 - smooth(img ? seg(u, .7, .88) : seg(u, .56, .74))), transform: `translateY(${(p.H * .43 - 92 * U).toFixed(1)}px)` }));
+    film(day, u => ({ opacity: seg(u, .08, .18) * (1 - smooth(seg(u, .6, .76))), transform: `translateY(${(p.H * .43 - 92 * U).toFixed(1)}px)` }));
     film($('#fly-bg'), u => ({ opacity: 1 - smooth(seg(u, .5, .92)) }));
     for (const a of films) a.startTime = T0;
     info.how = 'fly'; requestAnimationFrame(tick); timer = setTimeout(land, LEN + 300);

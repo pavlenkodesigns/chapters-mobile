@@ -957,12 +957,12 @@ function mount(K) {
 
   /* сторінка розділу живе у власному вікні всередині (chapter-view.html) — та сама, що на телефоні й за посиланням */
   const FRAME = 'html{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--t2) 45%,transparent) transparent}html.tel{scrollbar-width:none}'
-    + '.edit .hero.img{cursor:grab;touch-action:none}.edit .hero.img.drag{cursor:grabbing}.edit .hero.img::after{content:"Потягни фото, щоб вибрати кадр";position:absolute;top:18px;left:50%;transform:translateX(-50%);padding:8px 16px;border-radius:999px;background:rgba(0,0,0,.5);color:#fff;font:500 14px/1.3 var(--sans);white-space:nowrap;backdrop-filter:blur(8px);transition:opacity .2s}.edit .hero.img.drag::after{opacity:0}'
+    + '.edit .hero.img{cursor:grab;touch-action:none}.edit .hero.img.drag{cursor:grabbing}.edit .hero.img::after{content:"Потягни фото, щоб вибрати, що видно";position:absolute;top:20px;left:50%;transform:translateX(-50%);padding:8px 16px;border-radius:999px;background:rgba(0,0,0,.42);color:rgba(255,255,255,.92);font:500 14px/1.3 var(--sans);white-space:nowrap;pointer-events:none;transition:opacity .2s}.edit .hero.img.drag::after{opacity:0}'
     + '.edit .dtt,.edit .dtx{cursor:text}.nm{margin-left:auto;padding:8px 15px;border:0;border-radius:999px;background:var(--s2);color:var(--t);font:500 14px/1.3 var(--sans);cursor:pointer;opacity:0;transition:opacity .15s}.day:hover .nm,.nm:focus-visible{opacity:1}@media(hover:none){.nm{opacity:1}}'
     + '.nothing{padding:26vh 24px;text-align:center;color:var(--t2)}.noname h1{opacity:.45}';
   // форму фото, які ще без розмірів, беремо з того, що вже бачили: місце під ними стоїть одразу
   const dress = ch => Object.assign({}, ch, { days: (ch.days || []).map(d => Object.assign({}, d, { entries: (d.entries || []).map(e => Object.assign({}, e, { media: (e.media || []).map(m => m.w > 0 || !sizes.has(m.id) ? m : Object.assign({}, m, sizes.get(m.id))) })) })) });
-  // o: {edit, min, focus(fx, fy), day(d), first — обкладинка, яку вже видно на картці, after() — коли картка виросла: важку сторінку вставляємо тоді}
+  // o: {edit, min, focus(fx, fy, z) — на обкладинці видно іншу частину фото, home() — слово Rozdily в кінці розділу, day(d), first — обкладинка, яку вже видно на картці, after() — коли картка виросла: важку сторінку вставляємо тоді}
   function page(o) {
     const fr = el('iframe'), cover_ = el('div', 'w-wait', el('span', 'spinner')), box = el('div', 'w-stage', fr, cover_), urls = new Map(), LINE = 90;
     let w = 'pc', run = 0, heard = [], shown_ = false, place = null, inW = 0, own = -1, last = null;
@@ -979,13 +979,15 @@ function mount(K) {
         const s = d.createElement('style'); s.textContent = FRAME; d.head.append(s); d.documentElement.classList.toggle('edit', !!o.edit); inW = win_.innerWidth;
         win_.addEventListener('scroll', mark__, { passive: true });
         win_.addEventListener('resize', () => { if (win_.innerWidth === inW) return; if (place && place.e.isConnected) hold_(place.e); inW = win_.innerWidth; mark__(); });
-        win_.addEventListener('keydown', e => { if (e.key !== 'Escape') return; const lb = d.querySelector('#lb'); if ((lb && lb.style.display === 'flex') || d.querySelector('#tocp:popover-open')) return; e.preventDefault(); escape_(); }, true);
+        win_.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (inner(false)) return; e.preventDefault(); escape_(); }, true);
         ['dragover', 'drop'].forEach(n => win_.addEventListener(n, e => e.preventDefault()));
         if (o.day) win_.addEventListener('click', e => { const x = e.target.closest && e.target.closest('.nm,.dtt,.dtx'), day = x && x.closest('.day'); if (day) o.day(day.id.slice(2)); });
         res();
       }, { once: true });
     });
     ready.catch(() => {}); fr.src = `chapter-view.html?v=${K.CH_V}`;
+    // чи відкрите щось поверх самої сторінки: фото на весь екран або зміст. go — закрити його
+    const inner = go => { try { const p = W_().chapterPage; if (!p || !p.busy()) return false; if (go) p.shut(); return true; } catch (_) { return false; } };
     function fit() {
       const tel = w === 'phone', W0 = box.clientWidth, H0 = box.clientHeight; box.classList.toggle('tel', tel);
       const k = !tel && o.min && W0 && W0 < o.min ? W0 / o.min : 0;
@@ -1007,18 +1009,23 @@ function mount(K) {
         if (nm) nm.textContent = a || c ? 'Змінити заголовок' : 'Додати заголовок';
         const l = d.querySelector(`#toc a[href="#${s.id}"] span`); if (l) l.textContent = a || WEEK[at(k).getDay()];
       }
+      if (W_().chapterPage) W_().chapterPage.fit();  // довга назва стає дрібнішою, як і на готовій сторінці
     }
-    // обкладинку можна посунути мишею просто в перегляді
+    // обкладинку можна посунути мишею просто в перегляді; наближає її повзунок ліворуч або щипок на тачпаді
+    const zone = (h, x, y, z) => { h.style.backgroundPosition = `${x}% ${y}%`; h.style.setProperty('--fx', x + '%'); h.style.setProperty('--fy', y + '%'); h.style.setProperty('--z', z); };
+    const zoneOf = h => [...h.style.backgroundPosition.split(' ').map(parseFloat), parseFloat(h.style.getPropertyValue('--z')) || 1];
+    function near_(z) { const d = DOC(), h = d && d.querySelector('.hero.img'); if (h) { const [x, y] = zoneOf(h); zone(h, x, y, z); } }
     function drag() {
-      const h = DOC().querySelector('.hero.img'); if (!h) return; let s = null, nat = null; const pos_ = () => h.style.backgroundPosition.split(' ').map(parseFloat);
+      const h = DOC().querySelector('.hero.img'); if (!h) return; let s = null, nat = null;
       const size_ = () => { const u = /url\(["']?(.+?)["']?\)/.exec(h.style.backgroundImage); if (u && !nat) measure(u[1]).then(x => { nat = x; }); };
       h.onpointerenter = size_;
-      h.onpointerdown = e => { if (e.button || e.target.closest('a')) return; size_(); const [fx, fy] = pos_(); s = { x: e.clientX, y: e.clientY, fx, fy }; h.setPointerCapture(e.pointerId); h.classList.add('drag'); e.preventDefault(); };
+      h.onpointerdown = e => { if (e.button || e.target.closest('a')) return; size_(); const [fx, fy, z] = zoneOf(h); s = { x: e.clientX, y: e.clientY, fx, fy, z }; h.setPointerCapture(e.pointerId); h.classList.add('drag'); e.preventDefault(); };
       h.onpointermove = e => {
-        if (!s || !nat) return; const a = h.clientWidth, b = h.clientHeight, k = Math.max(a / nat.w, b / nat.h), mx = nat.w * k - a, my = nat.h * k - b, f = (v, d, m) => m > 1 ? clamp(v - d / m * 100, 0, 100) : v;
-        h.style.backgroundPosition = `${f(s.fx, e.clientX - s.x, mx).toFixed(1)}% ${f(s.fy, e.clientY - s.y, my).toFixed(1)}%`;
+        if (!s || !nat) return; const a = h.clientWidth, b = h.clientHeight, k = Math.max(a / nat.w, b / nat.h) * s.z, mx = nat.w * k - a, my = nat.h * k - b, f = (v, d, m) => m > 1 ? clamp(v - d / m * 100, 0, 100) : v;
+        zone(h, f(s.fx, e.clientX - s.x, mx).toFixed(2), f(s.fy, e.clientY - s.y, my).toFixed(2), s.z);
       };
-      h.onpointerup = h.onpointercancel = () => { if (!s) return; s = null; h.classList.remove('drag'); const [fx, fy] = pos_(); if (o.focus) o.focus(fx, fy); };
+      h.onpointerup = h.onpointercancel = () => { if (!s) return; s = null; h.classList.remove('drag'); if (o.focus) o.focus(...zoneOf(h)); };
+      h.onwheel = e => { if (!e.ctrlKey) return; e.preventDefault(); const [x, y, z] = zoneOf(h), n = clamp(z * Math.exp(-e.deltaY * .012), 1, 4); zone(h, x, y, Math.round(n * 100) / 100); if (o.focus) o.focus(...zoneOf(h)); };
     }
     function goTo(to) {
       const d = DOC(), win_ = W_(), s = to === 'top' ? d.body : to && d.getElementById('d-' + to); if (!s) return; const far = Math.abs(s.getBoundingClientRect().top) > win_.innerHeight * 3;
@@ -1036,7 +1043,7 @@ function mount(K) {
         if (!(whole.days || []).length) d.querySelector('main').innerHTML = `<p class="nothing">${o.edit ? 'У цьому періоді немає обраних записів.' : 'У розділі немає записів.'}</p>`;
         if (o.edit) d.querySelectorAll('main>.day>.dh').forEach(h => { const b = d.createElement('button'); b.type = 'button'; b.className = 'nm'; const t = h.querySelector('.dtt'); if (t) t.before(b); else h.append(b); });
         const first = o.first && !shown_ ? K.heroFirst(win_, d, o.first) : null;
-        K.chViewLoader(win_, d, R.items, o.edit ? urls : null);
+        K.chViewLoader(win_, d, R.items, o.edit ? urls : null); win_.chapterHost = { big: K.chBig(win_, R.items), home: o.home || (() => {}) };
         const real = win_.addEventListener; win_.addEventListener = (...a) => { heard.push(a); return real.apply(win_, a); };
         try { win_.chapterInit(); } finally { delete win_.addEventListener; }
         shown_ = true; if (o.edit) { names(Object.assign({}, ch, { intro: K.chNormStyle(ch).intro })); drag(); } fit();
@@ -1045,7 +1052,7 @@ function mount(K) {
       } catch (x) { told(); if (n !== run) return; cover_.hidden = false; cover_.replaceChildren(el('p', '', 'Не вдалося відкрити розділ. Перевір інтернет і спробуй ще раз.'), btn('w-chip', '', () => { cover_.replaceChildren(el('span', 'spinner')); draw(...last); }, 'Спробувати ще раз')); }
     }
     const seg = el('div', 'w-seg', [['pc', 'Комп’ютер'], ['phone', 'Телефон']].map(([k, t]) => { const b = btn(k === 'pc' ? 'on' : '', '', () => { w = k; [...seg.children].forEach(x => x.classList.toggle('on', x === b)); fit(); }, t); return b; })); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Як показати розділ');
-    return { box, seg, draw, drawn, names, goTo, fit, phone: () => w === 'phone', top: () => { try { return W_().scrollY || 0; } catch (_) { return 0; } }, theme(t) { const d = DOC(); if (shown_ && d) { d.documentElement.dataset.theme = t; fr.className = t; } }, end() { run++; if (ro) ro.disconnect(); } };
+    return { box, seg, draw, drawn, names, goTo, fit, inner, near: near_, phone: () => w === 'phone', top: () => { try { return W_().scrollY || 0; } catch (_) { return 0; } }, theme(t) { const d = DOC(); if (shown_ && d) { d.documentElement.dataset.theme = t; fr.className = t; } }, end() { run++; if (ro) ro.disconnect(); } };
   }
 
   /* готовий розділ */
@@ -1056,11 +1063,11 @@ function mount(K) {
   function read(ch, from, start) {
     if (reader) reader.close(true); K.hush(); shut(); const ret = back(), go = start || window.CSCards.fromCard(from), own = ch.source !== 'cloud';
     let film = null, gone = false;
-    const pg = page({ first: go && go.shot && go.shot.blob, after: () => film.grown });
+    const pg = page({ first: go && go.shot && go.shot.blob, after: () => film.grown, home: () => reader && reader.close() });
     const head = el('header', '', el('b', '', ch.title || 'Розділ'), pg.seg, el('div', 'w-acts', btn('w-chip', '', () => K.shareSheet(ch), 'Поділитися'), own && btn('w-chip', '', () => { reader.close(true); wizard(ch); }, 'Змінити'), btn('w-white', '', () => reader.close(), 'Закрити')));
     const box = el('div', 'only-wide', head, pg.box); box.id = 'w-read'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', 'Розділ');
     // now — без повернення в картку: одразу відкривається щось інше
-    reader = { async close(now) { if (gone) return; gone = true; reader = null; if (!now) await film.close(pg.phone() ? null : K.chBox(ch.id, true)); pg.end(); box.remove(); $$('.gc-back').forEach(x => x.remove()); lock(); ret(); } };
+    reader = { esc() { if (!pg.inner(true)) reader.close(); }, async close(now) { if (gone) return; gone = true; reader = null; if (!now) await film.close(pg.phone() ? null : K.chBox(ch.id, true)); pg.end(); box.remove(); $$('.gc-back').forEach(x => x.remove()); lock(); ret(); } };
     document.body.append(box); lock(); pg.fit();
     film = K.chOpen(ch, { host: box, bar: head, view: pg.box, start: go, gutter: gutter(), ready: () => pg.drawn, top: () => pg.top() });
     pg.draw(ch); $('.w-white', box).focus({ preventScroll: true }); return film.grown;
@@ -1069,23 +1076,26 @@ function mount(K) {
   /* ---------- новий розділ: ліворуч налаштування, праворуч сам розділ, зміни видно одразу ---------- */
   let wiz = null;
   const periods = () => { const t = today(), y = +t.slice(0, 4), m = +t.slice(5, 7); return [['7 днів', add(t, -6), t], ['30 днів', add(t, -29), t], ['Цей місяць', t.slice(0, 8) + '01', t], ['Минулий місяць', iso(new Date(y, m - 2, 1, 12)), iso(new Date(y, m - 1, 0, 12))], ['Цей рік', y + '-01-01', t]]; };
-  const TOPS = [['big', 'Велика'], ['compact', 'Компактна'], ['minimal', 'Без фото']], WEEK_S = ['нд', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+  const WEEK_S = ['нд', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
   function wizard(existing) {
     if (wiz) wiz.close(true); if (reader) reader.close(); K.hush(); shut();
     const dr = K.draftOf(existing), S = dr.state, ret = back(), thumbs = new Map(), days_l = new Map(); if (!existing) { S.start = add(today(), -29); S.end = today(); }
     let every = false, timer = 0, timerTo, busy_ = 0, saving = false, dead = false, loaded = false;
-    const pg = page({ edit: true, min: 1280, focus(fx, fy) { const r = v => { const n = Math.round(v); return n === 1 ? 2 : n; }; S.coverFocus = { x: r(fx), y: r(fy) }; }, day(d) { const a = $(`.w-wd[data-d="${d}"]`, items_); if (!a) return; a.scrollIntoView({ block: 'center', behavior: 'instant' }); $('input', a).focus({ preventScroll: true }); } });
+    const pg = page({ edit: true, min: 1280, focus(x, y, z) { S.coverFocus = { x, y, z }; nearer(); }, day(d) { const a = $(`.w-wd[data-d="${d}"]`, items_); if (!a) return; a.scrollIntoView({ block: 'center', behavior: 'instant' }); $('input', a).focus({ preventScroll: true }); } });
     const id = (n, i) => { n.id = i; return n; }, field = (n, label, ph) => { n.setAttribute('aria-label', label); if (ph) n.placeholder = ph; n.autocomplete = 'off'; return n; };
     const date = (label, v) => { const i = el('input'); i.type = 'date'; i.max = today(); i.value = v; return el('label', 'w-fl', el('small', '', label), i); };
     const from = date('З дати', S.start), till = date('По дату', S.end), pills = id(el('div', 'w-pills'), 'w-pills');
     const title = field(el('input'), 'Назва', 'Наприклад, Літо 2026'), sub = field(el('input'), 'Підзаголовок', 'Підзаголовок (необов’язково)'), intro = field(el('textarea'), 'Вступ від автора', 'Кілька слів перед початком (необов’язково)');
     title.type = sub.type = 'text'; intro.rows = 2; title.value = S.title; sub.value = S.subtitle; intro.value = S.style.intro; grow(intro);
-    const moreC = btn('', '', () => { every = !every; coversOf(); }), covers_ = id(el('div'), 'w-covers'), covBox = el('section', '', el('h2', '', 'Обкладинка', moreC), covers_);
-    const themes = id(el('div'), 'w-themes'), tops = el('div', 'w-pills'), num = el('small'), items_ = id(el('div'), 'w-items'), pcNote = el('p', 'w-tip'); pcNote.hidden = true;
+    const moreC = btn('', '', () => { every = !every; coversOf(); }), covers_ = id(el('div'), 'w-covers'), zoom_ = el('input'), zoomBox = el('label', 'w-zoom', el('span', '', 'Наближення'), zoom_), covBox = el('section', '', el('h2', '', 'Обкладинка', moreC), covers_, zoomBox);
+    zoom_.type = 'range'; zoom_.min = 100; zoom_.max = 400; zoom_.step = 1;
+    const nearer = () => { const z = S.coverFocus.z || 1; zoom_.value = Math.round(z * 100); zoom_.style.setProperty('--p', ((z - 1) / 3 * 100).toFixed(1) + '%'); };
+    zoom_.oninput = () => { const z = zoom_.value / 100; S.coverFocus = Object.assign({}, S.coverFocus, { z }); pg.near(z); nearer(); }; zoom_.onpointerdown = () => pg.goTo('top');
+    const themes = id(el('div'), 'w-themes'), num = el('small'), items_ = id(el('div'), 'w-items'), pcNote = el('p', 'w-tip'); pcNote.hidden = true;
     const panel_ = el('div', 'w-panel',
       el('section', '', el('h2', '', 'Період'), pills, el('div', 'w-two', from, till)),
       el('section', '', el('h2', '', 'Назва'), el('label', 'w-fl', title), el('label', 'w-fl', sub), el('label', 'w-fl', intro)), covBox,
-      el('section', '', el('h2', '', 'Тема'), themes, el('h2', 'gap', 'Верх сторінки'), tops),
+      el('section', '', el('h2', '', 'Тема'), themes),
       el('section', '', el('h2', '', 'Дні та записи', num), el('p', 'w-dim', 'Дай дню заголовок, а зайве прибери: натисни на фото чи текст.'), pcNote, items_));
     const ok = btn('w-white', '', () => save_(), existing ? 'Зберегти зміни' : 'Створити розділ');
     const box = el('div', 'only-wide', el('header', '', el('b', '', existing ? 'Змінити розділ' : 'Новий розділ'), pg.seg, el('div', 'w-acts', btn('w-chip', '', () => wiz.esc(), 'Закрити'), ok)), panel_, pg.box);
@@ -1096,7 +1106,7 @@ function mount(K) {
     wiz = {
       close() { dead = true; unmake(); clearTimeout(timer); pg.end(); eyes_.disconnect(); thumbs.forEach(p => p.then(u => u && URL.revokeObjectURL(u))); box.remove(); wiz = null; lock(); ret(); },
       dirty: () => loaded && !saving && print() !== clean,
-      async esc() { if (saving) return; if (loaded && print() !== clean && !(await ask('Закрити без збереження? Зміни в розділі пропадуть.', 'Закрити', 'Лишитися'))) return; if (wiz && !dead) wiz.close(); }
+      async esc() { if (saving || pg.inner(true)) return; if (loaded && print() !== clean && !(await ask('Закрити без збереження? Зміни в розділі пропадуть.', 'Закрити', 'Лишитися'))) return; if (wiz && !dead) wiz.close(); }
     };
     // зліва тицьнули кілька разів поспіль — сторінку складаємо один раз
     function soon(to) { if (to) timerTo = to; clearTimeout(timer); timer = setTimeout(() => { const t = timerTo; timerTo = null; pg.draw(look_(), t); }, 130); }
@@ -1109,12 +1119,11 @@ function mount(K) {
       pills.replaceChildren(...periods().map(([t, a, b]) => btn(a === S.start && b === S.end ? 'on' : '', '', () => range(a, b), t)));
       $('input', from).value = S.start; $('input', till).value = S.end;
       themes.replaceChildren(...Object.entries(K.CH_THEMES).map(([k, x]) => btn(k + (S.style.theme === k ? ' on' : ''), '', () => { S.style.theme = k; pg.theme(k); chrome(); }, el('b', '', x.label))));
-      tops.replaceChildren(...TOPS.map(([k, t]) => btn(S.style.cover === k ? 'on' : '', '', () => { S.style.cover = k; chrome(); coversOf(); soon('top'); }, t)));
     }
     function coversOf() {
-      dr.keepCover(); const p = dr.photos(); covBox.hidden = !p.length || S.style.cover === 'minimal'; if (covBox.hidden) return;
+      dr.keepCover(); const p = dr.photos(), pic = S.style.cover !== 'minimal'; covBox.hidden = !p.length; if (covBox.hidden) return; zoomBox.hidden = !pic; nearer();
       moreC.hidden = p.length <= 10; moreC.textContent = every ? 'Згорнути' : `Усі ${p.length}`;
-      covers_.replaceChildren(...p.slice(0, every ? 400 : 10).map((x, i) => { const b = btn('w-th' + (x.path === S.coverPath ? ' on' : ''), 'Фото ' + (i + 1), () => { S.coverPath = x.path; S.coverFocus = { x: 50, y: 50 }; coversOf(); soon('top'); }); b.removeAttribute('title'); dressTile(b, x.m); return b; }));
+      covers_.replaceChildren(...p.slice(0, every ? 400 : 10).map((x, i) => { const b = btn('w-th' + (pic && x.path === S.coverPath ? ' on' : ''), 'Фото ' + (i + 1), () => { if (pic && x.path === S.coverPath) return; dr.setCover(x.path); coversOf(); soon('top'); }); b.removeAttribute('title'); dressTile(b, x.m); return b; }));
     }
     // що є в дні: кожне фото, відео, голосове й текст окремо
     const parts = d => d.entries.flatMap((e, i) => { const ek = K.entryKey(d.date, e, i), t = words(e); return [...(e.media || []).map((m, mi) => ({ e, m, set: S.excludedMedia, k: K.mediaKey(ek, m, mi) })), ...(t ? [{ e, t, set: S.excludedText, k: ek }] : [])]; });
@@ -1224,7 +1233,7 @@ function mount(K) {
     else if (!sheet().hidden) app.closeComposer();
     else if (viewer) leaveView();
     else if (wiz) wiz.esc();
-    else if (reader) reader.close();
+    else if (reader) reader.esc();
     else if (pick) { pick = 0; cal(); }
     else if (seated() && document.activeElement === txt) { txt.blur(); widen(false); }
     else return false;

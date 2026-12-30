@@ -1,37 +1,230 @@
+/* Rozdily: скрипт сторінки розділу (новий вигляд, 2.22.0). Один і той самий у застосунку, за посиланням, у файлі розділу й у програмі на комп’ютері.
+   Розділи, складені раніше (надіслані посилання, програма на комп’ютері до 3.21), він сам доводить до нового вигляду.
+   window.chapterNeed(el, twin) — дати файл тому, хто його ще не має; twin — це саме відео, відкрите на весь екран: файл потрібен йому.
+   window.chapterHost — що вміє вікно навколо сторінки: { close, share, more: [[назва, дія, небезпечна]], home, big(el) — більше фото } */
 function chapterInit(){
-const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],hero=$('.hero'),bar=$('#bar'),prog=$('#prog'),need=window.chapterNeed;
-document.documentElement.classList.add('js');
-const im=$$('img.z'),lb=$('#lb'),lbi=lb.querySelector('img');let k=0;
-function show(n){if(!im.length)return;k=(n+im.length)%im.length;const m=im[k],u=m.currentSrc||m.getAttribute('src');
- if(u)lbi.src=u;else{lbi.removeAttribute('src');if(need)need(m).then(()=>{if(im[k]===m)lbi.src=m.currentSrc||m.getAttribute('src')},()=>{})}
- const fg=m.closest('figure'),c=fg&&fg.querySelector('figcaption');lb.querySelector('p').textContent=c?c.textContent:'';lb.style.display='flex'}
-im.forEach((m,n)=>m.onclick=e=>{e.preventDefault();show(n)});
-$('#pv').onclick=e=>{e.stopPropagation();show(k-1)};$('#nx').onclick=e=>{e.stopPropagation();show(k+1)};
-$('#x').onclick=()=>lb.style.display='none';lb.onclick=e=>{if(e.target===lb)lb.style.display='none'};
-addEventListener('keydown',e=>{if(lb.style.display!='flex')return;if(e.key=='Escape')lb.style.display='none';if(e.key=='ArrowLeft')show(k-1);if(e.key=='ArrowRight')show(k+1)});
-let sx=0;lb.addEventListener('touchstart',e=>{sx=e.touches[0].clientX},{passive:true});
-lb.addEventListener('touchend',e=>{const d=e.changedTouches[0].clientX-sx;if(Math.abs(d)>60)show(k+(d<0?1:-1))});
-$$('.car').forEach(c=>{const t=c.querySelector('.ctr'),s=[...t.children],d=c.querySelectorAll('.cdots i'),nm=c.querySelector('.cnum');let j=0;
- const f=s[0]&&s[0].querySelector('img,video'),fit=(w,h)=>{if(w&&h)t.style.setProperty('--car',Math.max(.75,Math.min(1.91,w/h)))};
- if(f){if(f.tagName=='IMG'){if(f.complete&&f.naturalWidth)fit(f.naturalWidth,f.naturalHeight);else f.addEventListener('load',()=>fit(f.naturalWidth,f.naturalHeight))}else f.addEventListener('loadedmetadata',()=>fit(f.videoWidth,f.videoHeight))}
- t.addEventListener('scroll',()=>{const i=Math.round(t.scrollLeft/(t.clientWidth||1));if(i==j)return;j=i;d.forEach((x,n)=>x.classList.toggle('on',n==i));if(nm)nm.textContent=(i+1)+'/'+s.length;s.forEach((x,n)=>{if(n!=i)x.querySelectorAll('video').forEach(v=>v.pause())})},{passive:true});
- c.querySelector('.pv').onclick=()=>t.scrollTo({left:Math.max(0,j-1)*t.clientWidth,behavior:'smooth'});c.querySelector('.nx').onclick=()=>t.scrollTo({left:Math.min(s.length-1,j+1)*t.clientWidth,behavior:'smooth'})});
-const aps=$$('.ap'),vids=$$('video'),PLAY='<svg viewBox="0 0 24 24"><path d="M8 5.14v14l11-7-11-7z"/></svg>',PAUSE='<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>';
+const D=document,R=D.documentElement,$=(s,e)=>(e||D).querySelector(s),$$=(s,e)=>[...(e||D).querySelectorAll(s)],need=window.chapterNeed,host=window.chapterHost||{};
+const HOME='https://pavlenkodesigns.github.io/chapters-mobile/',calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const clamp=(v,a=0,b=1)=>Math.min(b,Math.max(a,v)),lerp=(a,b,k)=>a+(b-a)*k,smooth=k=>k*k*(3-2*k),mod=(a,n)=>((a%n)+n)%n;
+const make=(tag,cls,html)=>{const n=D.createElement(tag);if(cls)n.className=cls;if(html)n.innerHTML=html;return n};
+// час дотику беремо в самого дотику: телефон на мить задумався — швидкість пальця й подвійний дотик однаково визначаться правильно
+const when=e=>{const t=performance.now();return e.timeStamp>0&&Math.abs(t-e.timeStamp)<1500?e.timeStamp:t};
+const place=e=>{const a=e.getBoundingClientRect();return{x:a.left,y:a.top,w:a.width,h:a.height}};
+const ICON={x:'<path d="M6 6l12 12M18 6 6 18"/>',share:'<path d="M12 15V3.500M7.500 7.500 12 3l4.500 4.500M6 11.500H5A1.500 1.500 0 0 0 3.500 13v6.500A1.500 1.500 0 0 0 5 21h14a1.500 1.500 0 0 0 1.500-1.500V13a1.500 1.500 0 0 0-1.500-1.500h-1"/>',
+dots:'<circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/>',down:'<path d="m5 9 7 7 7-7"/>',up:'<path d="M12 20V4.500M5 11.500l7-7 7 7"/>',go:'<path d="M7 17 17 7M8.500 7H17v8.500"/>',
+link:'<path d="M10 13.500a4.200 4.200 0 0 0 6.100.300l3-3a4.200 4.200 0 0 0-6-6l-1.400 1.400M14 10.500a4.200 4.200 0 0 0-6.100-.300l-3 3a4.200 4.200 0 0 0 6 6l1.400-1.400"/>',left:'<path d="m15 5-7 7 7 7"/>',right:'<path d="m9 5 7 7-7 7"/>',
+play:'<path d="M8 5.140v14l11-7-11-7z"/>',pause:'<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>'};
+const svg=k=>'<svg viewBox="0 0 24 24" aria-hidden="true">'+ICON[k]+'</svg>',btn=(cls,label,k)=>'<button type="button" class="'+cls+'" aria-label="'+label+'">'+svg(k)+'</button>';
+R.classList.add('js');
+
+/* ---------- розміри: U — одиниця макета в точках екрана, SAT — висота смуги з годинником ---------- */
+let U=1,SAT=0;const probe=make('i','sat'),wide=()=>innerWidth>640;D.body.append(probe);
+function measure(){U=wide()?1.16:(R.clientWidth||390)/390;R.style.setProperty('--u',U+'px');SAT=probe.offsetHeight}
+measure();
+
+/* ---------- обкладинка ---------- */
+const hero=$('.hero'),isPic=()=>!!hero&&hero.classList.contains('img');
+if(hero&&!$('.cpic',hero))hero.insertAdjacentHTML('afterbegin','<div class="cpic"><i class="cveil"></i></div><i class="cfrost"></i>');
+// слова завжди вміщаються: довга назва стає дрібнішою, а не вилазить під кнопки
+function fitCover(){
+ const t=hero&&$('.in',hero),h1=t&&$('h1',t),k=hero?hero.offsetWidth/390:0;if(!h1||!k)return;
+ const sat=wide()?0:SAT,room=312*k+Math.max(0,sat-59*k)-sat-90*k;let a=24,b=46;h1.style.overflowWrap='normal';
+ while(a<b){const h=a+b+1>>1;hero.style.setProperty('--h',h);if(t.offsetHeight-24*k<=room&&h1.offsetHeight<=h*k*3.27&&h1.scrollWidth<=h1.offsetWidth+1)a=h;else b=h-1}
+ h1.style.overflowWrap='';hero.style.setProperty('--h',a);hero.style.setProperty('--tx',clamp(t.offsetHeight/hero.offsetHeight*100,36,78).toFixed(1)+'%');
+}
+// адреса фото обкладинки й частина, яку вибрала людина: x, y — де вона, 0…1; z — у скільки разів наближено
+const coverUrl=()=>{const m=/url\((["']?)(.+?)\1\)/.exec(hero.style.backgroundImage||'');return m?m[2]:''};
+const spot=()=>{const s=hero.style,p=(s.backgroundPosition||'').split(' ').map(parseFloat),n=v=>isFinite(v)?v/100:.5;return{x:n(p[0]),y:n(p[1]),z:parseFloat(s.getPropertyValue('--z'))||1}};
+// що світліше фото під словами й кнопками, то щільніша тінь під ними: на снігу все читається, а темні фото зайвий раз не темнішають
+let mini={u:'',p:null},shadeT=0;
+function small(u){
+ if(mini.u!==u){const im=new Image();let s=u;if(/^https:\/\/lh\d/.test(u)){im.crossOrigin='anonymous';s=u.replace(/=[a-z0-9-]+$/i,'=s96')}im.src=s;mini={u,p:im.decode().then(()=>im,()=>null)}}
+ return mini.p;
+}
+async function shade(){
+ shadeT=0;const u=isPic()&&coverUrl();if(!u)return;const im=await small(u);if(!im||!hero.isConnected||coverUrl()!==u)return;
+ try{const c=make('canvas');c.width=40;c.height=32;const g=c.getContext('2d',{willReadFrequently:true}),p=spot(),r=im.naturalWidth/im.naturalHeight/1.25,w=Math.max(1,r)*p.z*40,h=Math.max(1,1/r)*p.z*32;
+  g.drawImage(im,(40-w)*p.x,(32-h)*p.y,w,h);const d=g.getImageData(0,0,40,32).data,tx=parseFloat(hero.style.getPropertyValue('--tx'))||41;
+  const light=(a,b)=>{const l=[];for(let i=a*160;i<b*160;i+=4)l.push(d[i]*.3+d[i+1]*.59+d[i+2]*.11);return clamp((l.sort((x,y)=>x-y)[Math.floor(l.length*.8)]-110)/110)};
+  const top=light(0,8),s=[0,0,0];hero.style.setProperty('--vk',light(Math.floor(32*(1-tx/100)),31).toFixed(3));hero.style.setProperty('--vt',top.toFixed(3));
+  for(let i=0;i<320;i+=4)for(let j=0;j<3;j++)s[j]+=d[i+j]/80*(.8-.14*top);R.style.setProperty('--over','rgb('+s.map(Math.round)+')');  // колір над обкладинкою, коли сторінку тягнуть униз
+ }catch(_){}
+}
+const shadeSoon=()=>{if(!shadeT)shadeT=setTimeout(shade,60)};
+let seenBg='';
+if(hero)new MutationObserver(()=>{const k=hero.className+hero.style.backgroundImage.length+hero.style.backgroundImage.slice(-80)+hero.style.backgroundPosition+hero.style.getPropertyValue('--z');if(k!==seenBg){seenBg=k;look();shadeSoon()}}).observe(hero,{attributes:true,attributeFilter:['style','class']});
+
+/* ---------- плавна поїздка сторінкою ---------- */
+let ride=0;const goTo=y=>scrollTo({top:y,behavior:'instant'}),end=()=>Math.max(0,R.scrollHeight-innerHeight),stopRide=()=>{cancelAnimationFrame(ride);ride=0};
+function glide(to,ms){
+ stopRide();const a=scrollY,d=clamp(to,0,end())-a;if(Math.abs(d)<2)return;if(calm){goTo(a+d);return}
+ const T=ms||clamp(460+Math.abs(d)*.14,500,1150),c=.4;let t=0,was=0;
+ const step=now=>{t+=was?Math.min(34,now-was):0;was=now;const k=clamp(t/T);goTo(a+d*(k<c?k**3/c**2:1-(1-k)**3/(1-c)**2));ride=k<1?requestAnimationFrame(step):0};
+ ride=requestAnimationFrame(step);
+}
+['touchstart','wheel','pointerdown'].forEach(t=>addEventListener(t,stopRide,{passive:true}));
+
+/* ---------- кінець розділу: «На початок» і посилання на Rozdily ---------- */
+const foot=$('footer');
+if(foot){
+ if(!$('.up',foot))foot.innerHTML='<a class="gl up" href="#top">'+svg('up')+'На початок</a><p>Створено в <a class="home">Rozdily</a></p>';
+ const up=$('.up',foot),home=$('.home',foot);
+ up.onclick=e=>{e.preventDefault();glide(0,clamp(700+scrollY*.06,750,1200))};
+ if(home){home.href=HOME;home.target='_blank';home.rel='noopener';if(host.home)home.onclick=e=>{e.preventDefault();host.home()}}
+}
+
+/* ---------- посилання: рядок із мініатюрою. У розділах, складених раніше, вони стояли словами всередині публікації ---------- */
+$$('.plinks').forEach(p=>{
+ const post=p.closest('.post'),box=make('div','lks');
+ $$('a',p).forEach(a=>{const b=$('b',a),s=$('span',a),n=make('a','lk','<em>'+svg('link')+'</em><span><b></b><small></small></span>'+svg('go'));n.href=a.getAttribute('href');n.target='_blank';n.rel='noopener noreferrer';$('b',n).textContent=b?b.textContent:'';$('small',n).textContent=s?s.textContent.replace(/^www\./,''):'';box.append(n)});
+ p.remove();if(!post)return;post.after(box);if(!post.childElementCount)post.remove();
+});
+
+// у розділах, складених раніше, пропорції окремого фото записані лише в самому розмірі кадру
+$$('.zam img,.pone img,.vid img').forEach(m=>{if(m.style.getPropertyValue('--ar'))return;const a=/([\d.]+)\s*\/\s*([\d.]+)/.exec(m.style.aspectRatio||''),set=(w,h)=>{if(w>0&&h>0)m.style.setProperty('--ar',(w/h).toFixed(4))};if(a)set(+a[1],+a[2]);else if(m.naturalWidth)set(m.naturalWidth,m.naturalHeight);else m.addEventListener('load',()=>set(m.naturalWidth,m.naturalHeight),{once:true})});
+
+/* ---------- верхній ряд: ✕, «Поділитися» і «⋯» (лише в застосунку), посередині — день, який зараз читають ---------- */
+const days=$$('section.day'),bar=make('div','bar'),edge=make('div','edge'),scrim=make('div','scrim'),dayOf=s=>{const n=$('.dnum',s),m=$('.dmeta b',s),w=$('.dmeta',s),t=$('.dtt',s);return{n:n?n.textContent.trim():'',m:m?m.textContent.trim():'',w:w&&w.lastChild&&w.lastChild.nodeType===3?w.lastChild.data.trim():'',t:t?t.textContent.trim():''}};
+bar.innerHTML=(host.close?btn('gl ic b-x','Закрити','x'):'')+'<span class="sp"></span>'+(days.length?'<button type="button" class="day-b" aria-label="Зміст"><em></em><u></u></button>':'')+(host.share?btn('gl ic b-s','Поділитися','share'):'')+(host.more&&host.more.length?btn('gl ic dot3 b-m','Ще','dots'):'');
+scrim.hidden=true;D.body.append(bar,edge,scrim);
+const dayB=$('.day-b',bar),dayName=dayB&&$('em',dayB);let nowDay=-1;
+function look(){
+ const y=scrollY,h=hero?hero.offsetTop+hero.offsetHeight:0,on=y>h-(SAT+30*U);
+ bar.classList.toggle('read',on);bar.classList.toggle('pic',isPic()&&!on&&!wide());R.classList.toggle('over',!!hero&&y<h*.5&&!wide());
+ const pull=y<0&&h>0&&!wide();R.classList.toggle('pull',pull);if(pull)R.style.setProperty('--pull',(1-y/h).toFixed(4));  // потягнули вниз за верхній край: фото м’яко розтягується
+ // лінія, до якої доріс день, — трохи вище середини екрана; у самому кінці вона опускається, бо останній день туди вже не догорнути
+ if(!dayB)return;const line=innerHeight*(.38+.5*clamp(1-(end()-y)/(innerHeight*.5)));let k=0;for(let i=0;i<days.length;i++)if(days[i].offsetTop-y<line)k=i;
+ if(k!==nowDay){nowDay=k;const d=dayOf(days[k]);dayName.textContent=d.n+' '+d.m;if(!calm&&on&&dayName.animate)dayName.animate([{opacity:0,transform:'translateY('+7*U+'px)'},{opacity:1,transform:'none'}],{duration:240,easing:'ease-out'})}
+ dayB.style.setProperty('--p',clamp(y/Math.max(1,end())).toFixed(4));
+}
+addEventListener('scroll',look,{passive:true});
+let pop=null;
+function menu(p){const was=pop;if(pop){const old=pop;old.classList.remove('on');old.inert=true;setTimeout(()=>{if(pop!==old)old.remove()},300)}pop=p&&p!==was?p:null;scrim.hidden=!pop;if(!pop)return;D.body.append(pop);pop.offsetWidth;pop.classList.add('on')}
+scrim.addEventListener('pointerdown',e=>{e.preventDefault();menu()});scrim.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});
+if(host.close)$('.b-x',bar).onclick=()=>host.close();if(host.share)$('.b-s',bar).onclick=()=>host.share();
+const more=$('.b-m',bar);if(more)more.onclick=()=>{const p=make('div','pop');host.more.forEach(([t,f,bad])=>{const b=make('button',bad?'bad':'');b.type='button';b.textContent=t;b.onclick=()=>{menu();f()};p.append(b)});menu(p)};
+if(dayB)dayB.onclick=()=>{
+ const p=make('div','pop mid');days.forEach((s,i)=>{const d=dayOf(s),b=make('button',i===nowDay?'cur':'','<i></i><span><b></b><small></small></span>');b.type='button';$('i',b).textContent=d.n;const n=$('b',b);n.replaceWith(d.t||d.m);$('small',b).textContent=d.t?d.m+', '+d.w:d.w;b.onclick=()=>{menu();glide(days[i].offsetTop-(SAT+6*U))};p.append(b)});
+ menu(p);const c=$('.cur',p);if(c)p.scrollTop=c.offsetTop-p.clientHeight/2+c.offsetHeight/2;
+};
+
+/* ---------- довгий текст поза публікаціями ----------
+   Видно приблизно 400 символів, далі текст тане. Обривається в кінці речення поруч із цим місцем, найкраще — в кінці абзацу */
+const SEEN=400,LONG=640,ROWS=15;  // скільки символів видно; коротше за 640 не згортаємо (хіба що там понад 24 рядки); не більше 15 рядків
+function cutPlace(txt){
+ const w=D.createTreeWalker(txt,NodeFilter.SHOW_TEXT),list=[];let s='';while(w.nextNode()){list.push([s.length,w.currentNode]);s+=w.currentNode.data}
+ const line=parseFloat(getComputedStyle(txt).lineHeight),all=Math.round(txt.scrollHeight/line);if(!line||!s||(s.length<LONG&&all<24))return null;
+ const top=txt.getBoundingClientRect().top,r=D.createRange();
+ const row=e=>{while(e>1&&/\s/.test(s[e-1]))e--;let k=list.length-1;while(k>0&&list[k][0]>e-1)k--;const[a,n]=list[k];r.setStart(n,e-1-a);r.setEnd(n,e-a);return Math.round((r.getBoundingClientRect().bottom-top)/line)};
+ const far=e=>Math.abs(e-SEEN)-(/^\s*\n/.test(s.slice(e,e+40))?45:0),near=[...s.slice(0,SEEN+100).matchAll(/[.!?…]+[»")]*(?=\s|$)/g)].map(m=>m.index+m[0].length).filter(e=>e>SEEN-110);
+ const cut=near.length?near.reduce((a,b)=>far(b)<far(a)?b:a):Math.min(SEEN,s.length),n=clamp(row(cut),1,ROWS);return all-n<5?null:{n,y:Math.ceil(n*line),line,all};
+}
+function setFold(box,txt,c,open){
+ const peek=c.line*3.2,shut=c.y+peek,fog=make('div','fog'),b=make('button','more','<span></span>'+svg('down'));b.type='button';
+ box.classList.add('fold');fog.style.height=peek+'px';box.append(fog,b);let k=0,raf=0;  // 0 — згорнутий, 1 — розгорнутий
+ const put=(v,full)=>{k=v;const h=lerp(shut,full,v);txt.style.height=v===1?'':h+'px';fog.style.top=h-peek+'px';fog.style.opacity=1-smooth(clamp((v-.55)/.45));b.style.marginTop=lerp(-24,8,v)*U+'px'};
+ const say=o=>{box.classList.toggle('open',o);b.setAttribute('aria-expanded',o);b.firstChild.textContent=o?'Згорнути':'Читати далі'};
+ function turn(){
+  const op=!box.classList.contains('open'),a=k,z=op?1:0,full=txt.scrollHeight,dif=full-shut+32*U;say(op);cancelAnimationFrame(raf);stopRide();
+  // згортаємо знизу: те, що під текстом, лишається на своєму місці екрана, а початок тексту повертається до читача
+  const y0=scrollY,above=box.getBoundingClientRect().top,floor=SAT+63*U,back=op||above>=floor?0:b.getBoundingClientRect().top<innerHeight?dif*a:Math.min(dif*a,floor-above);
+  if(calm){put(z,full);if(back)goTo(y0-back);return}
+  // розгортаючись, місце, де текст тане, їде вниз із видимою швидкістю; коли воно за краєм екрана, решта стає одразу
+  const seen=op?clamp((innerHeight-b.getBoundingClientRect().top+60*U)/dif,.05,1):1,T=op?clamp(300+dif*seen*.75,420,760):clamp(440+dif*.16,480,720);let t=0,was=0;
+  const step=now=>{t+=was?Math.min(34,now-was):0;was=now;const q=clamp(t/T),e=op?(q<1?(1-Math.pow(1-q,1.9))*smooth(clamp(q*1.3+.12))*seen:1):smooth(q);put(lerp(a,z,e),full);if(back)goTo(y0-back*e);if(q<1)raf=requestAnimationFrame(step)};
+  raf=requestAnimationFrame(step);
+ }
+ b.onclick=turn;txt.onclick=e=>{if(!e.target.closest('a')&&!String(getSelection()))turn()};say(!!open);put(open?1:0,txt.scrollHeight);
+ folds.push({box,txt,fog,b});
+}
+let folds=[];
+function foldAll(){
+ const was=new Set(folds.filter(f=>f.box.classList.contains('open')).map(f=>f.box));folds.forEach(f=>{f.fog.remove();f.b.remove();f.box.classList.remove('fold','open');f.txt.onclick=null;f.box.append(...f.txt.childNodes);f.txt.remove()});folds=[];
+ // спершу обгортаємо всі довгі тексти, тоді міряємо, тоді згортаємо: сторінка перераховується тричі, а не для кожного тексту
+ const list=$$('main .note,main figcaption,main .acap'+(R.classList.contains('edit')?'':',main .dtx')).filter(b=>{const s=b.textContent;return s.length>=LONG||s.split('\n').length>16}).map(b=>{const t=make('div','txt');t.append(...[...b.childNodes].filter(n=>n.tagName!=='BUTTON'));b.prepend(t);return[b,t]});
+ const cuts=list.map(([,t])=>cutPlace(t));list.forEach(([b,t],i)=>{if(cuts[i])setFold(b,t,cuts[i],was.has(b));else{b.append(...t.childNodes);t.remove()}});
+}
+
+/* ---------- карусель: фото стоять пласким кільцем ----------
+   Кільце повертається вслід за пальцем. Спокійний змах гортає одне фото, сильний розкручує кільце на кілька */
+const WIDE=218,SLOT=Math.PI/3,TURNS=207,isVid=o=>o.tagName==='VIDEO';let DU=1;  // ширина фото, кут між сусідніми, шлях пальця на одне фото; DU — одиниця каруселі
+function inRing(d,u){const Q=(WIDE/2+3)/Math.sin(SLOT/2),f=d*SLOT,a=Math.abs(f),far=2.3;if(a>=far)return null;const s=150/(150+Q*(1-Math.cos(f)));return{t:'translate3d('+(Q*Math.sin(f)*s*u).toFixed(2)+'px,0,0) scale('+s.toFixed(4)+')',z:s,dim:.5*(1-s),o:Math.min(1,(far-a)*4)}}
+// двійник відео без обкладинки (у розділі, зібраному на комп’ютері): перший кадр самого відео
+const still=(v,c)=>{const draw=()=>{const w=v.videoWidth,h=v.videoHeight;if(!w||!h)return;c.width=Math.min(640,w);c.height=Math.round(c.width*h/w);c.getContext('2d').drawImage(v,0,0,c.width,c.height)};if(v.readyState>1)draw();else v.addEventListener('loadeddata',draw,{once:true})};
+function Deck(car){
+ const items=$$('.cs',car).map(c=>$('img,video',c)).filter(Boolean),n=items.length;if(n<2)return null;
+ const m=n*Math.ceil(6/n),box=make('div','dk'),twins=[];  // m карток: у кільці їх завжди вистачає, навіть коли фото лише два
+ const cards=Array.from({length:m},(_,k)=>{const f=make('figure'),o=items[k%n];let p=o;if(k>=n){if(isVid(o)&&!need&&!o.getAttribute('poster')){p=make('canvas');still(o,p)}else{p=new Image();twins.push([o,p])}}p.draggable=false;p.alt='';f.append(p);if(isVid(o)){if(p===o){o.controls=false;o.removeAttribute('controls')}f.append(make('span','vb',svg('play')))}box.append(f);return f});
+ const copy=()=>twins.forEach(([o,p])=>{const u=isVid(o)?o.getAttribute('poster'):o.currentSrc||o.getAttribute('src');if(u&&p.getAttribute('src')!==u)p.src=u});
+ if(twins.length){const mo=new MutationObserver(copy);new Set(twins.map(x=>x[0])).forEach(o=>mo.observe(o,{attributes:true,attributeFilter:['src','poster']}));copy()}
+ box.tabIndex=0;box.setAttribute('role','button');box.insertAdjacentHTML('beforeend',btn('gl dkb l','Попереднє фото','left')+btn('gl dkb n','Наступне фото','right'));
+ const dotBox=make('div','dots','<span>'+'<i></i>'.repeat(n)+'</span>');dotBox.style.setProperty('--n',Math.min(n,5));dotBox.setAttribute('aria-hidden','true');car.replaceChildren(box,dotBox);
+ const dots=[...dotBox.firstChild.children],strip=dotBox.firstChild,seen=cards.map(()=>0);
+ let p=0,v=0,to=0,stiff=11,moving=false,u=DU,now=-1,raf=0,was=0,g=null,up=false,swept=-1e9;  // p — яке фото зараз посередині (дробове, поки їде), to — куди їде
+ const i=()=>mod(Math.round(p),n);
+ function draw(){
+  cards.map((c,k)=>{let d=k-p;d-=Math.round(d/m)*m;return{c,k,a:Math.abs(d),q:inRing(d,u)}}).sort((x,y)=>(x.q?x.q.z:-9)-(y.q?y.q.z:-9)).forEach(({c,k,a,q},z)=>{
+   if(!q){if(seen[k]!==-1){c.style.visibility='hidden';seen[k]=-1}return}
+   if(seen[k]!==z+1){c.style.zIndex=z+1;c.style.visibility='';seen[k]=z+1}c.style.transform=q.t;c.style.opacity=q.o.toFixed(3);c.style.setProperty('--d',q.dim.toFixed(3));c.classList.toggle('up',up&&a<.5)});
+  const j=i();if(j===now)return;now=j;dots.forEach((x,k)=>{x.classList.toggle('on',k===j);x.classList.toggle('far',n>5&&Math.abs(k-clamp(j,2,n-3))>=2&&k!==j)});strip.style.transform=n>5?'translateX('+(clamp(j,2,n-3)-2)*-12*U+'px)':'';box.setAttribute('aria-label',(isVid(items[j])?'Відео ':'Фото ')+(j+1)+' з '+n);
+ }
+ /* кільце доїжджає до найближчого фото й зберігає швидкість пальця; що далі їхати, то м’якше гальмує */
+ const wake=()=>{raf=raf||requestAnimationFrame(tick)},rest=()=>{moving=false;was=v=0;p=to=mod(to,m)};
+ function tick(t){raf=0;if(moving){const dt=was?Math.min(.034,(t-was)/1000):1/60,k=Math.ceil(dt/.004),h=dt/k;was=t;for(let q=0;q<k;q++){v+=(stiff*stiff*(to-p)-2*stiff*v)*h;p+=v*h}if(Math.abs(to-p)<.0016&&Math.abs(v)<.06)rest();else wake()}draw()}
+ const run=(k,w=v,s=11)=>{to=k;v=w;stiff=s;if(calm)rest();else{if(!moving)was=0;moving=true}wake()},go=d=>{if(!g)run((moving?to:Math.round(p))+d)};
+ /* палець або миша */
+ function down(x,y,id,t){g={id,x,y,p,base:moving&&Math.abs(to-p)<.6?to:Math.round(p),m:'wait',caught:moving&&Math.abs(to-p)>.06,lo:0,hi:0,tr:[{x,t}]};moving=false;v=0}
+ function move(x,y,t){  // true — палець гортає фото, а не розділ
+  if(g.m==='page')return false;g.tr.push({x,t});if(g.tr.length>12)g.tr.shift();
+  if(g.m==='wait'){const dx=x-g.x,dy=y-g.y;if(Math.hypot(dx,dy)<7)return false;if(Math.abs(dy)>=Math.abs(dx)){g.m='page';run(g.base);return false}g.m='turn';g.x=x}
+  p=g.p-(x-g.x)/(TURNS*u);g.lo=Math.min(g.lo,p-g.base);g.hi=Math.max(g.hi,p-g.base);wake();return true;
+ }
+ function lift(t){
+  const k=g;g=null;if(k.m==='page')return;if(k.m==='turn'||k.caught)swept=t;if(k.m==='wait')return run(k.base,0);
+  const b=k.tr[k.tr.length-1],a=k.tr.find(q=>b.t-q.t<90)||b,w=b.t-a.t<8||t-b.t>70?0:(a.x-b.x)/(b.t-a.t)*1000/(TURNS*u),off=p-k.base,way=Math.sign(off),dir=Math.sign(w);let aim;  // w — швидкість кільця, фото за секунду
+  if((way>0?-k.lo:k.hi)>.12&&Math.abs(off)<.2)aim=k.base;  // повели в один бік і повернули палець: передумали, лишається те саме фото
+  else if(Math.abs(w)>1.15)aim=(dir>0?Math.ceil(p-.03):Math.floor(p+.03))+dir*Math.min(Math.max(5,n),Math.round(Math.max(0,Math.abs(w)-8)*.38));
+  else aim=Math.abs(off)>.36&&Math.abs(off)<.5?k.base+way:Math.round(p);
+  const far=Math.abs(aim-p),s=far<1.15?12.5:clamp(Math.abs(w)/far*1.15,4.4,12.5),top=s*far*1.15;run(aim,clamp(w,-top,top),s);
+ }
+ const mine=e=>g&&[...e.touches].find(t=>t.identifier===g.id);
+ box.addEventListener('touchstart',e=>{if(e.target.closest('button'))return;if(e.touches.length>1){if(g&&g.m==='wait'){g.m='page';run(g.base)}return}const t=e.touches[0];down(t.clientX,t.clientY,t.identifier,when(e))},{passive:true});
+ box.addEventListener('touchmove',e=>{const t=mine(e);if(t&&move(t.clientX,t.clientY,when(e))&&e.cancelable)e.preventDefault()},{passive:false});
+ ['touchend','touchcancel'].forEach(t=>box.addEventListener(t,e=>{if(g&&!mine(e))lift(when(e))}));
+ box.addEventListener('pointerdown',e=>{if(e.pointerType!=='mouse'||e.button||e.target.closest('button'))return;try{box.setPointerCapture(e.pointerId)}catch(_){}down(e.clientX,e.clientY,-1,when(e))});
+ box.addEventListener('pointermove',e=>{if(g&&g.id===-1)move(e.clientX,e.clientY,when(e))});['pointerup','pointercancel'].forEach(t=>box.addEventListener(t,e=>{if(g&&g.id===-1)lift(when(e))}));
+ // два пальці вбік по тачпаду: теж одне фото за змах, інерція не рахується
+ let roll={t:-1e9};box.addEventListener('wheel',e=>{if(e.ctrlKey||Math.abs(e.deltaX)<=Math.abs(e.deltaY))return;e.preventDefault();const t=performance.now(),a=Math.abs(e.deltaX);if(t-roll.t>140||(roll.hit&&t-roll.hit>260&&a>roll.a*1.8+6))roll={sum:0,hit:0};roll.t=t;roll.a=a;roll.sum+=e.deltaX;if(!roll.hit&&Math.abs(roll.sum)>28){roll.hit=t;go(Math.sign(roll.sum))}},{passive:false});
+ // натиснули на фото посередині — воно на весь екран, на краєчок сусіднього — воно стає посередині
+ box.addEventListener('click',e=>{if(e.target.closest('button')||when(e)-swept<350)return;const b=car.getBoundingClientRect(),x=e.detail?(e.clientX-b.left-b.width/2)/u:0;if(Math.abs(x)<=WIDE/2)openDeck(api);else if(Math.abs(x)<=187)go(Math.sign(x))});
+ box.addEventListener('keydown',e=>{if(e.target!==box)return;const d={ArrowLeft:-1,ArrowRight:1}[e.key];if(d){e.preventDefault();go(d)}else if(e.key==='Enter'||e.key===' '){e.preventDefault();openDeck(api)}});
+ $('.dkb.l',box).onclick=()=>go(-1);$('.dkb.n',box).onclick=()=>go(1);
+ const api={car,box,items,i,go,at:()=>p,unit:()=>u,size(){u=DU;now=-1;draw()},
+  // поставити потрібне фото посередині одразу, без руху (поки все закрито повним екраном)
+  jump(j){const k=Math.round(p);let d=mod(j-k,n);if(d>n/2)d-=n;to=k+d;rest();draw()},card:()=>cards[mod(Math.round(p),m)],lift(on){up=on;draw()}};
+ return api;
+}
+const decks=$$('.car').map(Deck).filter(Boolean),deckUnit=()=>{const f=$('.dk figure');DU=f&&f.offsetWidth?f.offsetWidth/WIDE:U;decks.forEach(d=>d.size())};
+// окремий шар відеокарти для кожного фото — лише поки карусель поруч: у розділі їх можуть бути сотні
+if(window.IntersectionObserver){const io=new IntersectionObserver(es=>es.forEach(e=>{e.target.classList.toggle('near',e.isIntersecting);if(e.isIntersecting)$$('img[loading]',e.target).forEach(x=>{x.loading='eager'})}),{rootMargin:'700px 0px'});decks.forEach(d=>io.observe(d.car))}
+
+/* ---------- голосові й відео на сторінці ---------- */
+const aps=$$('.ap'),inDeck=new Set(decks.flatMap(d=>d.items)),vids=$$('main video').filter(v=>!inDeck.has(v)),PLAY=svg('play'),PAUSE=svg('pause');
 const fmt=v=>{v=Math.max(0,Math.floor(v||0));return Math.floor(v/60)+':'+String(v%60).padStart(2,'0')};
 const start=m=>{try{const u=m.play();if(u&&u.catch)u.catch(()=>{})}catch(_){}};
-const hush=me=>{aps.forEach(q=>{const o=q.querySelector('audio');if(o!==me&&!o.paused)o.pause()});vids.forEach(v=>{if(v!==me&&!v.paused)v.pause()})};
+const hush=me=>{aps.forEach(q=>{const o=$('audio',q);if(o!==me&&!o.paused)o.pause()});vids.forEach(v=>{if(v!==me&&!v.paused)v.pause()})};
 const has=m=>!!m.getAttribute('src');  // не currentSrc: у ньому браузер пам’ятає адресу файлу, який не відкрився, і наступне натискання нічого б не робило
-// голосове — хвиля, як у стрічці застосунку: 44 риски, висота від номера файлу (data-s, та сама формула), тож хвиля в главі та сама, що й у стрічці
-aps.forEach(p=>{const a=p.querySelector('audio'),b=p.querySelector('.ap-p'),t=p.querySelector('.ap-t'),w=p.querySelector('.ap-w'),sp=p.querySelector('.ap-s'),R=[1,1.2,1.5,2],bs=[],id=String(p.dataset.s||'voice');let r=0,drag=false,q=0;
+// голосове — хвиля, як у стрічці застосунку: 44 риски, висота від номера файлу (data-s, та сама формула), тож хвиля в розділі та сама, що й у стрічці
+aps.forEach(p=>{const a=$('audio',p),b=$('.ap-p',p),t=$('.ap-t',p),w=$('.ap-w',p),sp=$('.ap-s',p),S=[1,1.2,1.5,2],bs=[],id=String(p.dataset.s||'voice');let r=0,drag=false,q=0;
  for(let i=0;i<id.length;i++)q=(q*31+id.charCodeAt(i))>>>0;
- for(let i=0;i<44;i++){q=(q*1664525+1013904223)>>>0;const x=document.createElement('i');x.style.height=(20+q%80)+'%';w.appendChild(x);bs.push(x)}
+ for(let i=0;i<44;i++){q=(q*1664525+1013904223)>>>0;const x=D.createElement('i');x.style.height=(20+q%80)+'%';w.appendChild(x);bs.push(x)}
  if('preservesPitch' in a)a.preservesPitch=true;
  const total=()=>{const du=a.duration;return du&&isFinite(du)?du:+p.dataset.d||0};
  const paint=()=>{const du=total(),c=a.currentTime||0,n=du>0?Math.round(Math.min(1,c/du)*bs.length):0;bs.forEach((x,i)=>x.classList.toggle('on',i<n));t.textContent=du>0?fmt(c)+' / '+fmt(du):fmt(c)};
- const icon=()=>{b.innerHTML=a.paused?PLAY:PAUSE;b.setAttribute('aria-label',a.paused?'Слухати':'Пауза')};
- const go=()=>{hush(a);a.playbackRate=R[r];start(a)};
+ const sign=()=>{b.innerHTML=a.paused?PLAY:PAUSE;b.setAttribute('aria-label',a.paused?'Слухати':'Пауза')};
+ const go=()=>{hush(a);a.playbackRate=S[r];start(a)};
  b.onclick=()=>{if(!a.paused){a.pause();return}if(has(a)||!need){go();return}p.classList.add('wait');start(a);need(a).then(()=>{p.classList.remove('wait');go()},()=>{p.classList.remove('wait');a.pause()})};
- sp.onclick=()=>{r=(r+1)%R.length;a.playbackRate=R[r];sp.textContent=R[r]+'×'};
+ sp.onclick=()=>{r=(r+1)%S.length;a.playbackRate=S[r];sp.textContent=S[r]+'×'};
  const seek=x=>{const du=total();if(!du)return;const g=w.getBoundingClientRect();a.currentTime=Math.min(1,Math.max(0,(x-g.left)/(g.width||1)))*du;paint()};
  w.addEventListener('pointerdown',e=>{drag=true;try{w.setPointerCapture(e.pointerId)}catch(_){}if(!has(a)&&need)need(a).then(()=>seek(e.clientX),()=>{});else seek(e.clientX)});
  w.addEventListener('pointermove',e=>{if(drag)seek(e.clientX)});
@@ -39,16 +232,16 @@ aps.forEach(p=>{const a=p.querySelector('audio'),b=p.querySelector('.ap-p'),t=p.
  ['timeupdate','loadedmetadata','durationchange','seeked'].forEach(n=>a.addEventListener(n,paint));
  // запис голосу з браузера (webm) часто не знає своєї довжини: перемотка в кінець змушує браузер її порахувати
  a.addEventListener('loadedmetadata',()=>{if(a.duration!==Infinity||!a.paused)return;const f=()=>{if(!isFinite(a.duration))return;a.removeEventListener('durationchange',f);a.currentTime=0};a.addEventListener('durationchange',f);a.currentTime=1e7});
- a.addEventListener('play',icon);a.addEventListener('pause',icon);a.addEventListener('ended',()=>{a.currentTime=0;paint();icon()});
- icon();paint()});
-// відео (2.9.0) — без плеєра браузера: натиснули на кадр — грає, ще раз — пауза. Риска внизу (у кружечка — обідок) показує, скільки минуло,
+ a.addEventListener('play',sign);a.addEventListener('pause',sign);a.addEventListener('ended',()=>{a.currentTime=0;paint();sign()});
+ sign();paint()});
+// окреме відео (2.9.0) — без плеєра браузера: натиснули на кадр — грає, ще раз — пауза. Риска внизу (у кружечка — обідок) показує, скільки минуло,
 // риску можна потягнути. Рамка рівно за розміром кадру (--r — ширина, поділена на висоту), тож чорних смуг немає. Без скриптів — звичайний плеєр
-vids.forEach(v=>{const w=document.createElement('div'),c=!!v.closest('.vid-c'),r0=v.style.getPropertyValue('--r').trim();let pb=null,ring=null,raf=0,drag=false;
- w.className='vw'+(c?' c':'');w.tabIndex=0;w.setAttribute('role','button');w.setAttribute('aria-label','Відео');
+vids.forEach(v=>{const w=make('div','vw'),c=!!v.closest('.vid-c'),r0=v.style.getPropertyValue('--r').trim();let pb=null,ring=null,raf=0,drag=false;
+ if(c)w.classList.add('c');w.tabIndex=0;w.setAttribute('role','button');w.setAttribute('aria-label','Відео');
  v.parentNode.insertBefore(w,v);w.appendChild(v);v.controls=false;v.removeAttribute('controls');
  if(r0){if(!c)w.style.setProperty('--r',r0);v.style.removeProperty('--r')}
  w.insertAdjacentHTML('beforeend','<span class="vb">'+PLAY+'</span>'+(c?'<svg class="vr" viewBox="0 0 224 224"><circle cx="112" cy="112" r="109"/><circle cx="112" cy="112" r="109"/></svg>':'<span class="vp"><i></i></span>'));
- if(c)ring=w.querySelector('.vr circle+circle');else pb=w.querySelector('.vp');
+ if(c)ring=$('.vr circle+circle',w);else pb=$('.vp',w);
  const paint=()=>{const du=v.duration,p=du>0&&isFinite(du)?Math.min(1,(v.currentTime||0)/du):0;w.style.setProperty('--p',p.toFixed(4));if(ring)ring.style.strokeDashoffset=(684.9*(1-p)).toFixed(1)};
  const loop=()=>{paint();raf=v.paused?0:requestAnimationFrame(loop)};
  const fit=()=>{if(!c&&v.videoWidth&&v.videoHeight)w.style.setProperty('--r',(v.videoWidth/v.videoHeight).toFixed(4))};
@@ -60,24 +253,189 @@ vids.forEach(v=>{const w=document.createElement('div'),c=!!v.closest('.vid-c'),r
  const toggle=()=>{if(!v.paused){v.pause();return}hush(v);if(has(v)||!need){start(v);return}
   w.classList.add('wait');start(v);need(v).then(()=>{w.classList.remove('wait');start(v)},()=>{w.classList.remove('wait');v.pause()})};
  w.addEventListener('click',e=>{if(!pb||!pb.contains(e.target))toggle()});
- w.addEventListener('keydown',e=>{if(e.key=='Enter'||e.key==' '){e.preventDefault();toggle()}});
- if(pb){const seek=x=>{const du=v.duration;if(!(du>0)||!isFinite(du))return;const g=pb.getBoundingClientRect();v.currentTime=Math.min(1,Math.max(0,(x-g.left-14)/((g.width-28)||1)))*du;paint()};
-  pb.addEventListener('pointerdown',e=>{drag=true;try{pb.setPointerCapture(e.pointerId)}catch(_){}seek(e.clientX)});
-  pb.addEventListener('pointermove',e=>{if(drag)seek(e.clientX)});
-  pb.addEventListener('pointerup',()=>{drag=false});pb.addEventListener('pointercancel',()=>{drag=false})}
+ w.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle()}});
+ if(pb)slider(pb,v,()=>{const g=pb.getBoundingClientRect();return[g.left+14,g.width-28]},paint);
  paint()});
-function onScroll(){const y=scrollY,h=hero?hero.offsetHeight:300;bar.classList.toggle('on',y>h*.7);
- const max=document.documentElement.scrollHeight-innerHeight;prog.style.width=(max>0?y/max*100:0)+'%'}
-addEventListener('scroll',onScroll,{passive:true});onScroll();
-// зміст: відкриває сам браузер (невидимий popover #tocp), а закриває — коли натиснули на день, на затемнення чи ✕, тож він працює й там,
-// де скрипти вимкнено; тут — лише для старих браузерів без popover
-const toc=$('#toc'),tb=$('#tocb'),tp=$('#tocp'),sc=$('#scrim');
-if(toc){const pop=!!tp&&typeof tp.showPopover=='function',isOpen=()=>pop?tp.matches(':popover-open'):toc.classList.contains('on');
- const open=o=>{if(!pop){toc.classList.toggle('on',o);if(sc)sc.classList.toggle('on',o);return}try{if(o)tp.showPopover();else if(isOpen())tp.hidePopover()}catch(_){}};
- if(!pop){tb.onclick=()=>open(true);toc.querySelector('.x').onclick=()=>open(false)}
- if(sc)sc.onclick=()=>open(false);
- toc.querySelectorAll('a').forEach(a=>a.addEventListener('click',()=>open(false)));
- const links={};toc.querySelectorAll('a').forEach(a=>links[a.getAttribute('href').slice(1)]=a);
- const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){toc.querySelectorAll('a.cur').forEach(a=>a.classList.remove('cur'));if(links[e.target.id])links[e.target.id].classList.add('cur')}}),{rootMargin:'-40% 0px -55% 0px'});
- $$('section.day').forEach(s=>io.observe(s))}
+// риска відео: тягнемо — перемотуємо. line() — де вона зараз: [лівий край, довжина]
+function slider(n,v,line,paint){
+ let drag=false;const seek=x=>{const m=typeof v==='function'?v():v,du=m&&m.duration;if(!(du>0)||!isFinite(du))return;const[a,w]=line();m.currentTime=Math.min(1,Math.max(0,(x-a)/(w||1)))*du;paint()};
+ n.addEventListener('pointerdown',e=>{drag=true;try{n.setPointerCapture(e.pointerId)}catch(_){}seek(e.clientX)});n.addEventListener('pointermove',e=>{if(drag)seek(e.clientX)});
+ ['pointerup','pointercancel'].forEach(t=>n.addEventListener(t,()=>{drag=false}));
+}
+
+/* ---------- фото й відео на весь екран ----------
+   Правила, через які нічого не спрацьовує випадково:
+   — що робить палець, вирішується один раз, на початку руху, і до відриву всіх пальців не змінюється;
+   — поки фото наближене, палець лише рухає його: не гортає й не закриває;
+   — після щипка двома пальцями, поки не відпустили всі пальці, гортати й закривати не можна;
+   — гортаються лише фото тієї каруселі, з якої відкрили; окреме фото відкривається одне;
+   — дотики до сторінки під фото не доходять, тому вона стоїть на місці */
+const focus=(n,keep)=>{try{n.focus({preventScroll:true});if(!keep)n.blur()}catch(_){}};
+const Viewer=(()=>{
+ const box=make('div','','<div class="vbg"></div><div class="vst"></div><div class="vline" hidden><i></i></div><div class="vui"><span class="gl vnum"></span>'+btn('gl ic vx','Закрити фото','x')+'</div>'+btn('gl va l','Попереднє фото','left')+btn('gl va n','Наступне фото','right'));
+ box.id='view';box.hidden=true;box.tabIndex=-1;box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');box.setAttribute('aria-label','Фото на весь екран');D.body.append(box);
+ const bg=$('.vbg',box),stage=$('.vst',box),num=$('.vnum',box),line=$('.vline',box);
+ const M={page:0,f:0,r:0},slots=new Map();let live=[],closing=false,S=null,W=0,H=0,G=0,raf=0,was=0,fly=null,g=null,tapOne=0,tapAt=null,onRest=null;
+
+ /* пружини: будь-яке число плавно йде до мети й зберігає швидкість пальця */
+ const EPS={s:.0004,f:.002,page:.3,r:.2,x:.15,y:.15,w:.15,h:.15,k:.0006,dx:.15,dy:.15};
+ const halt=(o,p)=>{live=live.filter(q=>q.o!==o||(p&&q.p!==p))},aim=(o,p)=>{const q=live.find(q=>q.o===o&&q.p===p);return q?q.to:o[p]};
+ function spring(o,p,to,{k=240,c=29,v=0}={}){const old=live.find(q=>q.o===o&&q.p===p);if(calm){halt(o,p);o[p]=to}else if(old)Object.assign(old,{to,k,c},v?{v}:{});else live.push({o,p,to,k,c,v,e:EPS[p]});wake()}
+ const wake=()=>{raf=raf||requestAnimationFrame(tick)};
+ function tick(now){
+  raf=0;const dt=was?Math.min(.034,(now-was)/1000):1/60;was=now;
+  for(const q of live){const n=Math.ceil(dt/.004),h=dt/n;for(let i=0;i<n;i++){q.v+=(q.k*(q.to-q.o[q.p])-q.c*q.v)*h;q.o[q.p]+=q.v*h}if(Math.abs(q.to-q.o[q.p])<q.e&&Math.abs(q.v)<q.e*40){q.o[q.p]=q.to;q.done=true}}
+  live=live.filter(q=>!q.done);if(!S)return;paint();if(live.length)wake();else{was=0;const f=onRest;onRest=null;if(f)f();else if(!g)quiet()}
+ }
+
+ /* фото навколо поточного. Розмір, якого ще не знаємо, беремо із запису (--ar, --r, aspect-ratio), а коли фото прийшло — справжній */
+ const there=j=>S.loop||(j>=0&&j<S.list.length),cur=()=>slot(S.i);
+ function dims(o){
+  let w=o.naturalWidth||o.videoWidth||0,h=o.naturalHeight||o.videoHeight||0;if(w>0&&h>0)return[w,h];
+  const s=o.style,f=o.closest&&o.closest('figure'),v=n=>parseFloat(s.getPropertyValue(n))||(f?parseFloat(f.style.getPropertyValue(n)):0)||0,a=/([\d.]+)\s*\/\s*([\d.]+)/.exec(s.aspectRatio||'');w=v('--r')||v('--ar')||(a?a[1]/a[2]:0)||.8;return[1280*Math.min(1,w),1280*Math.min(1,1/w)];
+ }
+ function size(s,nw,nh){const k=Math.min(W/nw,H/nh);Object.assign(s,{nw,nh,w:nw*k,h:nh*k,max:clamp(1/k/devicePixelRatio*2.2,3,6)});s.ims.forEach(m=>lay(s,m))}
+ const lay=(s,m)=>{m.style.width=s.w+'px';m.style.height=s.h+'px';m.style.left=(W-s.w)/2+'px';m.style.top=(H-s.h)/2+'px'};
+ const refit=(s,m)=>{const[a,b]=dims(m);if(slots.get(s.j)!==s||Math.abs(a/b/(s.nw/s.nh)-1)<.004)return;size(s,a,b);if(fly&&s===cur()&&!closing)for(const p of['w','h'])spring(fly,p,s[p],{k:230,c:28.5});else if(!fly)paint()};
+ function slot(j){
+  let s=slots.get(j);if(s)return s;const it=S.list[mod(j,S.list.length)],vid=isVid(it),n=make('div','vs'),m=vid?make('video'):new Image(),u=vid?'':it.currentSrc||it.getAttribute('src')||it.src||'';
+  s={j,it,vid,el:n,ims:[m],z:{s:1,x:0,y:0}};slots.set(j,s);size(s,...dims(it));m.draggable=false;n.append(m);stage.append(n);
+  if(vid){m.setAttribute('playsinline','');m.setAttribute('webkit-playsinline','');m.playsInline=true;m.preload='metadata';const p=it.getAttribute('poster');if(p)m.poster=p;n.append(make('span','vb',PLAY));hear(s,m)}
+  else{m.alt='';m.onload=()=>{n.classList.remove('load');refit(s,m)};if(u)m.src=u;else if(need){n.classList.add('load');need(it).then(()=>{m.src=it.currentSrc||it.getAttribute('src')||''},()=>n.classList.remove('load'))}}
+  return s;
+ }
+ // більший варіант лягає поверх звичайного, коли вже готовий, — лише якщо фото наближують: заради трафіку
+ async function sharp(s){if(s.big||s.vid||!host.big)return;s.big=true;const u=await Promise.resolve(host.big(s.it.big||s.it)).catch(()=>''),m=new Image();if(!u)return;m.src=u;m.alt='';m.draggable=false;try{await m.decode()}catch(_){return}if(slots.get(s.j)!==s||Math.abs(m.naturalWidth/m.naturalHeight/(s.nw/s.nh)-1)>.03)return;s.max=clamp(m.naturalWidth/s.w/devicePixelRatio*2.2,s.max,6);lay(s,m);s.ims[0].after(m);s.ims.push(m);paint()}
+ function quiet(){if(!S||fly)return;S.src.go(mod(S.i,S.list.length));for(const[j,s]of slots)if(Math.abs(j-S.i)>1){s.el.remove();slots.delete(j)}if(S.list.length>1)for(const j of[S.i+1,S.i-1])if(there(j))slot(j);if(cur().z.s>1.2)sharp(cur())}
+
+ /* відео: натиснули — грає, ще раз — пауза; риску внизу можна потягнути */
+ const playing=()=>S&&cur().vid?cur().ims[0]:null,bead=()=>{const v=playing();if(v)line.style.setProperty('--p',(v.duration>0&&isFinite(v.duration)?Math.min(1,v.currentTime/v.duration):0).toFixed(4))};
+ function hear(s,v){
+  const loop=()=>{if(S&&!v.paused&&cur()===s){bead();requestAnimationFrame(loop)}},on=(e,f)=>v.addEventListener(e,f);
+  on('playing',()=>{s.el.classList.remove('load');s.el.classList.add('on');requestAnimationFrame(loop)});on('pause',()=>s.el.classList.remove('on'));on('waiting',()=>{if(!v.paused)s.el.classList.add('load')});on('loadedmetadata',()=>refit(s,v));on('loadeddata',()=>{if(v.paused)s.el.classList.remove('load')});
+  on('ended',()=>{try{v.currentTime=0}catch(_){}bead()});on('seeked',()=>{s.el.classList.remove('load');bead()});on('emptied',()=>{if(!has(v))s.el.classList.remove('load')});  // файл не відкрився
+ }
+ function toggle(s){
+  const v=s.ims[0];if(!v.paused&&has(v)){v.pause();return}hush(v);start(v);if(has(v))return;s.el.classList.add('load');const own=()=>{const u=s.it.getAttribute('src');if(u&&!has(v))v.src=u};own();
+  (has(v)||!need?Promise.resolve():need(s.it,v).then(own)).then(()=>{if(slots.get(s.j)===s&&S&&!closing&&cur()===s)start(v);else v.pause()},()=>s.el.classList.remove('load'));
+ }
+ const stop=s=>{if(s&&s.vid&&!s.ims[0].paused)s.ims[0].pause()};
+ slider(line,()=>playing(),()=>{const g=$('i',line).parentNode.getBoundingClientRect(),p=20*U;return[g.left+p,g.width-2*p]},bead);
+
+ /* малюємо: місце кожного фото на екрані і його скруглена рамка */
+ function put(s,x,y,k,r,o,crop){
+  const t='translate3d('+x.toFixed(2)+'px,'+y.toFixed(2)+'px,0) scale('+k.toFixed(5)+')';for(const m of s.ims)m.style.transform=t;s.el.style.opacity=o>=.999?'':o.toFixed(3);s.el.style.visibility='';
+  const c=crop||{w:s.w*k,h:s.h*k,x,y},l=(W-c.w)/2+c.x,u=(H-c.h)/2+c.y;s.el.style.clipPath=r<.3&&!crop?'':'inset('+u.toFixed(2)+'px '+(W-l-c.w).toFixed(2)+'px '+(H-u-c.h).toFixed(2)+'px '+l.toFixed(2)+'px round '+Math.max(0,r).toFixed(2)+'px)';
+ }
+ function paint(){
+  if(!S)return;bg.style.opacity=clamp(M.f).toFixed(3);
+  if(fly){const s=cur();put(s,fly.x+fly.dx,fly.y+fly.dy,Math.max(fly.w/s.w,fly.h/s.h)*fly.k,fly.r,1,fly);return}
+  // гортання: фото йде вбік карткою зі скругленими кутами, сусіднє виростає йому назустріч
+  const p=M.page/G;for(let j=S.i+Math.ceil(-1.03-p);j<=S.i+Math.floor(1.03-p);j++)if(there(j))slot(j);
+  for(const s of slots.values()){const d=s.j-S.i+p,a=Math.abs(d);if(a>1.03){s.el.style.visibility='hidden';continue}const k=smooth(clamp(a)),near=smooth(clamp(a*6));put(s,d*G+s.z.x,s.z.y,s.z.s*(1-.13*k),Math.max(28*U*near,s.j===S.i?M.r:0),1-.55*k)}
+ }
+
+ /* межі наближеного фото і м’який опір за ними */
+ const edge_=(s,k=s.z.s)=>({x:Math.max(0,(s.w*k-W)/2),y:Math.max(0,(s.h*k-H)/2)}),band=(v,m)=>Math.abs(v)<=m?v:Math.sign(v)*(m+(Math.abs(v)-m)*.32),unband=(v,m)=>Math.abs(v)<=m?v:Math.sign(v)*(m+(Math.abs(v)-m)/.32);
+ function settle(s=cur(),v={x:0,y:0},at=null){
+  const z=s.z,k=clamp(z.s,1,s.max),to=k<1.12?1:k,q=at||{x:0,y:0},e=edge_(s,to),f=to/z.s;let x=q.x-(q.x-z.x)*f,y=q.y-(q.y-z.y)*f;
+  for(const[a,val]of[['x',x],['y',y]]){const free=val+v[a]*.3,stop_=clamp(free,-e[a],e[a]),soft=Math.abs(free)<=e[a]&&Math.abs(v[a])>40;spring(z,a,stop_,soft?{k:11,c:6.7,v:v[a]}:{k:200,c:27,v:v[a]})}spring(z,'s',to,{k:200,c:27});
+ }
+ function zoomAt(x,y){const s=cur(),z=s.z,o={k:190,c:26};if(aim(z,'s')>1.01){spring(z,'s',1,o);spring(z,'x',0,o);spring(z,'y',0,o);return}const to=clamp(Math.max(W/s.w,H/s.h),2.2,Math.min(3.4,s.max)),qx=x-W/2,qy=y-H/2,e=edge_(s,to);spring(z,'s',to,o);spring(z,'x',clamp(qx-(qx-z.x)/z.s*to,-e.x,e.x),o);spring(z,'y',clamp(qy-(qy-z.y)/z.s*to,-e.y,e.y),o)}
+
+ /* пальці: f — усі, що зараз на екрані */
+ const speed=(t,now)=>{const b=t[t.length-1],a=t.find(q=>b.t-q.t<90)||b;return b.t-a.t<8||now-b.t>70?{x:0,y:0}:{x:(b.x-a.x)/(b.t-a.t)*1000,y:(b.y-a.y)/(b.t-a.t)*1000}};
+ function pinch(f){const[a,b]=f,z=cur().z;halt(z);if(M.page)spring(M,'page',0);if(aim(M,'f')<1||M.f<1)spring(M,'f',1);if(M.r)spring(M,'r',0);clearTimeout(tapOne);tapAt=null;g={m:'pinch',a:a.id,b:b.id,d:Math.max(24,Math.hypot(a.x-b.x,a.y-b.y)),qx:((a.x+b.x)/2-W/2-z.x)/z.s,qy:((a.y+b.y)/2-H/2-z.y)/z.s,s:z.s,mx:0,my:0};box.classList.remove('drop')}
+ // фото вже майже долетіло до місця: вважаємо, що долетіло, і одразу слухаємо палець
+ const landed=()=>{const s=cur();if(closing||Math.abs(fly.w-s.w)>10||Math.abs(fly.h-s.h)>10||Math.abs(fly.x)>8||Math.abs(fly.y)>8)return false;live=live.filter(q=>q.o!==fly);fly=null;onRest=null;M.f=1;halt(M,'f');box.classList.remove('busy');paint();quiet();return true};
+ function down(f,now){
+  if(!S||(fly&&!landed()))return;if(f.length>1)return pinch(f);if(g)return;const z=cur().z,near=aim(z,'s')>1.01,p=f[0];if(near)halt(z);const caught=Math.abs(M.page)>14;if(!near)halt(M,'page');
+  g={m:near?'pan':'wait',id:p.id,x:p.x,y:p.y,x0:p.x,y0:p.y,t:now,page:M.page,caught,far:0,lo:0,hi:0,tr:[{x:p.x,y:p.y,t:now}]};if(near){const e=edge_(cur());g.zx=unband(z.x,e.x);g.zy=unband(z.y,e.y)}
+ }
+ function move(f,now){
+  if(!g||!S||fly||g.m==='dead')return;const s=cur(),z=s.z;
+  if(g.m==='pinch'){
+   const a=f.find(q=>q.id===g.a),b=f.find(q=>q.id===g.b);if(!a||!b)return;const raw=g.s*Math.hypot(a.x-b.x,a.y-b.y)/g.d;z.s=raw<1?Math.max(.5,1-(1-raw)*.55):raw>s.max?s.max*Math.pow(raw/s.max,.3):raw;
+   g.mx=(a.x+b.x)/2-W/2;g.my=(a.y+b.y)/2-H/2;z.x=g.mx-g.qx*z.s;z.y=g.my-g.qy*z.s;return wake();
+  }
+  const p=f.find(q=>q.id===g.id);if(!p)return;g.tr.push({x:p.x,y:p.y,t:now});if(g.tr.length>12)g.tr.shift();g.far=Math.max(g.far,Math.hypot(p.x-g.x0,p.y-g.y0));let dx=p.x-g.x,dy=p.y-g.y;
+  if(g.m==='wait'){if(g.far<8)return;clearTimeout(tapOne);tapAt=null;g.m=Math.abs(dx)>Math.abs(dy)?'page':'drop';g.x=p.x;g.y=p.y;dx=dy=0;if(g.m==='drop'){if(M.page)spring(M,'page',0);halt(z);quiet();box.classList.add('drop')}}
+  if(g.m==='page'){const v=g.page+dx,way=v<0?1:-1;M.page=there(S.i+way)&&S.list.length>1?v:v*.28;g.lo=Math.min(g.lo,dx);g.hi=Math.max(g.hi,dx)}
+  else if(g.m==='drop'){const a=Math.abs(dy);z.x=dx*.6;z.y=dy;z.s=1-.24*smooth(clamp(a/(H*.6)));M.f=1-.92*clamp(a/(H*.42));M.r=30*U*clamp(a/60)}
+  else if(g.m==='pan'){if(g.far<4)return;const e=edge_(s);z.x=band(g.zx+dx,e.x);z.y=band(g.zy+dy,e.y)}
+  wake();
+ }
+ function up(f,now){
+  if(!g||!S)return;
+  if(g.m==='pinch'){
+   if(f.length>1)return pinch(f);const s=cur(),at={x:g.mx,y:g.my};
+   if(f.length===1&&s.z.s>=1.12&&s.z.s<=s.max){const p=f[0],e=edge_(s);g={m:'pan',after:true,id:p.id,x:p.x,y:p.y,x0:p.x,y0:p.y,t:0,far:0,zx:unband(s.z.x,e.x),zy:unband(s.z.y,e.y),tr:[{x:p.x,y:p.y,t:now}]};return}
+   settle(s,undefined,at);g=f.length?{m:'dead'}:null;return;
+  }
+  if(f.length){if(g.m!=='dead'&&!f.find(q=>q.id===g.id))finish(g,{m:'dead'},now);return}finish(g,null,now);
+ }
+ function finish(k,next,now){
+  g=next;if(k.m==='dead')return;const v=speed(k.tr,now),z=cur().z;
+  if(k.m==='wait'){if(M.page)spring(M,'page',0);if(!next&&now-k.t<350)tap(k.x0,k.y0,now,k.caught);return wake()}
+  if(k.m==='page'){const dx=M.page-k.page,back=(dx>0?-k.lo:k.hi)>34&&Math.abs(dx)<60;let d=back?0:Math.abs(v.x)>260&&Math.abs(dx)>10?(Math.sign(v.x)===Math.sign(dx)?-Math.sign(v.x):0):Math.abs(M.page)>W*.42?-Math.sign(M.page):0;if(d&&(!there(S.i+d)||S.list.length<2))d=0;if(d)turn(d);spring(M,'page',0,{k:210,c:27,v:clamp(v.x,-3200,3200)});return}
+  if(k.m==='drop'){const a=Math.abs(z.y),w=v.y*Math.sign(z.y);if((a>100&&w>-250)||(w>480&&a>16))close(v);else{box.classList.remove('drop');for(const[p,to]of[['x',0],['y',0],['s',1]])spring(z,p,to);spring(M,'f',1);spring(M,'r',0)}return}
+  if(k.m==='pan'){if(!k.after&&k.far<8&&now-k.t<350&&!next){settle();tap(k.x0,k.y0,now)}else settle(cur(),v)}
+ }
+ // один дотик ховає й повертає кнопки, подвійний наближує. caught — фото ще їхало на місце: сам такий дотик нічого не робить, але в подвійний зараховується
+ function tap(x,y,t,caught){
+  if(cur().vid){if(!caught)toggle(cur());return}
+  const a=tapAt;clearTimeout(tapOne);if(a&&t-a.t<340&&Math.hypot(x-a.x,y-a.y)<46){tapAt=null;if(a.done)box.classList.toggle('bare');zoomAt(x,y);return}const b=tapAt={x,y,t};if(!caught)tapOne=setTimeout(()=>{b.done=true;box.classList.toggle('bare')},330);
+ }
+ function turn(d){const s=cur();stop(s);if(s.z.s!==1)for(const[p,to]of[['x',0],['y',0],['s',1]])spring(s.z,p,to);S.i+=d;M.page+=d*G;label()}
+ function step(d){if(!S||g||(fly&&!landed())||S.list.length<2||!there(S.i+d))return;turn(d);spring(M,'page',0,{k:170,c:25})}
+ const label=()=>{num.textContent=(mod(S.i,S.list.length)+1)+' з '+S.list.length;num.hidden=S.list.length<2;line.hidden=!cur().vid;bead();if(cur().vid)box.classList.remove('bare');for(const b of $$('.va',box))b.hidden=S.list.length<2};
+
+ /* відкрити з картки й повернути в неї. src: { list — фото (елементи сторінки), loop, go(i) — показати це фото на сторінці, lift(on) — сховати картку,
+    rect() — де вона: { x, y, w, h, r, k, dx, dy } (k, dx, dy — у скільки разів фото в рамці наближене й куди зсунуте), back() } */
+ async function open(src,i=0){
+  if(S)return;const keys=!!$(':focus-visible');box.hidden=false;W=box.clientWidth;H=box.clientHeight;G=W+24*U;S={src,i,list:src.list,loop:src.loop,keys};Object.assign(M,{page:0,f:0,r:0});box.className='busy';bg.style.opacity=0;const s=cur(),c=src.rect(i),me=S;label();if(s.vid)toggle(s);
+  fly={x:c.x+c.w/2-W/2,y:c.y+c.h/2-H/2,w:c.w,h:c.h,r:c.r,k:c.k||1,dx:c.dx||0,dy:c.dy||0};s.el.style.visibility='hidden';if(!s.vid)await Promise.race([s.ims[0].decode().catch(()=>{}),new Promise(r=>setTimeout(r,160))]);if(S!==me)return;src.lift(true);paint();
+  const o={k:230,c:28.5};for(const[p,to]of[['x',0],['y',0],['w',s.w],['h',s.h],['r',0],['k',1],['dx',0],['dy',0]])spring(fly,p,to,o);spring(M,'f',1,{k:260,c:32});onRest=()=>{fly=null;box.classList.remove('busy');paint();quiet()};if(calm)wake();focus(box,true);
+ }
+ function close(v={x:0,y:0}){
+  if(!S||closing)return;if(fly&&!landed()){const f=onRest;onRest=()=>{if(f)f();close()};return}g=null;clearTimeout(tapOne);tapAt=null;const s=cur(),z=s.z,k=z.s,off=M.page;stop(s);halt(z);halt(M);M.page=0;S.src.go(mod(S.i,S.list.length));for(const q of slots.values())if(q!==s)q.el.style.visibility='hidden';
+  const c=S.src.rect(mod(S.i,S.list.length));fly={x:z.x+off,y:z.y,w:s.w*k,h:s.h*k,r:M.r,k:1,dx:0,dy:0};box.classList.add('busy','drop');const o={k:250,c:29};spring(fly,'x',c.x+c.w/2-W/2,{...o,v:clamp(v.x,-1800,1800)});spring(fly,'y',c.y+c.h/2-H/2,{...o,v:clamp(v.y,-1800,1800)});for(const[p,to]of[['w',c.w],['h',c.h],['r',c.r],['k',c.k||1],['dx',c.dx||0],['dy',c.dy||0]])spring(fly,p,to,o);spring(M,'f',0,{k:300,c:36});
+  closing=true;onRest=()=>{closing=false;const src=S.src,keys=S.keys;src.lift(false);fly=null;S=null;for(const q of slots.values())q.el.remove();slots.clear();box.hidden=true;if(src.back)src.back(keys)};if(calm)wake();
+ }
+
+ /* дотики, миша, клавіші */
+ const all=e=>[...e.touches].map(t=>({id:t.identifier,x:t.clientX,y:t.clientY})),onBtn=e=>e.target.closest('button,.vline')&&e.touches.length<2&&!g;
+ box.addEventListener('touchstart',e=>{if(onBtn(e))return;e.preventDefault();down(all(e),when(e))},{passive:false});box.addEventListener('touchmove',e=>{if(e.cancelable)e.preventDefault();move(all(e),when(e))},{passive:false});
+ box.addEventListener('touchend',e=>{if(g)e.preventDefault();up(all(e),when(e))},{passive:false});box.addEventListener('touchcancel',e=>{up(all(e),when(e))});['gesturestart','gesturechange','contextmenu'].forEach(t=>box.addEventListener(t,e=>e.preventDefault()));
+ const mouse=e=>[{id:-1,x:e.clientX,y:e.clientY}];let held=false;
+ box.addEventListener('pointerdown',e=>{if(e.pointerType!=='mouse'||e.button||e.target.closest('button,.vline'))return;held=true;try{box.setPointerCapture(e.pointerId)}catch(_){}down(mouse(e),when(e))});box.addEventListener('pointermove',e=>{if(held)move(mouse(e),when(e))});['pointerup','pointercancel'].forEach(t=>box.addEventListener(t,e=>{if(held){held=false;up([],when(e))}}));
+ box.addEventListener('wheel',e=>{e.preventDefault();if(!S||fly||g)return;const s=cur(),z=s.z;halt(z);
+  if(e.ctrlKey||(!e.deltaX&&Math.abs(e.deltaY)>40&&e.deltaMode===0&&e.deltaY%1===0)){const k=clamp(z.s*Math.exp(-e.deltaY*(e.ctrlKey?.012:.0022)),1,s.max),qx=e.clientX-W/2,qy=e.clientY-H/2,m=edge_(s,k);z.x=clamp(qx-(qx-z.x)/z.s*k,-m.x,m.x);z.y=clamp(qy-(qy-z.y)/z.s*k,-m.y,m.y);z.s=k}
+  else if(z.s>1.01){const m=edge_(s);z.x=clamp(z.x-e.deltaX,-m.x,m.x);z.y=clamp(z.y-e.deltaY,-m.y,m.y)}wake()},{passive:false});
+ $('.vx',box).onclick=()=>close();$('.va.l',box).onclick=()=>step(-1);$('.va.n',box).onclick=()=>step(1);
+ addEventListener('keydown',e=>{if(!S)return;if(e.key==='Escape'){e.stopPropagation();close()}else if(e.key==='ArrowLeft')step(-1);else if(e.key==='ArrowRight')step(1);else if(e.key===' '&&cur().vid&&!e.target.closest('button'))toggle(cur());else if(!/^(PageUp|PageDown|Home|End|ArrowUp|ArrowDown| )$/.test(e.key)||e.target.closest('button')&&e.key===' ')return;e.preventDefault()},true);
+ // екран повернули або змінили: фото стає заново за розміром
+ function resize(){if(!S||(W===box.clientWidth&&H===box.clientHeight))return;W=box.clientWidth;H=box.clientHeight;G=W+24*U;live=[];g=null;if(closing){const f=onRest;onRest=null;f();return}Object.assign(M,{page:0,r:0,f:1});fly=null;onRest=null;box.classList.remove('busy','drop');for(const s of slots.values()){s.z={s:1,x:0,y:0};size(s,s.nw,s.nh)}S.src.lift(true);paint();quiet()}
+ return{open,close,step,resize,on:()=>!!S,state:()=>S&&{i:mod(S.i,S.list.length),n:S.list.length,m:g?g.m:'',fly:!!fly,busy:live.length>0,page:M.page,f:M.f,z:{...cur().z},max:cur().max,big:cur().ims.length>1,vid:cur().vid}};
+})();
+const openDeck=d=>Viewer.open({list:d.items,loop:true,go:d.jump,lift:d.lift,rect:()=>({...place(d.card()),r:24*d.unit()}),back(k){focus(d.box,k)}},d.i());
+$$('img.z').filter(m=>!inDeck.has(m)).forEach(m=>{
+ const open=()=>Viewer.open({list:[m],loop:false,go(){},lift(on){m.style.visibility=on?'hidden':''},rect:()=>({...place(m),r:parseFloat(getComputedStyle(m).borderTopLeftRadius)||0}),back(k){focus(m,k)}});
+ m.tabIndex=0;m.setAttribute('role','button');m.setAttribute('aria-label','Відкрити фото');m.draggable=false;m.onclick=e=>{e.preventDefault();open()};m.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open()}};
+});
+// фото обкладинки відкривається цілком: рамка — там, де обкладинка, а фото в ній лежить так, як його поклала людина
+if(hero)hero.addEventListener('click',e=>{
+ const u=isPic()&&coverUrl();if(!u||R.classList.contains('edit')||e.target.closest('a,button')||Viewer.on())return;
+ const m=new Image();m.src=u;m.big=hero;Promise.race([m.decode().catch(()=>{}),new Promise(r=>setTimeout(r,700))]).then(()=>{if(!m.naturalWidth)return;
+  Viewer.open({list:[m],loop:false,go(){},lift(){},rect(){const c=place(hero),p=spot(),b=Math.max(c.w/m.naturalWidth,c.h/m.naturalHeight)*p.z;return{...c,r:wide()?36:38*U,k:p.z,dx:(c.w-m.naturalWidth*b)*(p.x-.5),dy:(c.h-m.naturalHeight*b)*(p.y-.5)}}})});
+});
+
+/* ---------- розмір вікна змінився ---------- */
+function layout(){measure();fitCover();deckUnit();foldAll();look()}
+let wasW=innerWidth,wasH=innerHeight,sizeT=0;
+addEventListener('resize',()=>{Viewer.resize();cancelAnimationFrame(sizeT);sizeT=requestAnimationFrame(()=>{if(innerWidth!==wasW){wasW=innerWidth;wasH=innerHeight;layout()}else if(innerHeight!==wasH){wasH=innerHeight;if(wide())fitCover();look()}})});
+addEventListener('keydown',e=>{if(e.key==='Escape'&&pop){e.preventDefault();e.stopPropagation();menu()}},true);
+layout();seenBg='';shade();
+// для вікна навколо: перерахувати обкладинку (змінили назву), чи відкрито щось поверх сторінки, закрити це
+window.chapterPage={fit(){measure();fitCover();look();shadeSoon()},busy:()=>!!pop||Viewer.on(),shut(){menu();Viewer.close()},decks,viewer:Viewer,glide,spot};
 }

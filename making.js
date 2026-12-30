@@ -145,9 +145,9 @@ void main() { float d, a = cover(d); if (a < .004) discard; float k = uBox.z / u
   float px = fwidth(d); c += .16 * smoothstep(1.6, 0., abs(d + .8)) * (1. - uRing) * smoothstep(.12, -.42, q.y / uBox.w) * step(uMist, .5);
   if (uRing > 0. && uMist < .5) { float w = uBox.z * .034, r = smoothstep(px, 0., abs(d + w * 1.3) - w * .5), g = atan(q.x, -q.y) / 6.2832; g = g < 0. ? g + 1. : g; c = mix(c, vec3(1.), r * (g < uRing ? 1. : .28)); }
   o = vec4(c, 1.) * a; }`;
-// обкладинка: uAt — головна точка фото (як background-position), uLod — розмита в м'яке світло
-const ART = HEAD + `uniform sampler2D uPic; uniform vec2 uSize, uAt; uniform float uLod;
-void main() { float d, a = cover(d); if (a < .004) discard; float k = (uBox.z / uBox.w) / (uSize.x / uSize.y); vec2 s = vec2(min(1., k), min(1., 1. / k)), t = (q / uBox.zw + .5) * s + (1. - s) * uAt; vec3 c = vec3(0.);
+// обкладинка: uAt — яку частину фото видно: місце (як background-position) і наближення, uLod — розмита в м'яке світло
+const ART = HEAD + `uniform sampler2D uPic; uniform vec2 uSize; uniform vec3 uAt; uniform float uLod;
+void main() { float d, a = cover(d); if (a < .004) discard; float k = (uBox.z / uBox.w) / (uSize.x / uSize.y); vec2 s = vec2(min(1., k), min(1., 1. / k)) / uAt.z, t = (q / uBox.zw + .5) * s + (1. - s) * uAt.xy; vec3 c = vec3(0.);
   if (uLod > 0.) { for (int i = 0; i < 12; i++) { float f = (float(i) + .5) / 12., g = float(i) * 2.4; c += textureLod(uPic, t + sqrt(f) * .16 * vec2(cos(g), sin(g)), uLod).rgb / 12.; } } else c = texture(uPic, t).rgb; o = vec4(c, 1.) * a; }`;
 const SHADE = HEAD + 'uniform float uSoft; void main() { float d = box(q, uBox.zw * .5, uRad), k = 1. - smoothstep(-uSoft, uSoft, d); o = vec4(0., 0., 0., k * k * uA); }';
 const LAMP = 'in vec2 q; out vec4 o; uniform vec4 uBox; uniform vec3 uTone; uniform float uA; void main() { float k = max(0., 1. - length(q / uBox.zw) * 2.); o = vec4(uTone * k * k * uA, 0.); }';
@@ -194,7 +194,7 @@ function brushes(G) {
 
 /* ---------- заготовка: картинки наперед ----------
    kit (cloudview.js): { kind — tall чи wide, words(ch) — назва й дати, як на картці, zoom — розмір назви, cover — обкладинка { path, m, e } або null,
-   coverBlob(), small(m, e) — маленька копія (Blob), circle, textOf, sec, months, fx, fy } */
+   coverBlob(), small(m, e) — маленька копія (Blob), circle, textOf, sec, months, fx, fy, fz } */
 function prepare(ch, kit) {
   const all = itemsOf(ch, kit), cov = kit.cover, dates = [...new Set(all.map(x => x.d))].sort(), me = { ch, kit, all, urls: [], over: false }; if (!all.length || !window.WebGL2RenderingContext || X.calm()) return null;
   const home = cov && all.find(x => x.m && x.m === cov.m); me.home = home || null; me.cal = calendar(dates, kit.months, home && home.d);
@@ -223,10 +223,10 @@ async function play(me, saved) {
   const { ch, kit, cal, home } = me, { G, K } = me.gl, wide = kit.kind === 'wide', list = choose(me.near.filter(x => x.ok), home), T = {};
   // обкладинка: фото або м'яке світло, як на картках без фото
   let shot = me.shot; if (!shot) { const S = X.SHAPE[kit.kind], c = C.light(ch.title || 'Розділ', S.w / 2, S.h / 2); shot = { img: c, iw: c.width, ih: c.height, light: true }; }
-  const falls = !shot.light && home, fx = shot.light ? 50 : kit.fx, fy = shot.light ? 50 : kit.fy;
+  const falls = !shot.light && home, fx = shot.light ? 50 : kit.fx, fy = shot.light ? 50 : kit.fy, fz = shot.light ? 1 : kit.fz || 1;
   try {
     const k = Math.min(1, 1400 / Math.max(shot.iw, shot.ih)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(shot.iw * k)); c.height = Math.max(1, Math.round(shot.ih * k)); const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(shot.img, 0, 0, c.width, c.height);
-    T.art = { tex: G.tex(c), size: [c.width, c.height], at: [fx / 100, fy / 100] }; T.days = G.layers(list);
+    T.art = { tex: G.tex(c), size: [c.width, c.height], at: [fx / 100, fy / 100, fz] }; T.days = G.layers(list);
   } catch (_) { return null; }
 
   /* сторінка: календар, над ним полотно, найвище — назва */
@@ -329,7 +329,7 @@ async function play(me, saved) {
   window.removeEventListener('resize', size); root.removeEventListener('pointerdown', tap);
   const end = () => { root.remove(); me.end(); };
   if (broke) { await X.run(200, k => { root.style.opacity = 1 - k; }); end(); return null; }
-  const r = L.card, u = L.u, k = Math.max(r.w * u / shot.iw, r.h * u / shot.ih);
+  const r = L.card, u = L.u, k = Math.max(r.w * u / shot.iw, r.h * u / shot.ih) * fz;
   return { end, start: { card, from: { x: r.x * u, y: r.y * u, w: r.w * u, h: r.h * u, r: r.r * u }, shot, at: { k, x: (r.w * u - shot.iw * k) * fx / 100, y: (r.h * u - shot.ih * k) * fy / 100 }, same: !wide && !card.classList.contains('own') && !card._cut, fade: cut ? .34 : 0, on: e => { root.style.opacity = 1 - smooth(clamp(e * 1.6)); } } };
 }
 

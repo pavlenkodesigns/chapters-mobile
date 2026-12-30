@@ -22,9 +22,9 @@ function dates(s) {
   if (m[2] === m[5] && m[1] === m[4]) return `${m[1]} ${m[2]} ${m[3]}`;
   return m[2] === m[5] ? `${m[1]}–${m[4]} ${m[5]} ${m[6]}` : `${m[1]} ${m[2]} — ${m[4]} ${m[5]} ${m[6]}`;
 }
-// мітка картинки: змінилося те, що на ній видно, — змінилася й мітка. o: { title, dates, cover (яке фото), fx, fy }
+// мітка картинки: змінилося те, що на ній видно, — змінилася й мітка. o: { title, dates, cover (яке фото), fx, fy, fz (у скільки разів наближене) }
 function mark(o) {
-  const s = JSON.stringify([REV, o.title || '', o.dates || '', o.cover || '', o.cover ? [o.fx, o.fy] : 0]);
+  const s = JSON.stringify([REV, o.title || '', o.dates || '', o.cover || '', o.cover ? [o.fx, o.fy, ...(o.fz > 1 ? [o.fz] : [])] : 0]);
   let x = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 0x01000193) >>> 0; }
   return x.toString(36) + s.length.toString(36);
@@ -85,11 +85,11 @@ function fit(g, s, max, rows, from, to, font, em) {
 /* --- фото під склом --- */
 const clamp = (x, a, b) => x < a ? a : x > b ? b : x, smooth = t => t * t * (3 - 2 * t);
 /* Де стоїть фото на картці w × h, ліві cut точок якої закриває скло. Головне на фото — середина того, що видно на обкладинці розділу
-   (кадр телефона, 2:3, з точкою fx, fy, яку людина вибрала пальцем): ставимо його посередині відкритої частини.
+   (кадр 5:4 з точкою fx, fy, яку людина вибрала пальцем, наближений у fz разів; 2.22.0): ставимо його посередині відкритої частини.
    Зліва від фото може лишитися місце — воно завжди під склом, і там відбиток. Повертає масштаб і лівий верхній кут фото */
-function spot(iw, ih, w, h, cut, fx, fy) {
-  const f = iw / ih, a = Math.min(1, .66 / f), b = Math.min(1, f / .66), cx = a / 2 + (1 - a) * fx / 100, cy = b / 2 + (1 - b) * fy / 100;
-  const most = cut * .88, k = Math.max((w - most) / iw, h / ih), pw = iw * k, ph = ih * k;
+function spot(iw, ih, w, h, cut, fx, fy, fz) {
+  const z = fz > 1 ? fz : 1, f = iw / ih, a = Math.min(1, 1.25 / f) / z, b = Math.min(1, f / 1.25) / z, cx = a / 2 + (1 - a) * fx / 100, cy = b / 2 + (1 - b) * fy / 100;
+  const most = cut * .88, k = Math.max((w - most) / iw, h / ih) * z, pw = iw * k, ph = ih * k;
   return { k, x: clamp((cut + w) / 2 - cx * pw, w - pw, most), y: clamp(h * .46 - cy * ph, h - ph, 0) };
 }
 // фото й відбиток зліва від нього
@@ -138,9 +138,9 @@ function ribbed(src, q, o) {
 }
 const sheet = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; };
 const size = i => [i.naturalWidth || i.width, i.naturalHeight || i.height];
-/* Скляна частина картки окремою картинкою (canvas): її кладуть на фото ліворуч. o: { w, h, cut, rib, r, rim, q, fx, fy } */
+/* Скляна частина картки окремою картинкою (canvas): її кладуть на фото ліворуч. o: { w, h, cut, rib, r, rim, q, fx, fy, fz } */
 function pane(img, o) {
-  const { w, h, cut, rib, q } = o, [iw, ih] = size(img), at = o.at || spot(iw, ih, w, h, cut, num(o.fx), num(o.fy)), sw = cut + rib * 1.4;
+  const { w, h, cut, rib, q } = o, [iw, ih] = size(img), at = o.at || spot(iw, ih, w, h, cut, num(o.fx), num(o.fy), o.fz), sw = cut + rib * 1.4;
   // спершу вдвічі менше, потім назад: скло трохи матове, і це прибирає зерно
   const a = sheet(sw * q / 2, h * q / 2), g = a.getContext('2d'); g.imageSmoothingQuality = 'high'; g.setTransform(q / 2, 0, 0, q / 2, 0, 0); lay(g, img, iw, ih, at);
   const b = sheet(sw * q, h * q), e = b.getContext('2d', { willReadFrequently: true }); e.imageSmoothingQuality = 'high'; e.drawImage(a, 0, 0, b.width, b.height);
@@ -183,13 +183,13 @@ function bright(c, x, y, w, h) {
   for (let i = 0; i < p.length; i += 4) n += p[i] * .3 + p[i + 1] * .59 + p[i + 2] * .11;
   return n / (p.length / 4) / 255;
 }
-/* Картинка превʼю. o: { title, dates, fx, fy } — назва, дати (вже короткі), яку частину фото показати (у відсотках, як на обкладинці).
+/* Картинка превʼю. o: { title, dates, fx, fy, fz } — назва, дати (вже короткі), яку частину фото показати (як на обкладинці: місце у відсотках і наближення).
    src — фото обкладинки (Blob або адреса) чи null. Повертає JPEG */
 async function draw(o, src) {
   const img = src ? await picture(src) : null, c = sheet(W, H), g = c.getContext('2d', { alpha: false });
   const title = String(o.title || '').replace(/\s+/g, ' ').trim() || 'Розділ', when = String(o.dates || '').replace(/\s+/g, ' ').trim();
   g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.textBaseline = 'alphabetic';
-  const art = img || light(title, W, H), [iw, ih] = size(art), at = img ? spot(iw, ih, W, H, CUT, num(o.fx), num(o.fy)) : { k: 1, x: 0, y: 0 };
+  const art = img || light(title, W, H), [iw, ih] = size(art), at = img ? spot(iw, ih, W, H, CUT, num(o.fx), num(o.fy), o.fz) : { k: 1, x: 0, y: 0 };
   lay(g, art, iw, ih, at);
   g.drawImage(pane(art, { w: W, h: H, cut: CUT, rib: RIB, q: 1, at }), 0, 0);
   // край скла: тоненька світла риска й тінь праворуч від неї

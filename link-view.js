@@ -93,7 +93,7 @@ async function sorry(code, known) {
 const TAGS = new Set(['header', 'nav', 'main', 'footer', 'section', 'article', 'aside', 'div', 'span', 'p', 'b', 'i', 'em', 'small', 'strong', 'br',
   'h1', 'h2', 'h3', 'h4', 'a', 'button', 'figure', 'figcaption', 'label', 'input', 'img', 'video', 'audio', 'svg', 'path']);
 const ATTRS = new Set(['class', 'id', 'style', 'alt', 'loading', 'type', 'hidden', 'popover', 'popovertarget', 'popovertargetaction', 'aria-label',
-  'href', 'target', 'rel', 'data-s', 'data-d', 'data-g', 'controls', 'playsinline', 'webkit-playsinline', 'preload', 'viewbox', 'd', 'src', 'poster']);
+  'href', 'target', 'rel', 'aria-hidden', 'data-s', 'data-d', 'data-g', 'controls', 'playsinline', 'webkit-playsinline', 'preload', 'viewbox', 'd', 'src', 'poster']);
 const DATA_IMG = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;  // маленька обкладинка, яку зробив телефон
 const BAD_CSS = /url\s*\(|expression|@import|javascript:|behavior|\\|<|>/i;
 const OK_ATTR = {
@@ -155,7 +155,7 @@ function loader(media, more) {
   // фото: адреса, за якою воно справді відкрилося
   const picUrl = code => either(code, u => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(u); im.onerror = () => rej(new Error('img')); im.src = u; }));
   const roleOf = (it, want) => it.k === 'bg' ? 'bg' : it.k === 'vid' && want !== 'full' ? 'poster' : 'src';
-  function job(el, it, role) {
+  function job(el, it, role, twin) {
     if (role === 'bg') return picUrl(it.f).then(u => { el.style.backgroundImage = `url("${u}")`; });
     if (role === 'poster') return it.p ? picUrl(it.p).then(u => { el.setAttribute('poster', u); }) : Promise.resolve();
     if (it.k === 'aud') return getBlob(it).then(b => {
@@ -164,11 +164,13 @@ function loader(media, more) {
       if (ap && !ap.dataset.d) audioDur(b).then(d => { if (d && !ap.dataset.d) { ap.dataset.d = String(d); el.dispatchEvent(new Event('durationchange')); } });
     });
     if (it.k === 'vid') {
-      const play = u => { el.setAttribute('src', u); try { const p = el.play(); if (p && p.catch) p.catch(() => {}); } catch (_) {} };  // ще під час натискання: так iPhone дозволяє звук
+      // відео, відкрите на весь екран, — окремий програвач (twin): грає він, а на сторінці лишаємо адресу, щоб наступного разу не питати
+      const v = twin || el, all = twin ? [twin, el] : [el]; if (twin) el.preload = 'none';
+      const play = u => { all.forEach(x => x.setAttribute('src', u)); if (!v.isConnected) return; try { const p = v.play(); if (p && p.catch) p.catch(() => {}); } catch (_) {} };  // ще під час натискання: так iPhone дозволяє звук
       // не вийшло грати частинами (буває в старих браузерах) — завантажуємо файл цілком і граємо його; не вийшло й так — кажемо чому,
       // а наступне натискання починає спочатку
-      const failed = fn => el.addEventListener('error', fn, { once: true });
-      const back = why => { el.pause(); el.removeAttribute('src'); el.load(); jobs.delete(el.dataset.g + ':src'); return sorry(it.f, why); };
+      const failed = fn => v.addEventListener('error', fn, { once: true });
+      const back = why => { all.forEach(x => { x.pause(); x.removeAttribute('src'); x.load(); }); jobs.delete(el.dataset.g + ':src'); return sorry(it.f, why); };
       failed(() => getBlob(it).then(b => { failed(() => back('bad')); play(URL.createObjectURL(b)); }, () => back()));
       play(fileUrl(it.f));
       return Promise.resolve();
@@ -180,25 +182,25 @@ function loader(media, more) {
     });
     return either(it.f, put);
   }
-  function load(el, want) {
+  function load(el, want, twin) {
     const i = Number(el.dataset.g), it = media[i];
-    if (more && i >= media.length) return more.then(() => load(el, want));
+    if (more && i >= media.length) return more.then(() => load(el, want, twin));
     if (!it || !it.f) return Promise.reject(new Error('none'));
     const role = roleOf(it, want);
     if (role === 'src' && el.getAttribute('src')) return Promise.resolve();
     const key = i + ':' + role;
     if (!jobs.has(key)) {
-      const p = job(el, it, role);
+      const p = job(el, it, role, twin);
       p.catch(() => {
         jobs.delete(key);
-        if (role === 'bg') { el.className = 'hero minimal'; el.removeAttribute('style'); }  // обкладинка не відкрилась: як розділ без обкладинки
+        if (role === 'bg') { const h = el.style.getPropertyValue('--h'); el.className = 'hero'; el.removeAttribute('style'); if (h) el.style.setProperty('--h', h); }  // обкладинка не відкрилась: як розділ без фото
       });
       jobs.set(key, p);
     }
     return jobs.get(key);
   }
   // те, що ввімкнули чи відкрили на весь екран. Голосове не відкрилося — кажемо чому (про відео каже job)
-  window.chapterNeed = el => load(el, el.tagName === 'VIDEO' ? 'full' : 'show').catch(e => { const it = media[Number(el.dataset.g)]; if (it && it.f && it.k === 'aud') sorry(it.f); throw e; });
+  window.chapterNeed = (el, twin) => load(el, el.tagName === 'VIDEO' ? 'full' : 'show', twin).catch(e => { const it = media[Number(el.dataset.g)]; if (it && it.f && it.k === 'aud') sorry(it.f); throw e; });
   const show = el => {
     if (el.matches('.car, .ap')) el.querySelectorAll('[data-g]').forEach(x => load(x, 'show').catch(() => {}));
     else load(el, 'show').catch(() => {});

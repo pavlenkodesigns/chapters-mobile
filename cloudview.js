@@ -1153,8 +1153,32 @@ function mount(a) {
   const chLinkifyHtml = escaped => escaped.replace(/(https?:\/\/[^\s<]+)/g, m => {
     let u = m, tail = '';
     while (u && '.,;:!?)»'.includes(u[u.length - 1])) { tail = u[u.length - 1] + tail; u = u.slice(0, -1); }
-    return `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>${tail}`;
+    // у тексті адреса коротша: без https:// і без довгого хвоста, обривається на межі частин (2.22.0)
+    let t = u.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''); if (!t) return m;
+    if (t.length > 36 && !t.slice(0, 33).includes('&')) { const s = t.slice(0, 33), k = s.lastIndexOf('/'); t = k > t.indexOf('/') ? `${s.slice(0, k)}/…` : `${s.slice(0, 32)}…`; tail = tail.replace(/^\.+/, ''); }
+    return `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>${tail}`;
   });
+  /* Посилання в розділі (2.22.0): рядок із назвою під текстом чи публікацією. Адресу, яка стоїть у тексті окремим рядком, з тексту прибираємо:
+     її показує цей рядок. links — посилання самої публікації: [{ url, title }]. Повертає { txt, rows } */
+  const LK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="', LK_LINK = `${LK}M10 13.500a4.200 4.200 0 0 0 6.100.300l3-3a4.200 4.200 0 0 0-6-6l-1.400 1.400M14 10.500a4.200 4.200 0 0 0-6.100-.300l-3 3a4.200 4.200 0 0 0 6 6l1.400-1.400"/></svg>`, LK_GO = `${LK}M7 17 17 7M8.500 7H17v8.500"/></svg>`;
+  const chLinks = (txt, links) => {
+    const list = [], seen = new Set();
+    const add = (url, title) => {  // false — це не адреса
+      let u; try { u = new URL(url); } catch (_) { return false; }
+      const key = u.href.replace(/\/$/, ''); if (seen.has(key)) return true; seen.add(key);
+      const host = ((/^https?:\/\/(?:[^/?#]*@)?([^/?#]+)/i.exec(url) || [])[1] || u.host).toLowerCase().replace(/^www\./, '');  // як записали: «приклад.укр», а не xn--…
+      let path = (u.pathname + u.search).replace(/\/$/, ''); try { path = decodeURI(path); } catch (_) {}
+      list.push([url, title || host, title ? host : path]);
+      return true;
+    };
+    (links || []).forEach(l => { if (/^https?:\/\//i.test(l.url || '')) add(l.url, String(l.title || '').trim()); });
+    const keep = String(txt || '').split('\n').filter(line => {
+      const good = (line.match(/https?:\/\/\S+/g) || []).map(u => add(u.replace(/[.,;:!?)»]+$/, '')));
+      return !(good.length && good.every(Boolean) && !line.replace(/https?:\/\/\S+/g, '').trim());
+    });
+    return { txt: list.length ? keep.join('\n').replace(/\n{3,}/g, '\n\n').trim() : String(txt || ''),
+      rows: list.length ? `<div class="lks">${list.map(([u, t, s]) => `<a class="lk" href="${escHtml(u)}" target="_blank" rel="noopener noreferrer"><em>${LK_LINK}</em><span><b>${escHtml(t)}</b>${s ? `<small>${escHtml(s)}</small>` : ''}</span>${LK_GO}</a>`).join('')}</div>` : '' };
+  };
   const chPlanRows = ars => {
     const rows = []; let i = 0, k = 0;
     const targets = [2.8, 3.4, 2.3];
@@ -1177,12 +1201,14 @@ function mount(a) {
     const intro = String(st.intro || (ch && ch.intro) || '');
     return { theme, cover, layout, intro };
   };
-  const chFocusPair = f => {
-    if (!f) return [50, 50];
-    const rx = typeof f.x === 'number' ? (f.x <= 1 && f.y <= 1 ? f.x * 100 : f.x) : 50;
-    const ry = typeof f.y === 'number' ? (f.x <= 1 && f.y <= 1 ? f.y * 100 : f.y) : 50;
-    return [Math.max(0, Math.min(100, Math.round(rx))), Math.max(0, Math.min(100, Math.round(ry)))];
+  /* Обкладинка одного формату 5:4 (2.22.0): яку частину фото на ній видно. x, y — де вона, у відсотках; z — у скільки разів фото наближене, 1…4.
+     У розділах, складених раніше, z немає, а x, y інколи записані частками 0…1 */
+  const chFocus = f => {
+    const part = f && !f.z && f.x <= 1 && f.y <= 1 ? 100 : 1, n = v => typeof v === 'number' && isFinite(v) ? Math.max(0, Math.min(100, Number((v * part).toFixed(2)))) : 50;
+    return f ? [n(f.x), n(f.y), f.z > 1 ? Math.min(4, Number(Number(f.z).toFixed(3))) : 1] : [50, 50, 1];
   };
+  // розмір назви там, де скрипти вимкнено (файл розділу в Telegram): найбільший, з яким вона вміститься. Зі скриптами його точно міряє сторінка
+  const chTitleSize = t => { const n = [...t].length, w = Math.max(1, ...t.split(/\s+/).map(x => [...x].length)); return Math.max(24, Math.min(46, Math.floor(610 / w), Math.floor(267 / Math.sqrt(n || 1)))); };
   /* Обкладинка розділу (2.10.4). ch.coverPath — шлях превʼю фото в Google Drive, його робить програма на комп’ютері. Фото з телефона,
      якого вона ще не обробила (а в тих, хто користується лише телефоном, не обробить ніколи), превʼю не має. Раніше таке фото
      на обкладинку не потрапляло зовсім. Тепер для нього записуємо шлях, за яким комп’ютер поклав би превʼю
@@ -1333,7 +1359,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '78';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '79';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
@@ -1349,6 +1375,8 @@ function mount(a) {
   const chVideo = (a, m) => `<video controls playsinline webkit-playsinline preload="metadata"${chVR(m)}${a}></video>`;
   // фото: прихована позначка поруч відкриває його на весь екран навіть без скриптів (натиснули — фото на весь екран, ще раз — назад)
   const chImg = a => `<label class="zx"><input type="checkbox" hidden><img class="z" loading="lazy" alt=""${a}></label>`;
+  // поки фото вантажиться, місце під ним — за розміром із запису; --ar — ширина, поділена на висоту: високе фото стає вужчим за екран (2.22.0)
+  const chFix = m => m && m.w > 0 && m.h > 0 ? ` style="--ar:${(m.w / m.h).toFixed(4)};aspect-ratio:${Math.round(m.w)}/${Math.round(m.h)}"` : '';
   // довжина голосового з самого файлу: на iPhone плеєр не дізнається її, поки голосове не ввімкнули
   const chAudioDur = async blob => {
     const C = window.OfflineAudioContext || window.webkitOfflineAudioContext;
@@ -1361,9 +1389,13 @@ function mount(a) {
     } catch (_) { return 0; }
   };
 
+  // кінець розділу (2.22.0): нагору — і посилання на Rozdily, щоб читач міг одразу почати свій розділ
+  const CH_HOME = 'https://pavlenkodesigns.github.io/chapters-mobile/';
+  const CH_END = `<footer><a class="gl up" href="#top">${LK}M12 20V4.500M5 11.500l7-7 7 7"/></svg>На початок</a><p>Створено в <a class="home" href="${CH_HOME}" target="_blank" rel="noopener">Rozdily</a></p></footer>`;
+
   async function chapterBodyHtml(ch, R) {
     const st = chNormStyle(ch);
-    const [fx, fy] = chFocusPair(ch.coverFocus);
+    const [fx, fy, fz] = chFocus(ch.coverFocus);
     const dayTitles = ch.dayTitles || {};
     const dayTexts = ch.dayTexts || {};
     const title = ch.title || 'Розділ';
@@ -1385,14 +1417,14 @@ function mount(a) {
         lastMonth = ym;
       }
       const dtitle = String(dayTitles[ds] || '').trim();
-      const dtext = String(dayTexts[ds] || '').trim();
+      const dtext = chLinks(String(dayTexts[ds] || '').trim());
       parts.push(
         `<section class="day" id="d-${escHtml(ds)}"><header class="dh">`
         + `<div class="dnum">${dt.getDate()}</div>`
         + `<div class="dmeta"><b>${CH_MONTHS[dt.getMonth()]}</b>${CH_WEEKDAYS[dt.getDay()]}</div>`
         + (dtitle ? `<h2 class="dtt">${escHtml(dtitle)}</h2>` : '')
         + `</header>`
-        + (dtext ? `<div class="dtx">${chLinkifyHtml(escHtml(dtext))}</div>` : '')
+        + (dtext.txt ? `<div class="dtx">${chLinkifyHtml(escHtml(dtext.txt))}</div>` : '') + dtext.rows
       );
 
       let gal = [];
@@ -1418,10 +1450,11 @@ function mount(a) {
       // під ним короткий підпис; публікація — одним цілим: фото й відео (кілька гортаються вбік), під ними текст, під ним голосове.
       // Окремий текст — абзац (два тексти поспіль розділяє коротка риска), окреме голосове — у власній картці
       for (const e of d.entries) {
-        const ms = e.media || [], look = lookOf(e), txt = textOf(e).trim();
+        const ms = e.media || [], look = lookOf(e), { txt, rows } = chLinks(textOf(e).trim(), e.links);
         if (look === 'text' || (!ms.length && look !== 'pub')) {
           flushGal();
           if (txt) parts.push(`<div class="note">${chLinkifyHtml(escHtml(txt))}</div>`);
+          parts.push(rows);
           continue;
         }
         if (look === 'pub') {
@@ -1449,10 +1482,6 @@ function mount(a) {
             }
             await R.tick();
           }
-          const links = (e.links || []).filter(l => /^https?:\/\//i.test(l.url || '')).map(l => {
-            let host = l.url; try { host = new URL(l.url).host; } catch (_) {}
-            return `<a class="lnk" href="${escHtml(l.url)}" target="_blank" rel="noopener noreferrer"><b>${escHtml(l.title || host)}</b><span>${escHtml(host)}</span></a>`;
-          }).join('');
           const f0 = vis.length > 1 ? vis[0].m : null;
           const car = f0 && f0.w > 0 && f0.h > 0 ? ` style="--car:${Number(Math.max(0.75, Math.min(1.91, f0.w / f0.h)).toFixed(3))}"` : '';
           // --n і --tl: скільки фото в стрічці та її назва — за ними крапки під фото перемикаються й без скриптів
@@ -1461,43 +1490,40 @@ function mount(a) {
               + (vis.length <= 10 ? `<div class="cdots">${vis.map((_, i) => `<i${i ? '' : ' class="on"'}></i>`).join('')}</div>` : `<span class="cnum">1/${vis.length}</span>`)
               + `<button class="cb pv" type="button" aria-label="Попереднє">‹</button><button class="cb nx" type="button" aria-label="Наступне">›</button></div>`
             : vis.length ? `<div class="pone">${vis[0].html}</div>` : '';
-          parts.push(
-            `<article class="post">`
-            + media
+          const inside = media
             + (thumbNote ? `<p class="pnote">${escHtml(thumbNote)}</p>` : '')
             + (txt ? `<div class="ptx">${chLinkifyHtml(escHtml(txt))}</div>` : '')
-            + auds.join('') + others.join('')
-            + (links ? `<div class="plinks">${links}</div>` : '')
-            + `</article>`
-          );
+            + auds.join('') + others.join('');
+          parts.push((inside || !rows ? `<article class="post">${inside}</article>` : '') + rows);  // посилання — окремими рядками під публікацією (2.22.0)
           continue;
         }
         // замітка: один файл і підпис під ним
         const m = ms[0], lbl = m.name || m.title || m.kind || 'файл';
         if (m.kind === 'image') {
           const r = await R.image(m, e, lbl);
-          if (r && !txt) {
+          if (r && !txt && !rows) {
             const ar = (m.w && m.h) ? Math.max(0.35, Math.min(3.2, m.w / m.h)) : 1.5;
             gal.push({ a: r.a, ar, cap: '' });
           } else if (r) {
             flushGal();
-            parts.push(`<figure class="zam">${chImg(r.a + (r.fix || ''))}<figcaption>${escHtml(txt)}</figcaption></figure>`);
+            parts.push(`<figure class="zam">${chImg(r.a + (r.fix || ''))}${txt ? `<figcaption>${chLinkifyHtml(escHtml(txt))}</figcaption>` : ''}</figure>`);
           }
         } else {
           flushGal();
           const cap = txt || m.title || '';
           if (m.kind === 'video') {
             const r = await R.video(m, e, lbl);
-            if (r && !r.thumb) parts.push(`<figure class="${isCircleMedia(m, e) ? 'vid-c' : 'vid'}">${chVideo(r.a, isCircleMedia(m, e) ? null : m)}${cap ? `<figcaption>${escHtml(cap)}</figcaption>` : ''}</figure>`);
-            else if (r) parts.push(`<figure class="vid">${chImg(r.a + (r.fix || ''))}<figcaption>${escHtml((cap ? cap + ' · ' : '') + (r.note || pcVideoNote()))}</figcaption></figure>`);
+            if (r && !r.thumb) parts.push(`<figure class="${isCircleMedia(m, e) ? 'vid-c' : 'vid'}">${chVideo(r.a, isCircleMedia(m, e) ? null : m)}${cap ? `<figcaption>${chLinkifyHtml(escHtml(cap))}</figcaption>` : ''}</figure>`);
+            else if (r) parts.push(`<figure class="vid">${chImg(r.a + (r.fix || ''))}<figcaption>${chLinkifyHtml(escHtml((cap ? cap + ' · ' : '') + (r.note || pcVideoNote())))}</figcaption></figure>`);
           } else if (m.kind === 'audio') {
             const r = await R.audio(m, e, lbl);
             // окреме голосове — у своїй картці: плеєр, під ним підпис (як підпис під фото)
-            if (r) parts.push(`<div class="audio">${m.title && m.title !== txt ? `<span>${escHtml(m.title)}</span>` : ''}${chPlayer(r.a, chSeed(m), r.d)}${txt ? `<p class="acap">${escHtml(txt)}</p>` : ''}</div>`);
+            if (r) parts.push(`<div class="audio">${m.title && m.title !== txt ? `<span>${escHtml(m.title)}</span>` : ''}${chPlayer(r.a, chSeed(m), r.d)}${txt ? `<p class="acap">${chLinkifyHtml(escHtml(txt))}</p>` : ''}</div>`);
           } else {
             parts.push(`<div class="fileitem">📎 ${escHtml(cap || lbl)}</div>`);
           }
         }
+        parts.push(rows);
         await R.tick();
         // у записі з кількома файлами сюди не потрапляємо: це завжди публікація (lookOf)
       }
@@ -1507,10 +1533,9 @@ function mount(a) {
     }
 
     const rng = chRange(ch);
-    const kindCls = cover || st.cover === 'minimal' ? st.cover : 'minimal';
-    const bg = cover ? ` style="${cover.bg}background-position:${fx}% ${fy}%"${cover.a}` : '';
-    // на обкладинці — лише дати глави (2.8.0)
-    const hero = `<header class="hero ${kindCls}${cover ? ' img' : ''}"${bg}><div class="in"><h1>${escHtml(title)}</h1>${ch.subtitle ? `<p class="sub">${escHtml(ch.subtitle)}</p>` : ''}<p class="meta">${escHtml(rng)}</p></div></header>`;
+    // обкладинка одного формату (2.22.0): фото на всю ширину екрана або, коли фото немає, простий фон. Слова ті самі: назва, підзаголовок, дати
+    const bg = ` style="--h:${chTitleSize(title)}${cover ? `;--fx:${fx}%;--fy:${fy}%;--z:${fz};${cover.bg}background-position:${fx}% ${fy}%` : ''}"${cover ? cover.a : ''}`;
+    const hero = `<header class="hero${cover ? ' img' : ''}"${bg}>${cover ? '<div class="cpic"><i class="cveil"></i></div><i class="cfrost"></i>' : ''}<div class="in"><h1>${escHtml(title)}</h1>${ch.subtitle ? `<p class="sub">${escHtml(ch.subtitle)}</p>` : ''}<p class="meta">${escHtml(rng)}</p></div></header>`;
     const intro = st.intro.trim() ? `<section class="intro">${chLinkifyHtml(escHtml(st.intro.trim()))}</section>` : '';
     let tocHtml = '', tocBtn = '';
     if (toc.length >= 4) {
@@ -1527,8 +1552,7 @@ function mount(a) {
       tocBtn = '<button id="tocb" type="button" popovertarget="tocp">Зміст</button>';
     }
     const body = `${hero}<nav id="bar"><b>${escHtml(title)}</b><span class="sp"></span>${tocBtn}<div id="prog"></div></nav>${intro}`
-      + `<main>${parts.join('')}</main><footer>Створено в Rozdily</footer>${tocHtml}`
-      + '<div id="lb"><img alt=""><p></p><button id="pv">‹</button><button id="nx">›</button><button id="x">✕</button></div>';
+      + `<main>${parts.join('')}</main>${CH_END}${tocHtml}`;
     return { body, title, theme: st.theme };
   }
 
@@ -1630,7 +1654,7 @@ function mount(a) {
       },
       async image(m, e, lbl) {
         const r = await loadAndEmbed(m, lbl, false, e);
-        return r ? { a: ` src="${r.dataUrl}"` } : null;
+        return r ? { a: ` src="${r.dataUrl}"`, fix: chFix(m) } : null;
       },
       // відео: обкладинка — з Google Drive або та, що зробив телефон. Якщо саме відео не вмістилося — лише обкладинка (thumb: true)
       async video(m, e, lbl) {
@@ -1645,7 +1669,7 @@ function mount(a) {
         }
         const r = await loadAndEmbed(m, lbl, true, e);
         if (!r) return null;
-        if (r.usedThumbOnly) return { a: ` src="${r.dataUrl}"`, thumb: true };
+        if (r.usedThumbOnly) return { a: ` src="${r.dataUrl}"`, fix: chFix(m), thumb: true };
         // обкладинка від телефона (перевірена isPoster: без лапок, тож в атрибут кладемо як є)
         if (!posterAttr && isPoster(m.poster)) { posterAttr = ` poster="${m.poster}"`; totalBytes += Math.round(m.poster.length * 0.75); }
         return { a: `${posterAttr} src="${r.dataUrl}"`, thumb: false };
@@ -1705,10 +1729,6 @@ function mount(a) {
     if (t === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) return 'ch-theme-light';
     return 'ch-theme-dark';
   };
-  const formatFocus = f => {
-    const [x, y] = chFocusPair(f);
-    return `${x}% ${y}%`;
-  };
   const fmtChPeriod = (s, e) => {
     if (!s && !e) return '';
     return s === e ? chFDate(s) : `${chFDate(s)} — ${chFDate(e)}`;
@@ -1723,8 +1743,7 @@ function mount(a) {
   function chViewMedia(opt) {
     const items = [], lazy = !!(opt && opt.lazy);
     const reg = (k, m, e) => ` data-mk="${items.push({ k, m, e }) - 1}"`;
-    // поки фото вантажиться, місце під ним — за розміром із запису (fix). У галереї розмір задає сама галерея
-    const fix = m => m && m.w > 0 && m.h > 0 ? ` style="aspect-ratio:${Math.round(m.w)}/${Math.round(m.h)}"` : '';
+    const fix = chFix;  // у галереї розмір задає сама галерея
     return {
       items,
       tick() {},
@@ -1822,7 +1841,7 @@ function mount(a) {
         });
         p.catch(() => {
           jobs.delete(key);
-          if (role === 'bg' && !el._first) { el.className = 'hero minimal'; el.removeAttribute('style'); }  // обкладинка не завантажилась: як глава без обкладинки
+          if (role === 'bg' && !el._first) { const h_ = el.style.getPropertyValue('--h'); el.className = 'hero'; el.removeAttribute('style'); if (h_) el.style.setProperty('--h', h_); }  // обкладинка не завантажилась: як розділ без фото
         });
         jobs.set(key, p);
       }
@@ -1879,8 +1898,7 @@ function mount(a) {
   // як chViewMedia, лише замість завантаження — номер файлу на сторінці (data-g); самі файли сторінка за посиланням бере з Google Drive
   function chLinkMedia() {
     const items = [];
-    const reg = (k, m) => ` data-g="${items.push({ k, m }) - 1}"`;
-    const fix = m => m && m.w > 0 && m.h > 0 ? ` style="aspect-ratio:${Math.round(m.w)}/${Math.round(m.h)}"` : '';
+    const reg = (k, m) => ` data-g="${items.push({ k, m }) - 1}"`, fix = chFix;
     return {
       items,
       tick() {},
@@ -1969,8 +1987,8 @@ function mount(a) {
      (preview-card.js) з того самого, що видно на обкладинці розділу, і кладе в Google Drive поруч зі сторінкою */
   const withCard = () => !!(window.ChapterCard && linkBase());
   const chCard = ch => {
-    const st = chNormStyle(ch), [fx, fy] = chFocusPair(ch.coverFocus), cov = st.cover !== 'minimal' ? coverOf(ch) : null;
-    const c = { title: ch.title || 'Розділ', dates: ChapterCard.dates(chRange(ch)), theme: st.theme, fx, fy, cover: cov ? cov.path : '' };
+    const st = chNormStyle(ch), [fx, fy, fz] = chFocus(ch.coverFocus), cov = st.cover !== 'minimal' ? coverOf(ch) : null;
+    const c = { title: ch.title || 'Розділ', dates: ChapterCard.dates(chRange(ch)), theme: st.theme, fx, fy, fz, cover: cov ? cov.path : '' };
     c.v = ChapterCard.mark(c); c.cov = cov;
     return c;
   };
@@ -2261,7 +2279,18 @@ function mount(a) {
     el._first = win.URL.createObjectURL(blob); el.style.backgroundImage = `url('${el._first}')`;
     const im = new win.Image(); im.src = el._first; await Promise.race([im.decode().catch(() => {}), new Promise(r => setTimeout(r, 400))]);
   }
-  // o: { first — ця обкладинка (Blob), after — коли картка вже виросла: важку сторінку вставляємо лише тоді, щоб ріст не смикався }
+  /* Що вміє вікно навколо сторінки розділу (chapter-page.js, window.chapterHost): закрити, поділитися, меню «⋯», а ще — дати більше фото,
+     коли його наближують пальцями. На сторінці — копія до 1280 точок, а при наближенні беремо сам оригінал (2.22.0) */
+  const chBig = (win, items) => async el => {
+    const it = items[Number(el.dataset && el.dataset.mk)], c = it && it.k === 'cover' ? it.m : it, m = c && c.m, e = c && c.e;
+    if (!m || m.kind !== 'image' || !(m.full || m.transit) || bestPic(m) === m.full) return '';
+    return win.URL.createObjectURL(m.full ? await cloud.getMedia(m.full, { noCache: true }) : await transitMedia(m, e, x => x.full, { noCache: true }));
+  };
+  // смуга годинника й смужка внизу: у вікні-сторінці телефон їх не показує, тож передаємо самі
+  let edgeProbe = null;
+  const edges = () => { if (!edgeProbe) document.body.append(edgeProbe = h('i', { class: 'edge-probe' })); const c = getComputedStyle(edgeProbe); return [c.paddingTop, c.paddingBottom]; };
+  // o: { first — ця обкладинка (Blob), after — коли картка вже виросла: важку сторінку вставляємо лише тоді, щоб ріст не смикався,
+  //      host — { close, share, more } для значків угорі (без нього — попередній перегляд у майстрі: значків немає) }
   function buildChapterReader(ch, o = {}) {
     const box = h('div', { class: 'ch-frame' });
     const fr = h('iframe', { title: ch.title || 'Розділ', src: `chapter-view.html?v=${CH_V}` });
@@ -2276,25 +2305,31 @@ function mount(a) {
       doc.title = pg.title;
       doc.documentElement.dataset.theme = pg.theme;
       doc.body.innerHTML = pg.body;
+      if (o.host) { const [a, b] = edges(); doc.documentElement.style.setProperty('--sat', a); doc.documentElement.style.setProperty('--sab', b); }
       const first = heroFirst(win, doc, o.first);
       chViewLoader(win, doc, R.items);
+      win.chapterHost = Object.assign({ big: chBig(win, R.items) }, o.host || {});
       win.chapterInit();
       fr.style.visibility = '';
       await first;
     }).catch(() => {
-      fr.remove();
+      fr.remove(); box._bad = true;
       box.append(h('p', { class: 'ch-frame-err', text: 'Не вдалося відкрити розділ. Перевір інтернет і спробуй ще раз.' }));
     });
     box._top = () => { try { return fr.contentWindow.scrollY || 0; } catch (_) { return 0; } };
+    box._win = () => { try { return fr.contentWindow; } catch (_) { return null; } };
+    // телефон повернули боком: смуга годинника інша
+    const turned = () => { if (!fr.isConnected) { window.removeEventListener('resize', turned); return; } if (!o.host) return; try { const [a, b] = edges(), st = fr.contentDocument.documentElement.style; st.setProperty('--sat', a); st.setProperty('--sab', b); } catch (_) {} };
+    window.addEventListener('resize', turned);
     return box;
   }
 
   /* Картка розділу для списку — на телефоні (tall) і на комп’ютері (wide). Фото — маленька копія обкладинки */
   const chWords = (ch, kind) => { const rng = chRange(ch); return { title: ch.title || 'Розділ', sub: kind === 'tall' ? ch.subtitle : '', when: kind === 'wide' ? window.ChapterCard.dates(rng).replace(/ (?!\d+ \S+ \d{4}$)/g, '\u00a0') : rng }; };
   function chFace(ch, kind, open) {
-    const st = chNormStyle(ch), cov = st.cover !== 'minimal' ? coverOf(ch) : null, [fx, fy] = chFocusPair(ch.coverFocus), t = chWords(ch, kind), title = t.title, m = cov && cov.m;
-    return window.CSCards.face({ kind, title, sub: t.sub, when: t.when, fx, fy, open,
-      key: [kind, ch.id, ...(cov ? [cov.path, fx, fy, m && (m.view || m.thumb) ? 'v' : 'p'] : ['light', title])].join('|'), get: cov ? () => coverBlob(cov, true) : null, again: !!m && !m.view && !m.thumb });
+    const st = chNormStyle(ch), cov = st.cover !== 'minimal' ? coverOf(ch) : null, [fx, fy, fz] = chFocus(ch.coverFocus), t = chWords(ch, kind), title = t.title, m = cov && cov.m;
+    return window.CSCards.face({ kind, title, sub: t.sub, when: t.when, fx, fy, fz, open,
+      key: [kind, ch.id, ...(cov ? [cov.path, fx, fy, fz, m && (m.view || m.thumb) ? 'v' : 'p'] : ['light', title])].join('|'), get: cov ? () => coverBlob(cov, true) : null, again: !!m && !m.view && !m.thumb });
   }
   // картка цього розділу, яка зараз у списку (список могли намалювати знову, поки розділ був відкритий). show — її не видно: гортаємо список до неї
   const chBox = (id, show) => {
@@ -2303,10 +2338,31 @@ function mount(a) {
     return n;
   };
   /* Плавне відкриття розділу з картки й повернення в неї (cards.js). host — вікно розділу, view — місце під сторінку, start — картка, з якої росте
-     (без нього — тихо проявляється). Кольори — фон сторінки (chapter-page.css) */
+     (без нього — тихо проявляється). Кольори — фон сторінки, обкладинки без фото й слів (--bg, --plain, --t у chapter-page.css) */
   function chOpen(ch, o) {
-    const st = chNormStyle(ch), [fx, fy] = chFocusPair(ch.coverFocus);
-    return window.CSCards.open(Object.assign({ title: ch.title || 'Розділ', sub: ch.subtitle, when: chRange(ch), cover: coverOf(ch) ? st.cover : 'minimal', fx, fy, page: chThemeClass(st.theme) === 'ch-theme-light' ? '#f6f6f4' : '#1c1c1e' }, o));
+    const st = chNormStyle(ch), [fx, fy, fz] = chFocus(ch.coverFocus), light = chThemeClass(st.theme) === 'ch-theme-light';
+    return window.CSCards.open(Object.assign({ title: ch.title || 'Розділ', sub: ch.subtitle, when: chRange(ch), photo: st.cover !== 'minimal' && !!coverOf(ch), fx, fy, fz, page: light ? '#f6f6f4' : '#1c1c1e', plain: light ? '#ffffff' : '#2a2a2d', ink: light ? '#1d1d1f' : '#f5f5f7' }, o));
+  }
+
+  const icon = (label, d, onclick, cls) => { const b = h('button', { type: 'button', 'aria-label': label, onclick, class: cls || '' }); b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`; return b; };
+  /* Вибір обкладинки (crop.js, 2.22.0): фото розділу й частина, яку на ній видно. photosIn — фото, які є в самому розділі */
+  const photosIn = days => {
+    const out = [], seen = new Set();
+    (days || []).forEach(d => (d.entries || []).forEach(e => (e.media || []).forEach(m => { const date = e.date || d.date, path = m.kind === 'image' ? coverKey(m, date) : ''; if (path && !seen.has(path)) { seen.add(path); out.push({ path, m, e: { id: e.id, date } }); } })));
+    return out;
+  };
+  const canCover = ch => !!window.CSCrop && photosIn(ch.days).length > 0;
+  const pickCover = (o, photos, done) => window.CSCrop.open({ title: o.title, sub: o.subtitle, when: o.when, photos, path: o.coverPath, focus: chFocus(o.coverFocus), done,
+    blob: p => coverBlob(p, true), small: p => p.m.thumb ? cloud.getMedia(p.m.thumb).catch(() => coverBlob(p, true)) : coverBlob(p, true) });
+  // «Змінити обкладинку» в меню відкритого розділу: зберігаємо одразу, сторінка й картка показують нову обкладинку
+  function recover(ch, wrap, close) {
+    const list = photosIn(ch.days), now = coverOf(ch), at = now && list.find(p => p.m === now.m);
+    pickCover({ title: ch.title, subtitle: ch.subtitle, when: chRange(ch), coverPath: at ? at.path : ch.coverPath, coverFocus: ch.coverFocus }, list, async (path, focus) => {
+      Object.assign(ch, { coverPath: path, coverFocus: focus, style: Object.assign({}, ch.style, { cover: 'big' }) });
+      const page = wrap._page, win = page && page._win(), el = win && win.document.querySelector('header.hero');
+      if (el) coverBlob(coverOf(ch)).then(b => { const [x, y, z] = chFocus(focus), u = win.URL.createObjectURL(b); el.classList.add('img'); el.style.setProperty('--fx', x + '%'); el.style.setProperty('--fy', y + '%'); el.style.setProperty('--z', z); el.style.backgroundPosition = `${x}% ${y}%`; el.style.backgroundImage = `url('${u}')`; win.chapterPage.glide(0); }).catch(() => {});
+      try { await cloud.saveLocalChapter(Object.assign({}, ch)); relinkQuiet(ch); drawChapters().catch(() => {}); } catch (_) { toastMsg('Не вдалося зберегти обкладинку. Спробуй ще раз.'); }
+    });
   }
 
   // from — картка у списку, з якої відкривають; start — картка, яку щойно зібрали на очах (making.js)
@@ -2320,24 +2376,24 @@ function mount(a) {
     const hold = on => { if (on || !document.querySelector('.sheet:not([hidden])')) [document.documentElement, document.body].forEach(n => n.classList.toggle('sheet-open', on)); };
     let film = null, gone = false;
     const close = async () => {
-      if (gone) return; gone = true; hold(false);
+      if (gone) return; gone = true; hold(false); bar.hidden = false;
       const box = chBox(ch.id, true); if (box) window.CSCards.fit(a.chaptersRoot);
       await film.close(box);
       wrap.remove();
     };
-    const bar = h('div', { class: 'ch-wiz-top ch-view-top' },
-      h('button', { class: 'ch-wiz-btn', type: 'button', text: 'Закрити', onclick: close }),
-      h('div', { class: 'ch-wiz-step-lbl', text: 'Розділ' }),
-      h('div', { class: 'ch-view-r' },
-        h('button', { class: 'ch-wiz-btn ch-wiz-btn-r', type: 'button', text: 'Поділитися', onclick: () => shareSheet(ch) }),
-        ch.source !== 'cloud' ? moreMenu('Ще', [['Видалити', () => askDeleteChapter(ch, close), 'danger']]) : null));
+    // верхні значки малює сама сторінка; ці, такі самі, — поки її ще (або вже) не видно: з них можна закрити розділ, не чекаючи, доки він завантажиться
+    const own = ch.source !== 'cloud', menu = own ? [...(canCover(ch) ? [['Змінити обкладинку', () => recover(ch, wrap, close)]] : []), ['Змінити', () => { close().then(() => editOrCreateChapter(ch)); }], ['Видалити', () => askDeleteChapter(ch, close), true]] : [];
+    const bar = h('div', { class: 'ch-ic' + (st.cover !== 'minimal' && coverOf(ch) ? ' pic' : '') }, icon('Закрити', 'M6 6l12 12M18 6 6 18', close), icon('Поділитися', 'M12 15V3.5M7.5 7.5 12 3l4.5 4.5M6 11.500H5A1.500 1.500 0 0 0 3.500 13v6.500A1.500 1.500 0 0 0 5 21h14a1.500 1.500 0 0 0 1.500-1.500V13a1.500 1.500 0 0 0-1.500-1.500h-1', () => shareSheet(ch)),
+      // меню «⋯» відкриває вже сама сторінка: натиснули раніше — воно з’явиться, щойно її стане видно
+      menu.length ? icon('Ще', 'M3.1 12a1.900 1.900 0 1 0 3.800 0a1.900 1.900 0 1 0-3.800 0M10.100 12a1.900 1.900 0 1 0 3.800 0a1.900 1.900 0 1 0-3.800 0M17.100 12a1.900 1.900 0 1 0 3.800 0a1.900 1.900 0 1 0-3.800 0', () => film.open.then(() => { if (!gone && !page._bad) page._win().document.querySelector('.b-m').click(); }), 'dot3') : null);
     const place = h('div', { class: 'ch-wiz-preview-wrap' });
     wrap.append(bar, h('div', { class: 'ch-wiz-body ch-view-body ch-wiz-body-frame' }, place));
     document.body.append(wrap);
     let page = null;
     film = chOpen(ch, { host: wrap, bar, view: place, start: go, ready: () => page._ready, top: () => page._top() });
-    page = buildChapterReader(ch, { first: go && go.shot && go.shot.blob, after: film.grown });
-    place.append(page);
+    page = buildChapterReader(ch, { first: go && go.shot && go.shot.blob, after: film.grown, host: { close, share: () => shareSheet(ch), more: menu, home: close } });
+    place.append(page); wrap._page = page;
+    film.open.then(() => { if (!gone && !page._bad) bar.hidden = true; });
     film.grown.then(() => { if (!gone) hold(true); });
     return film.grown;
   }
@@ -2351,8 +2407,8 @@ function mount(a) {
   }
   function makingOf(ch) {
     if (!window.CSMake) return null;
-    const w = big(), kind = w ? 'wide' : 'tall', cov = chNormStyle(ch).cover !== 'minimal' ? coverOf(ch) : null, [fx, fy] = chFocusPair(ch.coverFocus);
-    return window.CSMake.prepare(ch, { kind, words: c => chWords(c, kind), zoom: w ? w.zoom : null, cover: cov && cov.m ? cov : null, coverBlob: () => coverBlob(cov, true), small: smallPic, circle: isCircleMedia, textOf, sec: fmtSec, months: CH_MONTHS_N, fx, fy });
+    const w = big(), kind = w ? 'wide' : 'tall', cov = chNormStyle(ch).cover !== 'minimal' ? coverOf(ch) : null, [fx, fy, fz] = chFocus(ch.coverFocus);
+    return window.CSMake.prepare(ch, { kind, words: c => chWords(c, kind), zoom: w ? w.zoom : null, cover: cov && cov.m ? cov : null, coverBlob: () => coverBlob(cov, true), small: smallPic, circle: isCircleMedia, textOf, sec: fmtSec, months: CH_MONTHS_N, fx, fy, fz });
   }
   // leave() — прибрати майстра: розділ уже збережено. Не зберігся — помилка йде далі, і майстер лишається на місці
   async function birth(dr, made, leave) {
@@ -2366,6 +2422,7 @@ function mount(a) {
   }
 
   /* Чернетка розділу — спільна для майстра на телефоні й на комп’ютері (2.17.0): що обрано, записи періоду, готовий розділ */
+  const focusOf = f => { const [x, y, z] = chFocus(f); return { x, y, z }; };  // яку частину фото видно на обкладинці (2.22.0)
   function draftOf(existing) {
     const st = chNormStyle(existing), now = isoDay(new Date());
     const state = {
@@ -2377,7 +2434,7 @@ function mount(a) {
       dayTitles: existing && existing.dayTitles ? Object.assign({}, existing.dayTitles) : {},
       dayTexts: existing && existing.dayTexts ? Object.assign({}, existing.dayTexts) : {},
       coverPath: existing ? (existing.coverPath || null) : null,
-      coverFocus: existing && existing.coverFocus ? Object.assign({}, existing.coverFocus) : { x: 50, y: 50 },
+      coverFocus: focusOf(existing && existing.coverFocus),
       allDates: [],
       loadedRange: '',
       daysData: [],
@@ -2406,8 +2463,10 @@ function mount(a) {
     };
     const keepCover = () => {
       const p = photos();
-      if (!p.some(x => x.path === state.coverPath)) state.coverPath = p.length ? p[0].path : null;
+      if (!p.some(x => x.path === state.coverPath)) { state.coverPath = p.length ? p[0].path : null; state.coverFocus = focusOf(null); }
     };
+    // вибрали фото чи іншу його частину: обкладинка з фото, навіть якщо раніше була без нього
+    const setCover = (path, focus) => { state.coverPath = path; state.coverFocus = focusOf(focus); state.style.cover = 'big'; };
     const filtered = () => {
       const out = []; let count = 0, mediaCnt = 0, textCnt = 0;
       state.daysData.forEach(d => {
@@ -2490,7 +2549,7 @@ function mount(a) {
       dayTitles: Object.assign({}, state.dayTitles),
       dayTexts: Object.assign({}, state.dayTexts),
       coverPath: state.style.cover === 'minimal' ? null : state.coverPath,
-      coverFocus: { x: state.coverFocus.x, y: state.coverFocus.y },
+      coverFocus: Object.assign({}, state.coverFocus),
       count,
       days
     });
@@ -2509,7 +2568,7 @@ function mount(a) {
       if (existing) relinkQuiet(ch);  // до розділу відкрито посилання — воно оновиться саме (адреса та сама)
       return ch;
     }
-    return { state, dates, photos, keepCover, filtered, loaded, load, split, preview, build, save };
+    return { state, dates, photos, keepCover, setCover, filtered, loaded, load, split, preview, build, save };
   }
 
   function editOrCreateChapter(existing) {
@@ -2755,36 +2814,26 @@ function mount(a) {
       const photos = selectedPhotos();
       const cov = state.style.cover !== 'minimal' ? photos.find(p => p.path === state.coverPath) : null;
       // про обкладинку пишемо, лише коли вона є на екрані (2.10.4)
-      box.append(h('h2', { class: 'ch-wiz-h', text: 'Назва та оформлення' }), h('p', { class: 'ch-wiz-sub', text: cov ? 'Потягни обкладинку пальцем, щоб вибрати, що на ній видно.'
-        : photos.length ? 'Дай розділу назву й обери тему.' : 'Дай розділу назву й обери тему. У ньому немає фото, тож він буде без обкладинки.' }));
+      box.append(h('h2', { class: 'ch-wiz-h', text: 'Назва та оформлення' }), h('p', { class: 'ch-wiz-sub', text: cov ? 'Обери фото для обкладинки й дай розділу назву.'
+        : photos.length ? 'Дай розділу назву, обери фото для обкладинки й тему.' : 'Дай розділу назву й обери тему. У ньому немає фото, тож він буде без обкладинки.' }));
 
+      // обкладинка одного формату, така, якою буде на сторінці (2.22.0). Торкнулися — вибір фото й зони пальцем (crop.js)
+      let face = null;
+      const when = chRange(dr.preview()), wordsNow = () => ({ title: state.title.trim(), sub: state.subtitle.trim(), when });
       if (cov) {
-        const stage = h('div', { class: 'ch-wiz-cov-stage' });
-        const img = h('img', { alt: '' });
-        const hint = h('div', { class: 'ch-wiz-cov-hint', text: 'Потягни фото пальцем' });
-        img.style.objectPosition = formatFocus(state.coverFocus);
-        coverBlob(cov, true).then(b => { img.src = keep(URL.createObjectURL(b)); }).catch(() => { hint.textContent = 'Фото не завантажилося. Перевір інтернет'; });
-        stage.append(img, hint);
-
-        let drag = null;
-        stage.addEventListener('touchstart', ev => { if (ev.touches.length === 1) drag = { x: ev.touches[0].clientX, y: ev.touches[0].clientY, fx: state.coverFocus.x, fy: state.coverFocus.y }; }, { passive: true });
-        stage.addEventListener('touchmove', ev => {
-          if (!drag || ev.touches.length !== 1) return;
-          const r = stage.getBoundingClientRect();
-          const dx = (ev.touches[0].clientX - drag.x) / Math.max(1, r.width);
-          const dy = (ev.touches[0].clientY - drag.y) / Math.max(1, r.height);
-          state.coverFocus = { x: Math.max(0, Math.min(100, drag.fx - dx * 90)), y: Math.max(0, Math.min(100, drag.fy - dy * 90)) };
-          img.style.objectPosition = formatFocus(state.coverFocus);
-          if (ev.cancelable) ev.preventDefault();
-        }, { passive: false });
-        stage.addEventListener('touchend', () => { drag = null; }, { passive: true });
-        box.append(stage);
+        face = window.CSCrop.face(wordsNow());
+        const go = h('span', { class: 'ch-wiz-cov-do' }), btn = h('button', { type: 'button', class: 'ch-wiz-cov', 'aria-label': 'Вибрати, що видно на обкладинці',
+          onclick: () => { const w_ = wordsNow(); pickCover({ title: w_.title, subtitle: w_.sub, when: w_.when, coverPath: state.coverPath, coverFocus: state.coverFocus }, photos, (path, focus) => { dr.setCover(path, focus); renderStep(); }); } }, face.node, go);
+        go.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v14h14M3 7h14v14"/></svg>'; go.append('Вибрати, що видно на обкладинці');
+        coverBlob(cov, true).then(b => window.CSCrop.picture(b)).then(im => { keep(im._u); if (btn.isConnected) face.show(im, chFocus(state.coverFocus)); }).catch(() => { go.textContent = 'Фото не завантажилося. Перевір інтернет'; });
+        box.append(btn);
       }
 
-      if (photos.length > 1 && state.style.cover !== 'minimal') {
+      if (photos.length > 1 || (photos.length && !cov)) {
         const strip = h('div', { class: 'ch-wiz-cov-strip' });
         photos.slice(0, 24).forEach(p => {
-          const b = h('button', { type: 'button', class: 'ch-wiz-cov-thumb' + (state.coverPath === p.path ? ' on' : ''), onclick: () => { state.coverPath = p.path; state.coverFocus = { x: 50, y: 50 }; renderStep(); } });
+          const on = !!cov && state.coverPath === p.path;
+          const b = h('button', { type: 'button', class: 'ch-wiz-cov-thumb' + (on ? ' on' : ''), 'aria-label': 'Це фото — на обкладинку', onclick: () => { if (on) return; dr.setCover(p.path); renderStep(); } });
           const im = h('img', { alt: '', loading: 'lazy' });
           coverBlob(p, true).then(bl => { im.src = keep(URL.createObjectURL(bl)); }).catch(() => {});
           b.append(im); strip.append(b);
@@ -2795,8 +2844,8 @@ function mount(a) {
       const tInp = h('input', { type: 'text', class: 'ch-wiz-inp', placeholder: 'Наприклад, Літо 2026', value: state.title });
       const sInp = h('input', { type: 'text', class: 'ch-wiz-inp', placeholder: 'Підзаголовок (необов’язково)', value: state.subtitle });
       const iInp = h('textarea', { class: 'ch-wiz-inp ch-wiz-ta', rows: '3', placeholder: 'Кілька слів перед початком (необов’язково)', value: state.style.intro });
-      tInp.oninput = () => { state.title = tInp.value; updateChrome(); };
-      sInp.oninput = () => { state.subtitle = sInp.value; };
+      tInp.oninput = () => { state.title = tInp.value; if (face) face.words(wordsNow()); updateChrome(); };
+      sInp.oninput = () => { state.subtitle = sInp.value; if (face) face.words(wordsNow()); };
       iInp.oninput = () => { state.style.intro = iInp.value; };
       box.append(h('div', { class: 'ch-wiz-fields' },
         h('label', { class: 'ch-wiz-fl' }, h('small', { text: 'Назва' }), tInp),
@@ -2810,14 +2859,9 @@ function mount(a) {
       });
       box.append(h('div', { class: 'ch-wiz-fl ch-wiz-gap' }, h('small', { text: 'Тема' }), thGrid));
 
-      const covRow = h('div', { class: 'ch-wiz-presets' });
-      [['big', 'Велика'], ['compact', 'Компактна'], ['minimal', 'Мінімалізм']].forEach(([k, lbl]) => {
-        covRow.append(h('button', { type: 'button', class: 'ch-wiz-pill' + (state.style.cover === k ? ' on' : ''), text: lbl, onclick: () => { state.style.cover = k; renderStep(); } }));
-      });
-      box.append(h('div', { class: 'ch-wiz-fl ch-wiz-gap' }, h('small', { text: 'Верх сторінки' }), covRow));
       // вибору розкладки фото поки немає: завжди «Ритмічні ряди» (2.8.0)
 
-      body.append(box);
+      body.append(box); if (face) face.fit();
     };
 
     const renderStep4 = () => {
@@ -2993,7 +3037,7 @@ function mount(a) {
   if (window.CSWide) W = window.CSWide.mount({
     cloud, app: a.app, onTimeline: a.onTimeline, isoDay, pad, CH_MONTHS, CH_MONTHS_N, CH_WEEKDAYS, CH_THEMES, CH_V, chPlural, fmtSec, isDeletedLocal, markDeletedLocal, hasPc, pcDrive,
     isPoster, posterBlob, isVidPath, isVisual, isCircleMedia, textOf, lookOf, sentText, mediaEl, voicePlayerEl, transitMedia, readTlSnap, saveTlSnap, startBlock,
-    chapterBodyHtml, chViewMedia, chViewLoader, chWhole, coverOf, coverBlob, chRange, chNormStyle, chFocusPair, chPcOnlyVideos, chOrigText, entryKey, mediaKey, draftOf, chFace, chBox, chOpen, heroFirst, makingOf, birth, shareSheet, askDeleteChapter, drawChapters, signedOut,
+    chapterBodyHtml, chViewMedia, chViewLoader, chWhole, coverOf, coverBlob, chBig, chRange, chNormStyle, chFocus, chPcOnlyVideos, chOrigText, entryKey, mediaKey, draftOf, chFace, chBox, chOpen, heroFirst, makingOf, birth, shareSheet, askDeleteChapter, drawChapters, signedOut,
     newChapter: () => editOrCreateChapter(null),
     hush: () => pauseOtherVideos(null), playing: () => voices.size > 0 || [...document.querySelectorAll('video,audio')].some(v => !v.paused),
     live: () => live,
