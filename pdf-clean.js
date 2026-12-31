@@ -8,7 +8,7 @@
    з оригіналом (pdf-doc.js): сторінок стільки ж і вигляд той самий. Файл із паролем не чистимо: помилка з code 'password'. */
 window.PdfClean = (() => {
   'use strict';
-  const bad = m => Object.assign(new Error('pdf-clean: ' + m), { code: 'bad' }), nap = ms => new Promise(r => setTimeout(r, ms));
+  const bad = (m, code = 'bad') => Object.assign(new Error('pdf-clean: ' + m), { code }), nap = ms => new Promise(r => setTimeout(r, ms));
   const lat = (b, a, z) => { let s = ''; for (let i = a; i < z; i += 8192) s += String.fromCharCode.apply(null, b.subarray(i, Math.min(z, i + 8192))); return s; };
   const bytes = s => { const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; };
 
@@ -296,10 +296,10 @@ window.PdfClean = (() => {
   }
 
   /* ---------- звірити копію з оригіналом: сторінок стільки ж, розміри ті самі, малюнок той самий ---------- */
-  const LOOKS = 12, SHOTS = 60, SIDE = 2000;  // скільки сторінок звіряємо; скільки сторінок беремо знімками і якого розміру
+  const LOOKS = 12, SHOTS = [[60, 2000, .86], [150, 1600, .82], [300, 1400, .78]];  // скільки сторінок звіряємо; знімки: до скількох сторінок, якого розміру і якої якості
   async function shot(d, i, w, plain) {
     const cv = document.createElement('canvas'), t = d.draw(cv, i, w, null, plain);
-    try { await Promise.race([t.done, nap(20000).then(() => { t.stop(); d.hung(); throw bad('довго'); })]); return cv.getContext('2d').getImageData(0, 0, cv.width, cv.height); } finally { cv.width = cv.height = 0; }
+    try { await Promise.race([t.done, nap(20000).then(() => { t.stop(); d.hung(); throw bad('довго', 'slow'); })]); return cv.getContext('2d').getImageData(0, 0, cv.width, cv.height); } finally { cv.width = cv.height = 0; }
   }
   async function same(a, b, odd) {
     if (a.n !== b.n) return false; const list = new Set(); for (let k = 0; k < Math.min(LOOKS, a.n); k++) list.add(Math.round(k * (a.n - 1) / Math.max(1, Math.min(LOOKS, a.n) - 1)));
@@ -313,11 +313,11 @@ window.PdfClean = (() => {
   }
   // сторінки знімками: видно рівно те, що на них видно, і більше нічого. Посилання на сайти лишаються
   async function shots(d) {
-    if (d.n > SHOTS) throw bad('забагато сторінок'); const out = [], add = v => new Ref(out.push(v)), root = add(null), tree = add(null), kids = [], cv = document.createElement('canvas');
+    const how = SHOTS.find(x => d.n <= x[0]); if (!how) throw bad('забагато сторінок', 'many'); const [, side, q] = how, out = [], add = v => new Ref(out.push(v)), root = add(null), tree = add(null), kids = [], cv = document.createElement('canvas');
     try {
       for (let i = 0; i < d.n; i++) {
-        const [w, h] = await d.size(i), t = d.draw(cv, i, Math.max(16, Math.round(SIDE * Math.min(1, w / h)))); await Promise.race([t.done, nap(30000).then(() => { t.stop(); d.hung(); throw bad('довго'); })]);
-        const b = await new Promise(r => cv.toBlob(r, 'image/jpeg', .86)); if (!b) throw bad('знімок'); const u = new Uint8Array(await b.arrayBuffer()), k = Math.min(1, 14400 / Math.max(w, h)), W = +(w * k).toFixed(2), H = +(h * k).toFixed(2);
+        const [w, h] = await d.size(i), t = d.draw(cv, i, Math.max(16, Math.round(side * Math.min(1, w / h)))); await Promise.race([t.done, nap(30000).then(() => { t.stop(); d.hung(); throw bad('довго', 'slow'); })]);
+        const b = await new Promise(r => cv.toBlob(r, 'image/jpeg', q)); if (!b) throw bad('знімок'); const u = new Uint8Array(await b.arrayBuffer()), k = Math.min(1, 14400 / Math.max(w, h)), W = +(w * k).toFixed(2), H = +(h * k).toFixed(2);
         const im = add(new Stream(new Map([['Type', N('XObject')], ['Subtype', N('Image')], ['Width', cv.width], ['Height', cv.height], ['ColorSpace', N('DeviceRGB')], ['BitsPerComponent', 8], ['Filter', N('DCTDecode')], ['Length', u.length]]), u)), body = bytes(`q ${W} 0 0 ${H} 0 0 cm /I Do Q`);
         const say = s => new Str(bytes('(' + s.replace(/[^!-~]/g, encodeURIComponent).replace(/[\\()]/g, '\\$&') + ')')), links = (await d.links(i).catch(() => [])).filter(l => l.url).map(l => add(new Map([['Type', N('Annot')], ['Subtype', N('Link')], ['Rect', [l.x * W, H - (l.y + l.h) * H, (l.x + l.w) * W, H - l.y * H]], ['Border', [0, 0, 0]], ['A', new Map([['S', N('URI')], ['URI', say(l.url)]])]])));
         const p = new Map([['Type', N('Page')], ['Parent', tree], ['MediaBox', [0, 0, W, H]], ['Resources', new Map([['XObject', new Map([['I', im]])]])], ['Contents', add(new Stream(new Map([['Length', body.length]]), body))]]); if (links.length) p.set('Annots', links); kids.push(add(p)); d.rest(i);
@@ -328,7 +328,7 @@ window.PdfClean = (() => {
 
   const open = b => PdfDoc.open(PdfDoc.from(b)), MAX = matchMedia('(pointer: coarse)').matches ? 6e7 : 1.2e8;  // більший файл телефон у пам’яті може не втримати
   async function make(blob) {
-    if (blob.size > MAX) throw Object.assign(bad('завеликий'), { code: 'big' }); const a = await open(blob);
+    if (blob.size > MAX) throw bad('завеликий', 'big'); const a = await open(blob);
     try {
       const attempt = async (u, only) => { const r = await bare(u, only); if (r.veil) throw Object.assign(bad('вимкнені шари'), { veil: true }); const b = await open(r.blob); try { if (!await same(a, b, r.odd)) throw bad('вигляд інший'); } finally { b.close(); } return { blob: r.blob, pages: r.pages }; };
       try { return { ...await attempt(new Uint8Array(await blob.arrayBuffer())), how: 'clean' }; } catch (e) { if (!e.veil) try { return { ...await attempt(await a.again(), a.n), how: 'again' }; } catch (_) {} }
@@ -336,5 +336,5 @@ window.PdfClean = (() => {
     } finally { a.close(); }
   }
 
-  return { make, bare, read, Stream, Name, Str, Ref };
+  return { make, bare, read, MAX, Stream, Name, Str, Ref };
 })();

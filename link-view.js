@@ -145,11 +145,13 @@ function papers(get) {
   const add = (tag, at) => new Promise((res, rej) => { const n = document.createElement(tag); Object.assign(n, at); n.onload = res; n.onerror = () => { n.remove(); rej(Object.assign(new Error('net'), { code: 'net' })); }; document.head.append(n); });
   let got = null; const tools = () => got || (got = Promise.all([add('link', { rel: 'stylesheet', href: '/pdf-view.css' + VER }), add('script', { src: '/pdf-doc.js' + VER }), add('script', { src: '/pdf-view.js' + VER })]).catch(e => { got = null; throw e; }));
   const part = async (code, opt) => { const r = await fetch(fileUrl(code), opt); if (!r.ok) throw Object.assign(new Error('http ' + r.status), { status: r.status }); return r; };
-  // файл: { size, all(хід) → увесь, read(від, до) → шматок } — див. pdf-doc.js
+  // файл: { size, all(хід) → увесь, read(від, до) → шматок, pour(від, put, signal) → увесь потоком } — див. pdf-doc.js.
+  // Шматки в пам’ять браузера не кладемо: інакше Chrome ставить запити до того самого файлу в чергу. А весь файл браузер може й запам’ятати
   async function source(it) {
     let size = it.n; const code = it.f;
     if (!size) { const r = await part(code, { headers: { Range: 'bytes=0-0' } }); size = Number((/\/(\d+)$/.exec(r.headers.get('content-range') || '') || [])[1]) || Number(r.headers.get('content-length')) || 0; if (r.body) r.body.cancel().catch(() => {}); }
-    return { size, read: async (a, b) => { const r = await part(code, { headers: { Range: `bytes=${a}-${b - 1}` } }), u = await r.arrayBuffer(); return r.status === 206 ? u : u.slice(a, b); },
+    return { size, read: async (a, b) => { const r = await part(code, { headers: { Range: `bytes=${a}-${b - 1}` }, cache: 'no-store' }), u = await r.arrayBuffer(); return r.status === 206 ? u : u.slice(a, b); },
+      pour: async (a, put, signal) => window.PdfDoc.drain(await part(code, { headers: a ? { Range: `bytes=${a}-` } : {}, signal }), a, put),
       all: async on => {
         const r = await part(code), all = Number(r.headers.get('content-length')) || size; if (!on || !r.body) return new Blob([await r.arrayBuffer()], { type: 'application/pdf' });
         const rd = r.body.getReader(), list = []; let n = 0; for (;;) { const x = await rd.read(); if (x.done) break; list.push(x.value); on(n += x.value.length, all); } return new Blob(list, { type: 'application/pdf' });

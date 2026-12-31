@@ -1162,7 +1162,13 @@ function mount(K) {
     }
     title.oninput = () => { S.title = title.value; spoken(); }; sub.oninput = () => { S.subtitle = sub.value; spoken(); }; intro.oninput = () => { S.style.intro = intro.value; spoken(); };
     title.onfocus = sub.onfocus = intro.onfocus = () => pg.goTo('top');
-    const picked = (i, f) => { $('input', i).onchange = e => { let v = e.target.value; if (!v) { e.target.value = f(); return; } if (v > today()) v = today(); i === from ? range(v, S.end < v ? v : S.end) : range(S.start > v ? v : S.start, v); }; };
+    // (2.23.2) дату набирають цифрами, і вже перша з них — теж дата («3», а мало бути «31»). Чекаємо, поки наберуть, інакше збилися б і друга дата, і обкладинка
+    const picked = (i, f) => {
+      const n = $('input', i); let t = 0, typed = 0;
+      const put = () => { clearTimeout(t); t = 0; let v = n.value; if (!v) { n.value = f(); return; } if (v > today()) v = today(); if (v === f()) { n.value = v; return; } i === from ? range(v, S.end < v ? v : S.end) : range(S.start > v ? v : S.start, v); };
+      n.onkeydown = e => { typed = performance.now(); if (e.key === 'Enter' && t) put(); };
+      n.onchange = () => { clearTimeout(t); if (performance.now() - typed < 1500) t = setTimeout(put, 1200); else put(); }; n.onblur = () => { if (t) put(); };
+    };
     picked(from, () => S.start); picked(till, () => S.end);
     // навели на «Створити розділ» — картинки для сцени, у якій він збирається, уже дістаємо (making.js)
     let made = null; const unmake = () => { if (made && made.m) made.m.end(); made = null; };

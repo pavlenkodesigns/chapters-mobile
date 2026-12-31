@@ -1361,7 +1361,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '81';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '82';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
@@ -1964,29 +1964,47 @@ function mount(a) {
       audio: m => (m.voice || m.full || m.view || m.transit) ? { a: reg('aud', m) } : null,
       file(m) {
         if (!isPdf(m)) return null; const d = got.ids.get(m.id), c = got.pics.get(m.id) || {}, u = isPoster(m.poster) ? m.poster : c.u;
-        return { tag: d ? 'button' : 'div', a: d ? ` data-doc="${items.push({ k: 'doc', d }) - 1}"` : '', pic: vidCover(m) ? reg('vthumb', m) : isPoster(u) ? ` src="${u}"` : '', w: c.w, h: c.h, pages: c.pages, note: d ? '' : got.no[m.id] === 'password' ? 'захищений паролем' : 'недоступний за посиланням' };
+        return { tag: d ? 'button' : 'div', a: d ? ` data-doc="${items.push({ k: 'doc', d }) - 1}"` : '', pic: vidCover(m) ? reg('vthumb', m) : isPoster(u) ? ` src="${u}"` : '', w: c.w, h: c.h, pages: c.pages, note: d ? '' : got.no[m.id] === 'password' ? 'захищений паролем' : got.no[m.id] ? 'недоступний за посиланням' : 'з’явиться згодом' };
       }
     };
   }
   /* Документи PDF за посиланням (2.23.0). Читач отримує не сам файл, а його чисту копію: без імен, дат, приміток і прихованих шарів (pdf-clean.js).
      Копію робимо один раз; вона лежить поруч зі сторінками розділів, і всі посилання з цим документом мають ту саму. Не вийшло — читач бачить картку
-     з назвою, а чому саме, пам’ятає nodoc у записі посилання: файл із паролем, пошкоджений чи завеликий удруге не пробуємо, а файл, який поки є
-     лише на комп’ютері, шукаємо щоразу */
+     з назвою, а чому саме, пам’ятає nodoc у записі посилання: файл із паролем, пошкоджений чи завеликий удруге не пробуємо, хіба що навчилися робити
+     копії краще (DOC_V). Файл, якого в Google Drive поки немає (його туди кладе комп’ютер або надсилає телефон), — у дорозі (way, 2.23.2):
+     посилання доповниться саме (lookLate). Завеликого для Google Drive (DOC_CLOUD, як PDF_MAX у cloudsync.py) комп’ютер туди не покладе */
+  const DOC_V = 2, DOC_CLOUD = 5e7;
+  /* Копія дуже важкого файлу може не вміститися в пам’ять телефона: тоді сторінка перезапускається посеред роботи. Щоб це не повторювалося щоразу,
+     рахуємо спроби, які так урвалися: після двох тиждень не беремося за цей документ на цьому пристрої. Застосунок закрила людина — не рахуємо */
+  const DOC_TRY = 'cs_doc_try';
+  function tired(id, add) {
+    let v = {}; try { v = JSON.parse(localStorage.getItem(DOC_TRY) || '{}') || {}; } catch (_) {}
+    const n = v[id] && Date.now() - v[id][1] < 6048e5 ? v[id][0] : 0; if (add === undefined) return n > 1;
+    if (add && n + add > 0) v[id] = [n + add, Date.now()]; else delete v[id];
+    try { localStorage.setItem(DOC_TRY, JSON.stringify(v)); } catch (_) {}
+  }
+  async function cleanDoc(id, get) {
+    let on = !document.hidden; const away = () => { if (on && document.hidden) { on = false; tired(id, -1); } };
+    if (on) tired(id, 1); document.addEventListener('visibilitychange', away);
+    try { return await window.PdfClean.make(await get()); } finally { document.removeEventListener('visibilitychange', away); if (on) tired(id, 0); }
+  }
   async function linkDocs(ch, cur, say) {
-    const got = { ids: new Map(), pics: new Map(), no: {}, wait: 0 }, list = new Map(), was = Object.fromEntries(Object.entries((cur && cur.nodoc) || {}).filter(([, why]) => /^(password|bad|big)$/.test(why)));
+    const got = { ids: new Map(), pics: new Map(), no: {}, way: new Set() }, list = new Map(), was = {}, old = (cur && cur.docv === DOC_V && cur.nodoc) || {};
     (ch.days || []).forEach(d => (d.entries || []).forEach(e => (e.media || []).forEach(m => { if (m.id && isPdf(m)) list.set(m.id, { m, e: { id: e.id, date: e.date || d.date } }); })));
     if (!list.size) return got;
+    for (const [id, { m }] of list) if (/^(password|bad|many)$/.test(old[id]) || (old[id] === 'big' && m.size > window.PdfClean.MAX)) was[id] = old[id];  // завеликий для телефона комп’ютер подужає
     const found = await cloud.linkFiles([...list.keys()].map(cloud.docPath)), todo = [...list.keys()].filter(id => !found.get(cloud.docPath(id)) && !was[id] && docs.can(list.get(id).m));
     for (const [id, { m, e }] of list) {
       // обкладинки в Google Drive немає (архів веде комп’ютер): маленька картинка йде в саму сторінку
       if (!vidCover(m) && !isPoster(m.poster)) { const c = await docs.cover(m, e).catch(() => null); if (c && c.blob) got.pics.set(id, { u: await window.CSDocs.small(c.blob).catch(() => ''), w: c.w, h: c.h, pages: c.pages }); }
       const f = found.get(cloud.docPath(id)); if (f) { got.ids.set(id, { id: f.id, n: Number(f.size) || 0 }); continue; }
-      if (was[id] || !docs.can(m)) { got.no[id] = was[id] || 'pc'; continue; }
+      if (!docs.can(m)) { if (!hasPc()) got.no[id] = 'gone'; else if (m.size > DOC_CLOUD) got.no[id] = 'big'; else got.way.add(id); continue; }
+      if (was[id] || tired(id)) { got.no[id] = was[id] || 'big'; continue; }
       const n = todo.indexOf(id); say(`Готую документи: ${n} з ${todo.length}`, n, todo.length);
-      try { const r = await window.PdfClean.make(await (await docs.file(m, e)).all()); got.ids.set(id, { id: await cloud.putLinkDoc(id, r.blob), n: r.blob.size }); }
+      try { const r = await cleanDoc(id, async () => (await docs.file(m, e)).all()); got.ids.set(id, { id: await cloud.putLinkDoc(id, r.blob), n: r.blob.size }); }
       catch (x) {
         if (x && /^(offline|auth|full|rate)$/.test(x.code)) throw x;
-        if (x && /^(password|bad|big|slow|pc|gone)$/.test(x.code)) got.no[id] = x.code; else got.wait++;  // файл ще їде до Google Drive
+        if (x && /^(password|bad|big|many|slow|gone)$/.test(x.code)) got.no[id] = x.code; else got.way.add(id);
       }
     }
     return got;
@@ -2113,10 +2131,12 @@ function mount(a) {
   }
   // документи, які за посиланням не відкриються: скільки їх і чому. why — по одному слову на документ (nodoc)
   function noDocs(why) {
-    const one = why.length === 1, k = why.every(x => x === why[0]) ? why[0] : '', T = { password: ['він захищений паролем', 'вони захищені паролем'], big: ['він завеликий', 'вони завеликі'], bad: ['файл пошкоджений', 'файли пошкоджені'], pc: ['він є лише на комп’ютері', 'вони є лише на комп’ютері'] };
-    const t = T[k] ? T[k][one ? 0 : 1] : one ? 'файл не вдалося прочитати' : 'вони захищені паролем, пошкоджені, завеликі або є лише на комп’ютері';
+    const one = why.length === 1, k = why.every(x => x === why[0]) ? why[0] : '', T = { password: ['він захищений паролем', 'вони захищені паролем'], big: ['він завеликий', 'вони завеликі'], many: ['у ньому забагато сторінок', 'у них забагато сторінок'], bad: ['файл пошкоджений', 'файли пошкоджені'] };
+    const t = T[k] ? T[k][one ? 0 : 1] : one ? 'файл не вдалося прочитати' : 'вони захищені паролем, пошкоджені або завеликі';
     return `${one ? 'Один документ PDF' : window.CSDocs.count(why.length) + ' PDF'} за посиланням не ${one ? 'відкриється' : 'відкриються'}: ${t}. Читач побачить лише картку з назвою.`;
   }
+  // файли, яких у Google Drive ще немає: посилання вже працює, а вони з’являться в ньому самі
+  const lateText = n => `${n} ${chPlural(n, ['файл', 'файли', 'файлів'])} ще не в Google Drive: ${n === 1 ? 'його' : 'їх'} надсилає телефон або обробляє комп’ютер. Посилання доповниться саме, коли ${n === 1 ? 'він' : 'вони'} там ${n === 1 ? 'буде' : 'будуть'}: не закривай застосунок або відкрий його трохи згодом. Адреса не зміниться.`;
   // посилання змінюються по одному: так список відкритих файлів не плутається
   let linkQ = Promise.resolve();
   const linkSerial = fn => { const r = linkQ.then(fn); linkQ = r.catch(() => {}); return r; };
@@ -2141,11 +2161,14 @@ function mount(a) {
       return o;
     });
     const files = [...new Set(media.flatMap(x => [x.id, x.p]).filter(Boolean))];
-    const missing = media.filter(x => !x.id).length + got.wait, copies = [...got.ids.values()].map(x => x.id), copied = (cur && cur.docs) || [];
+    // way — чого в Google Drive ще немає: [день, номер файлу]. Щойно з’явиться, посилання доповниться саме (lookLate)
+    const lost = new Set(R.items.filter((it, i) => !media[i].id && it.m && it.m.id).map(it => it.m.id).concat([...got.way])), way = [];
+    fresh.days.forEach(d => d.entries.forEach(e => e.media.forEach(m => { if (lost.delete(m.id)) way.push([e.date || d.date, m.id]); })));
+    const missing = media.filter(x => !x.id).length + got.way.size, copies = [...got.ids.values()].map(x => x.id), copied = (cur && cur.docs) || [];
     const doc = { chapters_link: 1, title: pg.title, theme: pg.theme, body: pg.body, media };
     const sig = linkSig(JSON.stringify(doc));
     const same = () => ({ id: cur.id, code: cur.code, url: linkUrl(cur), card: cur.card, missing: cur.missing || 0, failed: 0, same: true });
-    const sameDoc = !!(cur && cur.id && cur.sig === sig && !cur.stale && !opt.force);
+    const sameDoc = !!(cur && cur.id && cur.sig === sig && (!cur.stale || (cur.redo === false && cur.missing === missing)) && !(cur.nodoc && cur.docv !== DOC_V) && !opt.force);  // файли ще в дорозі, а нового нічого немає: сторінку не переписуємо
     // картинка превʼю (2.11.0): нова потрібна, коли змінилося те, що на ній видно, або минулого разу вона не вдалася
     const wasPic = (cur && cur.card) || null, card = withCard() ? chCard(fresh) : null, redraw = !!card && !(wasPic && wasPic.id && wasPic.v === card.v);
     let pic = wasPic;
@@ -2182,7 +2205,8 @@ function mount(a) {
     const unneeded = ((cur && cur.files) || []).filter(id => !open.includes(id));
     const gone = keep ? unneeded.filter(id => !keep.has(id)) : [];
     const left = !keep ? unneeded : gone.length ? await letGo(gone, copied).catch(() => gone) : [], docsNow = [...new Set([...copies, ...left.filter(id => copied.includes(id))])];
-    const rec = { id: fid, title: pg.title, files: [...open, ...left], sig, missing, stale: !!(missing || failed.length || left.length), made: doc.made, updated: now };
+    const redo = !!(failed.length || left.length), rec = { id: fid, title: pg.title, files: [...open, ...left], sig, missing, redo, stale: !!(missing || redo), made: doc.made, updated: now, docv: DOC_V };
+    if (way.length) { rec.way = way.slice(0, 40); watchLinks(); }
     if (pic) rec.card = pic;
     if (code) rec.code = code;
     if (docsNow.length) rec.docs = docsNow;
@@ -2236,6 +2260,33 @@ function mount(a) {
     })().finally(() => { linkCheckP = null; });
     return linkCheckP;
   }
+  /* (2.23.2) Посилання, яке чекає на свої файли: документ комп’ютер саме кладе в Google Drive, фото ще їде з телефона. Поки застосунок відкрито,
+     дивимося, чи вони вже там, і доповнюємо посилання самі: відкривати його вдруге чи надсилати ще раз не треба. Дивимося за 15 секунд, далі
+     дедалі рідше, до 5 хвилин; згорнули застосунок — чекаємо, поки повернуться. Посилання без way, створене раніше, перечитуємо один раз (docv) */
+  const linkFans = new Set(), lateTries = new Map(); let lateT = 0, lateMs = 0, lateOn = false;
+  const lateIn = ms => { clearTimeout(lateT); lateT = setTimeout(lookLate, ms); };
+  function watchLinks(now) { lateMs = 15000; if (!lateOn) lateIn(now ? 2500 : lateMs); }
+  // чи з’явилося в Google Drive хоч щось із того, на що чекає посилання
+  async function arrived(way) {
+    for (const [date, id] of way.slice(0, 12)) {
+      const day = await cloud.getDay(date, { ttl: 10000 }).catch(() => null), m = ((day && day.entries) || []).flatMap(e => e.media || []).find(x => x.id === id); if (!m) continue;
+      const p = isPdf(m) ? m.full || m.transit : linkPaths({ k: { image: 'img', video: 'vid' }[m.kind] || 'aud', m }).src; if (p && (await cloud.linkFiles([p])).get(p)) return true;
+    }
+    return false;
+  }
+  async function lookLate() {
+    if (lateOn || document.hidden || !linkBase() || !cloud.isSignedIn()) return; lateOn = true; let more = false;
+    try {
+      const links = await cloud.getLinks(), old = l => l.nodoc && l.docv !== DOC_V, ids = Object.keys(links).filter(id => links[id].id && !links[id].closing && ((links[id].way || []).length || old(links[id])));
+      if (ids.length) for (const ch of new Map((await cloud.listChapters()).concat(await cloud.listLocalChapters()).map(c => [c.id, c])).values()) {
+        const l = links[ch.id]; if (!ids.includes(ch.id)) continue; if (!old(l) && !await arrived(l.way)) { more = true; continue; }
+        const k = ch.id + JSON.stringify(l.way || 0), n = lateTries.get(k) || 0; if (n > 2) continue; lateTries.set(k, n + 1);  // файл є, а додати його не вдається: тричі — і досить, до наступного запуску
+        const r = await publishLink(ch, { onlyIfOpen: true }); markLinkSeen(ch.id); if (r && r.missing) more = true; linkFans.forEach(f => f(ch.id));
+      }
+    } catch (_) { more = true; } finally { lateOn = false; }
+    if (more) { lateIn(lateMs = Math.min(3e5, (lateMs || 1e4) * 1.5)); }
+  }
+  setTimeout(() => watchLinks(true), 8000); document.addEventListener('visibilitychange', () => { if (!document.hidden) watchLinks(true); });
   const linkErr = e => e && e.code === 'offline' ? 'Немає зв’язку з інтернетом. Спробуй, коли з’явиться зв’язок.'
     : e && e.code === 'auth' ? 'Google просить увійти ще раз. Увійди у вкладці «Архів» і спробуй знову.'
     : e && e.code === 'full' ? 'У Google Drive закінчилося місце.'
@@ -2250,7 +2301,7 @@ function mount(a) {
     const old = document.querySelector('#ch-share');
     if (old) old.remove();
     const w = big(), SEND = w ? 'Скопіювати посилання' : 'Надіслати посилання';  // на комп’ютері адресу копіюють, а не «надсилають» (2.17.0)
-    let cur = null, busy = false, loaded = false, wait = false;
+    let cur = null, busy = false, loaded = false, wait = false, doing = '';  // doing — посилання вже є, і воно саме доповнюється
     // картинка, яку побачить людина під посиланням (2.11.0)
     const pic = withCard() ? h('img', { class: 'ch-share-card', alt: 'Картинка, яку видно під посиланням у повідомленні' }) : null;
     if (pic) cardOf(ch.id, chCard(ch)).then(r => {
@@ -2272,7 +2323,8 @@ function mount(a) {
     const note = h('p', { class: 'ch-share-note' });
     const fileBtn = h('button', { class: 'ch-share-2', type: 'button', text: 'Завантажити файл' });
     const shutBtn = h('button', { class: 'link danger ch-share-x', type: 'button', text: 'Закрити доступ за посиланням', hidden: true });
-    const shut = () => { wrap.remove(); if (w) { w.lock(); drawChapters(); } };
+    const news = id => { if (!wrap.isConnected) return linkFans.delete(news); if (id === ch.id && !busy) refresh().then(() => { if (!busy && wrap.isConnected) paint(); }); }; linkFans.add(news);
+    const shut = () => { linkFans.delete(news); wrap.remove(); if (w) { w.lock(); drawChapters(); } };
     const close = () => { if (!busy) shut(); };
     const wrap = h('div', { id: 'ch-share', class: 'sheet ch-share', role: 'dialog', 'aria-label': 'Поділитися розділом' },
       h('div', { class: 'panel' },
@@ -2298,8 +2350,7 @@ function mount(a) {
       shutBtn.hidden = !on; shutBtn.disabled = busy;
       note.textContent = !cloud.isSignedIn() ? 'Щоб створити посилання, увійди в Google у вкладці «Архів».'
         : lost ? 'Посилання, які вже надіслано, працюють.'
-        : on && cur.missing ? `${cur.missing} ${chPlural(cur.missing, ['файл', 'файли', 'файлів'])} ще не в Google Drive (їх надсилає телефон або обробляє комп’ютер): посилання оновиться само, коли вони там з’являться.`
-        : on && cur.nodoc ? noDocs(Object.values(cur.nodoc))
+        : doing || (on && (cur.missing || cur.nodoc)) ? [doing, !doing && cur.missing ? lateText(cur.missing) : '', !doing && cur.nodoc ? noDocs(Object.values(cur.nodoc)) : ''].filter(Boolean).join(' ')
         : on ? 'Розділ відкривається в браузері так само, як тут. Його бачить кожен, у кого є посилання.'
         : 'Розділ відкриється в браузері так само, як тут: без входу і без застосунку. Його побачить кожен, у кого є посилання.';
     };
@@ -2361,8 +2412,10 @@ function mount(a) {
       // посилання вже є: перевіряємо, чи воно свіже (зміниться хіба що число в кінці адреси). Запис перечитуємо завжди:
       // посилання могло щойно оновитися й без цього вікна
       const ready = () => { wait = false; if (!busy && wrap.isConnected) paint(); }, late = setTimeout(ready, CARD_WAIT);
-      publishLink(ch, { onlyIfOpen: true }).then(() => { markLinkSeen(ch.id); return busy ? null : refresh(); }).catch(() => {})
-        .finally(() => { clearTimeout(late); ready(); });
+      // копію великого документа робимо довго: кажемо про це, а надіслати посилання можна вже зараз
+      const docsNow = t => { if (doing || !/^Готую документи/.test(t)) return; doing = 'Готую PDF для посилання: це до хвилини, не закривай застосунок. Надіслати посилання можна вже зараз, адреса не зміниться.'; if (!busy && wrap.isConnected) paint(); };
+      publishLink(ch, { onlyIfOpen: true, onProgress: docsNow }).then(() => { markLinkSeen(ch.id); return busy ? null : refresh(); }).catch(() => {})
+        .finally(() => { clearTimeout(late); doing = ''; ready(); });
     });
   }
 
@@ -2555,12 +2608,18 @@ function mount(a) {
       }));
       return out;
     };
+    /* Обкладинка, яку вибрала людина, лишається її вибором (2.23.2). Її фото може на час зникнути зі списку: змінили дати, прибрали день, день ще
+       не завантажився. Тоді стоїть перше фото, а повернулося те — повертається й воно, з тією самою частиною. Програма на комп’ютері могла
+       перекласти фото на інший шлях, тож упізнаємо його й за номером (як coverOf) */
+    let mine = state.coverPath && { path: state.coverPath, focus: state.coverFocus }, stand = false;  // stand — зараз замість неї стоїть перше фото
     const keepCover = () => {
-      const p = photos();
-      if (!p.some(x => x.path === state.coverPath)) { state.coverPath = p.length ? p[0].path : null; state.coverFocus = focusOf(null); }
+      const p = photos(), own = mine && p.find(x => x.path === mine.path || (x.m.id && mine.path.includes(`/${x.m.id}.view.`)));
+      if (own) { if (stand) state.coverFocus = mine.focus; stand = false; state.coverPath = own.path; return; }
+      if (p.some(x => x.path === state.coverPath)) return;
+      if (mine && !stand) mine.focus = state.coverFocus; stand = !!mine; state.coverPath = p.length ? p[0].path : null; state.coverFocus = focusOf(null);
     };
     // вибрали фото чи іншу його частину: обкладинка з фото, навіть якщо раніше була без нього
-    const setCover = (path, focus) => { state.coverPath = path; state.coverFocus = focusOf(focus); state.style.cover = 'big'; };
+    const setCover = (path, focus) => { state.coverPath = path; state.coverFocus = focusOf(focus); state.style.cover = 'big'; mine = { path, focus: state.coverFocus }; stand = false; };
     const filtered = () => {
       const out = []; let count = 0, mediaCnt = 0, textCnt = 0;
       state.daysData.forEach(d => {
@@ -2591,7 +2650,7 @@ function mount(a) {
        Записи й тексти, новіші за сам розділ, беремо. Поза його старим періодом порівнювати нема з чим: там беремо все */
     const savedAt = existing ? existing.updated || existing.created || 0 : 0, was = new Map(((existing && existing.days) || []).map(d => [d.date, d.entries || []])), checked = new Set();
     function restore(d) {
-      if (!existing || checked.has(d.date) || !(d.date >= existing.start && d.date <= existing.end)) return;
+      if (!existing || d.kept || checked.has(d.date) || !(d.date >= existing.start && d.date <= existing.end)) return;
       checked.add(d.date);
       const old = new Map((was.get(d.date) || []).filter(e => e.id).map(e => [e.id, e]));
       if (was.has(d.date) && !d.entries.some(e => old.has(e.id))) return;  // номери записів інші: порівнювати не можна
@@ -2617,17 +2676,21 @@ function mount(a) {
       const key = fixRange(), { start, end } = state, my = ++run;
       if (loaded()) return;
       await dates;
-      const list = state.allDates.filter(x => x.date >= start && x.date <= end), out = new Array(list.length); let n = 0;
+      const list = state.allDates.filter(x => x.date >= start && x.date <= end), out = new Array(list.length); let n = 0, lost = 0;
       await chPool(list, 8, async (d, i) => {
         if (my !== run) return;
         let r = read.get(d.date);
-        if (!r) { r = await cloud.getDay(d.date).catch(() => null); if (r && !r.error) read.set(d.date, r); }
-        out[i] = { date: d.date, entries: ((r && r.entries) || []).filter(e => !isDeletedLocal(e.id)) };
+        // (2.23.2) день не прочитався — пробуємо ще раз. Не вийшло й тоді: у готовому розділі лишаємо цей день таким, яким він там уже є, і кажемо
+        // про це. Раніше такий день мовчки випадав із розділу разом зі своєю обкладинкою
+        for (let k = 0; !(r && !r.error) && k < 2 && my === run; k++) { if (k) await new Promise(f => setTimeout(f, 900)); r = await cloud.getDay(d.date).catch(() => null) || r; if (r && !r.error) read.set(d.date, r); }
+        const kept = !(r && (!r.error || r.stale)), old = kept ? was.get(d.date) || [] : [], ids = new Set(old.map(e => e.id)); if (kept) lost++;
+        out[i] = { date: d.date, kept, entries: old.concat(((r && r.entries) || []).filter(e => !ids.has(e.id))).filter(e => !isDeletedLocal(e.id)) };
         if (step) step(++n, list.length);
       });
       if (my !== run) return;  // тим часом обрали інший період
+      if (lost) toastMsg(`Не завантажилися записи за ${lost} ${chPlural(lost, ['день', 'дні', 'днів'])}. Перевір інтернет і спробуй ще раз.`);
       state.daysData = out.filter(d => d && d.entries.length);
-      state.loadedRange = key;
+      state.loadedRange = lost ? '' : key;  // не все прочиталося: «Далі» чи той самий період спробує знову
       state.daysData.forEach(restore);
       keepCover();
     }

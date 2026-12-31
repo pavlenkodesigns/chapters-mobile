@@ -63,7 +63,8 @@ window.PdfView = (() => {
   }
   const ratio = async (d, i) => { const [w, h] = await d.size(i); return [i, clamp(h / w, .02, 50)]; };
   async function sizes(me) {
-    const all = me.file.size > PdfDoc.WHOLE ? 0 : Math.min(me.doc.n, 600);  // у великому файлі, який беремо частинами, розмір дізнаємося перед самим малюванням
+    if (!await me.doc.whole || S !== me) return;  // великий файл ще тече: поки він не прийшов увесь, розмір дізнаємося перед самим малюванням
+    const all = Math.min(me.doc.n, 600);
     for (let i = 0; i < all; i += 40) { const got = await Promise.all(Array.from({ length: Math.min(40, all - i) }, (_, k) => ratio(me.doc, i + k).catch(() => null))); if (S !== me) return; fix(got.filter(Boolean)); await nap(0); }
   }
 
@@ -88,7 +89,7 @@ window.PdfView = (() => {
     for (const p of P) if ((p.cv || p.det) && (p.y + p.h < top - 2.5 * H || p.y > top + h + 2.5 * H)) empty(p);  // далекі сторінки звільняємо: пам’ять телефона не безмежна
       else if (p.det && still && !seen(p)) { canvas(p.det.cv); p.det = null; }
     let best = null, cost = 1e9; const try_ = (i, c, part) => { if (c < cost) { cost = c; best = { i, part }; } };
-    for (let i = at(Math.max(0, top - H * .9)), e = at(top + h + H * .9); i <= e; i++) {
+    for (let i = at(Math.max(0, top - H * .9)), e = at(top + h + H * 1.8); i <= e; i++) {  // униз малюємо далі наперед, ніж угору: туди гортають частіше
       const p = P[i], px = wantPx(p), far = p.y + p.h / 2 - mid; if (p.fail > 2) continue;
       if (!p.cv || Math.abs(p.px / px - 1) > .25) try_(i, (seen(p) ? 0 : 1e6) + Math.abs(far) * (far < 0 ? 1.3 : 1), null);
       else if (still && seen(p)) { const d = part(p); if (d) try_(i, 5e5 + Math.abs(far), d); }
@@ -200,6 +201,7 @@ window.PdfView = (() => {
       const name = (String(me.src.name || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim() || 'document').replace(/(\.pdf)?$/i, '.pdf'), link = (href, off) => { const a = make('a'); a.href = href; a.download = name; document.body.append(a); a.click(); a.remove(); if (off) setTimeout(() => URL.revokeObjectURL(href), 60000); };
       if (!phone() && me.src.href) return void link(me.src.href);
       if (!me.file) me.file = await me.src.file();
+      if (!me.blob && me.doc && !me.file.here && me.file.pour && await me.doc.whole) me.blob = await me.doc.data();  // файл щойно прийшов потоком: удруге не завантажуємо
       if (!me.blob) { me.blob = await me.file.all((a, b) => { if (S === me && b) { me.got = a / b; label(); } }); me.got = 0; }
       if (S !== me) return; label(); const f = new File([me.blob], name, { type: 'application/pdf' });
       if (phone() && navigator.canShare && navigator.canShare({ files: [f] })) {
@@ -215,9 +217,12 @@ window.PdfView = (() => {
   async function start(me) {
     try {
       if (!me.file) me.file = await me.src.file(); if (S !== me) return;
-      const doc = await PdfDoc.open(me.file, { progress: (a, b) => { if (S === me) { me.got = b ? a / b : 0; label(); } }, password: wrong => ask(me, wrong), lost: e => trouble(me, e) });
+      const doc = await PdfDoc.open(me.file, { progress: (a, b) => { if (S === me) { me.got = b ? a / b : 0; label(); } }, password: wrong => ask(me, wrong), lost: e => trouble(me, e), flow: (a, b) => { const was = Math.floor(me.got * 100); me.got = a < b ? a / b : 0; if (S === me && Math.floor(me.got * 100) !== was) label(); } });
       if (S !== me) { doc.close(); return; }
-      const old = me.doc; me.doc = doc; me.got = 0; box.classList.remove('pv-dim'); if (old) old.close(); if (job) job.t.stop(); for (const p of P) p.fail = 0; count(doc.n); label(); for (const p of P) if (!p.cv) p.el.classList.add('pv-load'); sizes(me); plan();
+      const old = me.doc; me.doc = doc;
+      if (doc.flows()) doc.whole.then(ok => {  // решта файлу ще тече: поруч із номером сторінки видно, скільки вже прийшло
+        if (S !== me || me.doc !== doc) return; me.got = 0; label(); if (ok && me.file.keep) return doc.data().then(me.file.keep);  // уже тут увесь: наступного разу відкриється одразу
+      }).catch(() => {}); else me.got = 0; box.classList.remove('pv-dim'); if (old) old.close(); if (job) job.t.stop(); for (const p of P) p.fail = 0; count(doc.n); label(); for (const p of P) if (!p.cv) p.el.classList.add('pv-load'); sizes(me); plan();
     } catch (e) { trouble(me, e); }
   }
   const good = c => c && c.w > 2 && c.h > 2 && c.x < W && c.y < H && c.x + c.w > 0 && c.y + c.h > 0;  // картку видно: є куди летіти

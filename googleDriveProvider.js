@@ -367,7 +367,7 @@ function create(opts) {
       const tok = await ensureToken();
       let r;
       try { r = await answered(url, o.fetch(url, Object.assign({}, init, { headers: Object.assign({}, init && init.headers, { Authorization: 'Bearer ' + tok }) }))); }
-      catch (e) { set({ online: false }); throw new CloudError('offline'); }
+      catch (e) { if (init && init.signal && init.signal.aborted) throw e; set({ online: false }); throw new CloudError('offline'); }  // запит спинили ми самі (2.23.2): зв’язок є
       if (!st.online) set({ online: true });
       if (r.ok) return r;
       const e = await httpErr(r);
@@ -503,9 +503,15 @@ function create(opts) {
     await keepBlob(path, blob); return blob;
   }
   /* (2.23.0) файл у Google Drive, який можна читати частинами: { size, all(хід) → увесь файл, read(від, до) → шматок }. Так великий PDF
-     відкривається, не завантажений цілим. Невеликий беремо цілим і пам’ятаємо в телефоні: удруге він відкриється одразу */
-  const PART_MIN = 8e6;
+     відкривається, не завантажений цілим. Невеликий беремо цілим і пам’ятаємо в телефоні: удруге він відкриється одразу.
+     (2.23.2) pour(від, put, signal) — увесь файл одним потоком (pdf-doc.js); keep(файл) — потік дійшов до кінця: великий документ теж
+     пам’ятаємо. here: 1 — файл уже в телефоні. Документ могли замінити новим із тією самою назвою, тож розмір має збігатися */
+  const PART_MIN = 8e6, KEEP_MAX = 4e7;
   async function fileAt(path, size) {
+    const had = size > PART_MIN ? await tx('blobs', 'readonly', s => s.get(path)).catch(() => null) : null, own = had && had.blob;
+    if (own && own.size === size && await own.slice(0, 4).arrayBuffer().then(() => true, () => false)) {
+      const idx = (await kvGet('blobidx')) || {}; idx[path] = { t: o.now(), s: size }; kvSet('blobidx', idx); return { size, here: 1, all: async () => own, read: (a, b) => own.slice(a, b).arrayBuffer() };
+    }
     let id = idOf.get(path) || '', n = id && size > 0 && size <= PART_MIN ? size : 0;  // великий читатимемо частинами: його розмір має бути точним, тож питаємо в самого Google
     if (!n) {
       let f = null; if (id) try { f = await (await gfetch(`${API}/files/${id}?fields=id,size`)).json(); } catch (e) { if (e.code !== 'notfound') throw e; idOf.delete(path); }
@@ -513,8 +519,10 @@ function create(opts) {
       id = f.id; n = Number(f.size) || 0;
     }
     return { size: n, all: onProgress => getMedia(path, { noCache: n > PART_MIN, onProgress }), read: async (a, b) => {
-      const r = await gfetch(`${API}/files/${id}?alt=media`, { headers: { Range: `bytes=${a}-${b - 1}` } }), u = await r.arrayBuffer(); return r.status === 206 ? u : u.slice(a, b);
-    } };
+      const r = await gfetch(`${API}/files/${id}?alt=media`, { headers: { Range: `bytes=${a}-${b - 1}` }, cache: 'no-store' }), u = await r.arrayBuffer(); return r.status === 206 ? u : u.slice(a, b);  // no-store: інакше Chrome ставить запити до того самого файлу в чергу
+    }, pour: async (a, put, signal) => {
+      const r = await gfetch(`${API}/files/${id}?alt=media`, { headers: a ? { Range: `bytes=${a}-` } : {}, cache: 'no-store', signal }); await window.PdfDoc.drain(r, a, put);
+    }, keep: n > PART_MIN && n <= KEEP_MAX && !/^transit\//.test(path) ? blob => blob.size === n ? keepBlob(path, blob).catch(() => {}) : null : null };
   }
   /* (2.23.0) обкладинка документа, якої в Google Drive немає: її зробив сам телефон (docs.js). Лежить поруч із копіями фото й так само зникає,
      коли на неї давно не дивилися. doc — { pages, w, h } або { none: 'password' }: у цього файлу обкладинки не буде */
