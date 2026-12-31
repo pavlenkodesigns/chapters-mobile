@@ -36,7 +36,6 @@ html {
 
 body {
   margin: 0;
-  background: var(--bg);
   color: var(--t);
   min-height: 100vh;
   min-height: 100dvh;
@@ -1284,13 +1283,102 @@ button.cnote.cphoto {
   cursor: pointer;
 }
 
-.clnk {
-  display: inline-block;
-  color: var(--t);
+/* посилання запису: рядки з картинкою, як у розділі (2.24.0; розміри ті самі, що й у chapter-page.css, картинки — links.js) */
+.ctx a,
+.ccap a {
+  color: inherit;
   text-decoration: underline;
+  text-decoration-color: var(--t3);
   text-underline-offset: 3px;
-  margin: 4px 0 6px;
-  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+.lks {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.lks:first-child {
+  margin-top: 0;
+}
+.lk {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) 14px;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 16px 10px 10px;
+  border-radius: 22px;
+  background: var(--s2);
+  color: var(--t);
+  line-height: 1.3;
+  text-decoration: none;
+  transition: opacity 0.2s;
+}
+.lk[hidden] {
+  display: none;
+}
+.lk:active {
+  opacity: 0.6;
+}
+.lk b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.lk small {
+  display: block;
+  margin-top: 3px;
+  overflow: hidden;
+  font-size: 13.5px;
+  color: var(--t2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lk img,
+.lk em {
+  width: 76px;
+  height: 76px;
+  border-radius: 14px;
+  object-fit: cover;
+}
+.lk em {
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--t2);
+}
+.lk svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.lk em svg {
+  width: 24px;
+  height: 24px;
+  stroke-width: 1.7;
+}
+.lk > svg {
+  color: var(--t2);
+  opacity: 0.8;
+}
+.lk-more {
+  justify-self: start;
+  padding: 6px 10px;
+  border: 0;
+  background: none;
+  color: var(--t2);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 550;
+  cursor: pointer;
 }
 
 .cact {
@@ -1605,7 +1693,7 @@ button.cnote.cphoto {
   background: var(--s1);
   border: 0.5px solid var(--line);
   border-radius: var(--r-lg);
-  padding: 16px;
+  padding: 16px 13px 14px;
   margin-bottom: 18px;
 }
 .chead {
@@ -1623,7 +1711,7 @@ button.cnote.cphoto {
 .cgrid {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
-  gap: 3px;
+  gap: 5px;
   text-align: center;
 }
 .wd {
@@ -1633,32 +1721,23 @@ button.cnote.cphoto {
   padding: 4px 0 6px;
   text-transform: uppercase;
 }
+/* клітинка дня. День без записів — просто число, день із записами — папка (2.24.0, folders.js) */
 .cd {
   position: relative;
-  aspect-ratio: 1;
+  aspect-ratio: 92 / 100;
+  padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: 11px;
   background: none;
-  color: var(--t);
+  color: var(--t2);
   font-size: 14px;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
-  min-height: 38px;
   transition: background-color 0.12s;
-}
-.cd.has::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  bottom: 4px;
-  width: 4px;
-  height: 4px;
-  margin-left: -2px;
-  border-radius: 50%;
-  background: var(--t2);
 }
 .cd.now {
   box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--t);
   font-weight: 700;
 }
 .cd.sel {
@@ -1666,8 +1745,66 @@ button.cnote.cphoto {
   color: var(--accent-ink);
   font-weight: 700;
 }
-.cd.sel::after {
-  background: var(--accent-ink);
+.cd.fd {
+  overflow: hidden;
+  background: #000;
+  color: var(--t);
+  box-shadow: 0 0 0 1.5px #000;
+}
+.fd-in {
+  position: absolute;
+  inset: 0 0 40%;
+  background: linear-gradient(#47474d, #333338);
+}
+.fd-in img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.fd-in .new {
+  animation: fd-in 0.35s ease-out;
+}
+@keyframes fd-in {
+  from { opacity: 0; transform: translateY(30%); }
+}
+.cd.fd svg {
+  position: absolute;
+  inset: 0 -0.5px;
+  width: calc(100% + 1px);
+  height: 100%;
+  fill: #26262a;
+  transition: fill 0.15s;
+}
+.cd.fd b {
+  position: absolute;
+  left: 6px;
+  top: 37%;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+.cd.fd small {
+  position: absolute;
+  right: 6px;
+  bottom: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: #a9a9b0;
+}
+.cd.fd.now {
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.42);
+}
+.cd.fd.sel svg {
+  fill: var(--accent);
+}
+.cd.fd.sel {
+  color: var(--accent-ink);
+}
+.cd.fd.sel small {
+  color: rgba(11, 11, 13, 0.56);
 }
 
 .dnav {
@@ -2047,7 +2184,7 @@ button.cnote.cphoto {
   white-space: normal;
   margin-top: 2px;
 }
-.ti button {
+.ti > button {
   background: none;
   border: 0;
   color: var(--t2);
@@ -2057,15 +2194,6 @@ button.cnote.cphoto {
   cursor: pointer;
 }
 
-.voice-box {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: 12px;
-  padding: 12px;
-  background: var(--s2);
-  border-radius: var(--r-md);
-}
 .rec-dot {
   width: 8px;
   height: 8px;
@@ -2409,6 +2537,18 @@ body.lb-open {
   max-width: 560px;
 }
 
+.toast button {
+  margin: -6px -8px -6px 10px;
+  padding: 6px 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
 .toast {
   position: fixed;
   left: 16px;
@@ -2582,16 +2722,124 @@ body.lb-open {
 }
 
 .comp-footer {
+  position: relative;
   flex: 0 0 auto;
   padding-top: 8px;
 }
 
 .comp-panel .comp-toolbar {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
   gap: 10px;
+  height: 44px;
   margin-top: 0;
+  transition: height 0.46s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.2s;
+}
+
+/* запис голосу: кнопка мікрофона розкривається в овал просто в цьому рядку (2.24.0, voice-rec.js) */
+.comp-footer.vr-on .comp-toolbar {
+  height: 86px;
+  opacity: 0;
+  visibility: hidden;
+  transition: height 0.46s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.2s, visibility 0s 0.2s;
+}
+.comp-footer.vr-keep #bmic {
+  visibility: hidden;
+}
+.vr {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.vr-time {
+  font-size: 13px;
+  line-height: 1;
+  color: var(--t2);
+  font-variant-numeric: tabular-nums;
+}
+.vr-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.vr button {
+  position: relative;
+  flex: none;
+  width: 54px;
+  height: 54px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.17);
+  border-radius: 99px;
+  background: none;
+  color: var(--t);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 0.3s;
+}
+.vr .vr-b:active {
+  background: rgba(255, 255, 255, 0.1);
+}
+.vr .vr-pill {
+  width: 104px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.07);
+}
+.vr[data-s='on'] .vr-pill {
+  background: rgba(255, 69, 58, 0.19);
+}
+.vr svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.vr .vr-wave,
+.vr .vr-run {
+  stroke: var(--bad);
+  opacity: 0;
+  transition: opacity 0.25s;
+}
+.vr[data-s='on'] :is(.vr-wave, .vr-run) {
+  opacity: 1;
+}
+.vr .vr-mic {
+  inset: calc(50% - 10px) auto auto calc(50% - 10px);
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.9;
+  color: rgba(245, 245, 247, 0.9);
+  transition: opacity 0.2s, transform 0.25s;
+}
+.vr[data-s='on'] .vr-mic {
+  opacity: 0;
+  transform: scale(0.6);
+}
+
+/* готове голосове в новому записі */
+.comp-panel .ti.ti-voice {
+  padding: 9px 4px 9px 12px;
+  border-radius: 18px;
+}
+.ti-voice.new {
+  animation: ti-voice 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes ti-voice {
+  from { opacity: 0; transform: translateY(14px) scale(0.96); }
+}
+.ti-voice .vp {
+  flex: 1;
+  min-width: 0;
 }
 .comp-tools-left {
   display: flex;
@@ -3843,5 +4091,63 @@ body.sheet-open {
 @media not all and (min-width: 901px) and (min-height: 480px) {
   .only-wide {
     display: none !important;
+  }
+}
+
+/* ---------- Матове скло (2.24.0) ----------
+   Записи в архіві лежать на плашках із матового скла: напівпрозорих, зі світлим краєм і дрібним зерном. За ними — м’яке світло з найближчого
+   фото (frost.js). Розмиття під кожною плашкою немає навмисно: усе, що за нею, уже розмите, тож виглядає так само, а гортається легко */
+:root {
+  --grain: url("data:image/png;base64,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") 0 0 / 48px;
+  --plate: linear-gradient(168deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.062) 40%, rgba(255, 255, 255, 0.088));
+  --plate-edge: inset 0 0 0 0.5px rgba(255, 255, 255, 0.13), inset 0 1px 0.5px -0.5px rgba(255, 255, 255, 0.36), 0 12px 30px -10px rgba(0, 0, 0, 0.4);
+}
+#amb {
+  position: fixed;
+  inset: -60px 0;
+  z-index: -1;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 0.9s;
+  pointer-events: none;
+}
+#amb.on {
+  opacity: 1;
+}
+#amb canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+/* дрібне зерно й тут, тільки слабше: на темних переливах екран інакше малює смуги */
+#amb::after {
+  content: "";
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  background: var(--grain);
+  opacity: 0.4;
+}
+#tab-arch {
+  --t2: rgba(255, 255, 255, 0.6);
+  --t3: rgba(255, 255, 255, 0.38);
+  --s1: var(--grain), var(--plate);
+  --s2: rgba(255, 255, 255, 0.08);
+  --s3: rgba(255, 255, 255, 0.15);
+}
+.cen,
+.ccal {
+  border: 0;
+  box-shadow: var(--plate-edge);
+}
+/* людина вимкнула прозорість у налаштуваннях пристрою: плашки суцільні, світла за ними немає */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --plate: linear-gradient(#1a1a1d, #1a1a1d);
+  }
+  #amb {
+    display: none;
   }
 }

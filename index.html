@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Rozdily">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=83">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=84">
 <!-- заставка iPhone: темне тло й буква R, поки сторінка не намальована (tests/tools/make_splash.js) -->
 <link rel="apple-touch-startup-image" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2)" href="icons/start-375x667@2.png">
 <link rel="apple-touch-startup-image" media="(device-width: 414px) and (device-height: 736px) and (-webkit-device-pixel-ratio: 3)" href="icons/start-414x736@3.png">
@@ -25,18 +25,18 @@
 <link rel="apple-touch-startup-image" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3)" href="icons/start-402x874@3.png">
 <link rel="apple-touch-startup-image" media="(device-width: 420px) and (device-height: 912px) and (-webkit-device-pixel-ratio: 3)" href="icons/start-420x912@3.png">
 <link rel="apple-touch-startup-image" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3)" href="icons/start-440x956@3.png">
-<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png?v=83">
-<link rel="stylesheet" href="styles.css?v=83">
-<link rel="stylesheet" href="pdf-view.css?v=83">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png?v=84">
+<link rel="stylesheet" href="styles.css?v=84">
+<link rel="stylesheet" href="pdf-view.css?v=84">
 <!-- широке вікно комп’ютера (2.17.0). Умова та сама, що в styles.css (only-wide) і wide.js -->
-<link rel="stylesheet" href="wide.css?v=83" media="(min-width: 901px) and (min-height: 480px)">
+<link rel="stylesheet" href="wide.css?v=84" media="(min-width: 901px) and (min-height: 480px)">
 <title>Rozdily</title>
 </head>
 <body>
 <!-- анімація відкриття (2.16.0, open.js): темне тло й буква R з першої миті, далі політ крізь дні -->
 <div id="fly-bg" aria-hidden="true"></div>
 <img id="fly-r" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60.5' height='88' viewBox='0 0 68.8 100'%3E%3Cpath d='M9.8 90.2V9.8H35.1a22.1 22.1 0 0 1 0 44.2H9.8M32.83 56.16 59 90.2' fill='none' stroke='%23f5f5f7' stroke-width='19.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" width="60.5" height="88" alt="">
-<script src="open.js?v=83"></script>
+<script src="open.js?v=84"></script>
 <header id="top">
   <h1 id="page-title">Rozdily</h1>
   <div class="top-actions">
@@ -97,7 +97,7 @@
       <b>Наведи камеру телефона</b>
       <p>Увійди з тим самим Google, і всі дні вже будуть там.</p>
     </div>
-    <img src="icons/qr.png?v=83" width="132" height="132" alt="QR-код: відкрити Rozdily на телефоні" loading="lazy">
+    <img src="icons/qr.png?v=84" width="132" height="132" alt="QR-код: відкрити Rozdily на телефоні" loading="lazy">
   </section>
 
   <!-- лише там, де Telegram уже підключено (2.15.0): новій людині ці налаштування ні до чого -->
@@ -246,10 +246,6 @@
     </div>
     <div class="comp-body">
       <textarea id="txt" rows="3" placeholder="Про що розкажеш?"></textarea>
-      <div id="voice-box" class="voice-box" hidden>
-        <button id="brec" class="chip rec-btn" type="button"><span class="rec-dot"></span><span id="rlab">Почати запис</span></button>
-        <audio id="vprev" controls hidden></audio>
-      </div>
       <div id="circle-box" class="circle-box" hidden>
         <div class="circle-rec-stage">
           <video id="cprev" class="circle-rec-video mirror" autoplay playsinline muted></video>
@@ -344,22 +340,26 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="config.js"></script>
-<script src="clean-media.js?v=83"></script>
-<script src="pdf-doc.js?v=83"></script>
-<script src="pdf-view.js?v=83"></script>
-<script src="pdf-clean.js?v=83"></script>
-<script src="docs.js?v=83"></script>
-<script src="lite-video.js?v=83"></script>
-<script src="keeper.js?v=83"></script>
-<script src="googleDriveProvider.js?v=83"></script>
-<script src="auth.js?v=83"></script>
-<script src="preview-card.js?v=83"></script>
-<script src="wide.js?v=83"></script>
-<script src="cards.js?v=83"></script>
-<script src="crop.js?v=83"></script>
-<script src="making.js?v=83"></script>
-<script src="develop.js?v=83"></script>
-<script src="cloudview.js?v=83"></script>
-<script src="app.js?v=83"></script>
+<script src="clean-media.js?v=84"></script>
+<script src="pdf-doc.js?v=84"></script>
+<script src="pdf-view.js?v=84"></script>
+<script src="pdf-clean.js?v=84"></script>
+<script src="docs.js?v=84"></script>
+<script src="lite-video.js?v=84"></script>
+<script src="keeper.js?v=84"></script>
+<script src="googleDriveProvider.js?v=84"></script>
+<script src="auth.js?v=84"></script>
+<script src="preview-card.js?v=84"></script>
+<script src="wide.js?v=84"></script>
+<script src="cards.js?v=84"></script>
+<script src="crop.js?v=84"></script>
+<script src="making.js?v=84"></script>
+<script src="develop.js?v=84"></script>
+<script src="links.js?v=84"></script>
+<script src="folders.js?v=84"></script>
+<script src="voice-rec.js?v=84"></script>
+<script src="frost.js?v=84"></script>
+<script src="cloudview.js?v=84"></script>
+<script src="app.js?v=84"></script>
 </body>
 </html>

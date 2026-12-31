@@ -292,7 +292,7 @@ function mount(a) {
       try {
         const b = await audioBlob(m, e);
         if (!b) throw new Error('no-src');
-        audio = new Audio(keep(URL.createObjectURL(b)));
+        audio = new Audio(m.own ? URL.createObjectURL(b) : keep(URL.createObjectURL(b)));  // own — голосове в новому записі: його посилання стрічка, перемальовуючись, не чіпає
         audio.playbackRate = speeds[spIdx];
         audio.addEventListener('loadedmetadata', paint);
         audio.addEventListener('timeupdate', paint);
@@ -742,19 +742,19 @@ function mount(a) {
   }
   // повний текст (нотатка, публікація): довгий згортається, дотик розгортає
   function textBlock(txt) {
-    const el = h('div', { class: 'ctx', text: txt });
+    const el = h('div', { class: 'ctx' }); el.innerHTML = chLinkifyHtml(escHtml(txt));
     requestAnimationFrame(() => {
       if (el.scrollHeight > 142) {
         el.classList.add('ctx-clamp');
-        el.onclick = ev => { ev.stopPropagation(); el.classList.toggle('ctx-expanded'); };
+        el.onclick = ev => { if (ev.target.closest('a')) return; ev.stopPropagation(); el.classList.toggle('ctx-expanded'); };
       }
     });
     return el;
   }
   // підпис замітки: дрібний і неяскравий, до трьох рядків; дотик показує весь
   function capBlock(txt) {
-    const el = h('div', { class: 'ccap ccap-clamp', text: txt });
-    el.onclick = ev => { ev.stopPropagation(); el.classList.toggle('ccap-expanded'); };
+    const el = h('div', { class: 'ccap ccap-clamp' }); el.innerHTML = chLinkifyHtml(escHtml(txt));
+    el.onclick = ev => { if (ev.target.closest('a')) return; ev.stopPropagation(); el.classList.toggle('ccap-expanded'); };
     return el;
   }
 
@@ -763,7 +763,7 @@ function mount(a) {
     const vis = ms.filter(m => isVisual(m, e)), rest = ms.filter(m => !isVisual(m, e));
     const el = h('article', { class: 'cen look-' + look + (vis.length ? ' media-first' : '') + (e.id === focusId ? ' focus' : '') });
     const body = h('div', { class: 'cbody' });
-    const txt = textOf(e);
+    const { txt, el: links } = linksOf(e);
     if (look === 'pub') {
       // публікація: фото й відео → повний текст → голосове та інші файли, одним цілим
       if (vis.length > 1) body.append(carouselEl(vis, e));
@@ -778,9 +778,7 @@ function mount(a) {
       if (txt) body.append(textBlock(txt));
       ms.forEach(m => body.append(mediaEl(m, e, false)));
     }
-    (e.links || []).forEach(l => {
-      if (/^https?:\/\//.test(l.url)) body.append(h('a', { class: 'clnk', href: l.url, target: '_blank', rel: 'noopener noreferrer', text: l.title || l.url }));
-    });
+    if (links) body.append(links);  // рядки посилань, як у розділі (2.24.0)
 
     // «чекає на ПК» — лише коли програма на ПК уже підключена. Хто поки працює тільки з телефона, у того запис просто лежить у Google Drive
     const sentLabel = cloud.state && cloud.state().pc ? 'надіслано, чекає на ПК' : '';
@@ -1032,20 +1030,31 @@ function mount(a) {
   const cal = h('div', { class: 'ccal' }), day = h('div', { class: 'cday' });
   a.archive.textContent = ''; a.archive.append(cal, day);
 
+  // дні із записами — папки зі знімком і числом записів (2.24.0, folders.js)
+  const folders = window.CSFolders.create({ cloud, isPoster, isVidPath, isCircleMedia, isDeletedLocal, posterBlob: u => posterBlob(u) });
+  let calSig = '', calGen = 0, dayGen = 0;
   async function drawCal(force) {
-    const r = await cloud.listMonth(V.y, V.m, { force });
-    const first = (new Date(V.y, V.m - 1, 1).getDay() + 6) % 7, n = new Date(V.y, V.m, 0).getDate(), cells = [];
+    const gen = ++calGen, y = V.y, m = V.m, r = await cloud.listMonth(y, m, { force });
+    if (gen !== calGen) return;  // поки чекали, перегорнули на інший місяць
+    const first = (new Date(y, m - 1, 1).getDay() + 6) % 7, n = new Date(y, m, 0).getDate(), cells = [], days = {}, sig = `${y}-${m}:` + JSON.stringify(r.days);
+    for (const d of Object.keys(r.days)) days[`${y}-${pad(m)}-${pad(d)}`] = r.days[d];
+    if (sig === calSig) {  // місяць той самий: змінився лише обраний день, папки не перемальовуємо
+      cal.querySelectorAll('.cd').forEach(b => b.classList.toggle('sel', b.dataset.d === sel)); folders.fill(cal, days); return;
+    }
+    calSig = sig;
     ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'].forEach(x => cells.push(h('span', { class: 'wd', text: x })));
     for (let i = 0; i < first; i++) cells.push(h('span'));
     for (let d = 1; d <= n; d++) {
-      const k = `${V.y}-${pad(V.m)}-${pad(d)}`;
-      cells.push(h('button', {
+      const k = `${y}-${pad(m)}-${pad(d)}`, b = h('button', {
         type: 'button',
-        class: 'cd' + (r.days[d] ? ' has' : '') + (k === sel ? ' sel' : '') + (k === today ? ' now' : ''),
-        'aria-label': `${d} ${MN[V.m - 1]}${r.days[d] ? ', записів: ' + r.days[d] : ''}`,
+        class: 'cd' + (k === sel ? ' sel' : '') + (k === today ? ' now' : ''),
+        'data-d': k,
+        'aria-label': `${d} ${MN[m - 1]}${r.days[d] ? ', записів: ' + r.days[d] : ''}`,
         text: String(d),
         onclick: () => { sel = k; focusId = null; drawCal(); drawDay(); }
-      }));
+      });
+      if (r.days[d]) folders.face(b, k, r.days[d]);
+      cells.push(b);
     }
     const go = dm => { V.m += dm; if (V.m < 1) { V.m = 12; V.y--; } if (V.m > 12) { V.m = 1; V.y++; } drawCal(); };
     cal.textContent = '';
@@ -1058,24 +1067,27 @@ function mount(a) {
       ),
       h('div', { class: 'cgrid' }, cells)
     );
+    folders.fill(cal, days);
   }
 
   async function drawDay(force) {
     freeUrls();
-    const d = await cloud.getDay(sel, { force }), dt = new Date(sel + 'T12:00');
+    const at = sel, gen = ++dayGen, d = await cloud.getDay(at, { force }), dt = new Date(at + 'T12:00');
+    if (gen !== dayGen) return;  // поки чекали, обрали інший день
     day.textContent = '';
     day.append(
       h('div', { class: 'dhead' },
         h('div', {}, h('b', { text: dt.toLocaleDateString('uk-UA', { weekday: 'long' }) }), h('div', { class: 'dsub', text: dt.toLocaleDateString('uk-UA', { day: 'numeric', month: 'long', year: 'numeric' }) })),
         // у майбутні дні записів не додаємо (2.6.0)
-        sel <= isoDay(new Date()) ? h('button', { class: 'chip', type: 'button', text: 'Додати в цей день', onclick: () => a.openComposer(sel) }) : null
+        at <= isoDay(new Date()) ? h('button', { class: 'chip', type: 'button', text: 'Додати в цей день', onclick: () => a.openComposer(at) }) : null
       )
     );
     const dayEntries = (d.entries || []).filter(e => !isDeletedLocal(e.id));
     if (d.stale) day.append(h('p', { class: 'cnote', text: 'Показано збережену копію, свіжих даних немає.' }));
     if (d.error && !dayEntries.length && !d.stale) day.append(h('p', { class: 'cnote', text: d.error.msg }));
     if (!dayEntries.length && !d.error) day.append(h('p', { class: 'empty', text: 'У цей день записів немає.' }));
-    dayEntries.forEach(e => day.append(entryEl(e, () => { tlDirty = true; drawDay(); })));
+    dayEntries.forEach(e => day.append(entryEl(e, () => { tlDirty = true; drawDay(); drawCal(); })));
+    if (!d.error) folders.seen(at, d.entries || []);
     const f = day.querySelector('.focus'); if (f && f.scrollIntoView) f.scrollIntoView({ block: 'center' });
   }
 
@@ -1152,35 +1164,13 @@ function mount(a) {
     const days = (ch.days || []).filter(d => d.entries && d.entries.length);
     return days.length ? fmtChPeriod(days[0].date, days[days.length - 1].date) : (ch.period || '');
   };
-  const chLinkifyHtml = escaped => escaped.replace(/(https?:\/\/[^\s<]+)/g, m => {
-    let u = m, tail = '';
-    while (u && '.,;:!?)»'.includes(u[u.length - 1])) { tail = u[u.length - 1] + tail; u = u.slice(0, -1); }
-    // у тексті адреса коротша: без https:// і без довгого хвоста, обривається на межі частин (2.22.0)
-    let t = u.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''); if (!t) return m;
-    if (t.length > 36 && !t.slice(0, 33).includes('&')) { const s = t.slice(0, 33), k = s.lastIndexOf('/'); t = k > t.indexOf('/') ? `${s.slice(0, k)}/…` : `${s.slice(0, 32)}…`; tail = tail.replace(/^\.+/, ''); }
-    return `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>${tail}`;
-  });
-  /* Посилання в розділі (2.22.0): рядок із назвою під текстом чи публікацією. Адресу, яка стоїть у тексті окремим рядком, з тексту прибираємо:
-     її показує цей рядок. links — посилання самої публікації: [{ url, title }]. Повертає { txt, rows } */
-  const LK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="', LK_LINK = `${LK}M10 13.500a4.200 4.200 0 0 0 6.100.300l3-3a4.200 4.200 0 0 0-6-6l-1.400 1.400M14 10.500a4.200 4.200 0 0 0-6.100-.300l-3 3a4.200 4.200 0 0 0 6 6l1.400-1.400"/></svg>`, LK_GO = `${LK}M7 17 17 7M8.500 7H17v8.500"/></svg>`;
-  const chLinks = (txt, links) => {
-    const list = [], seen = new Set();
-    const add = (url, title) => {  // false — це не адреса
-      let u; try { u = new URL(url); } catch (_) { return false; }
-      const key = u.href.replace(/\/$/, ''); if (seen.has(key)) return true; seen.add(key);
-      const host = ((/^https?:\/\/(?:[^/?#]*@)?([^/?#]+)/i.exec(url) || [])[1] || u.host).toLowerCase().replace(/^www\./, '');  // як записали: «приклад.укр», а не xn--…
-      let path = (u.pathname + u.search).replace(/\/$/, ''); try { path = decodeURI(path); } catch (_) {}
-      list.push([url, title || host, title ? host : path]);
-      return true;
-    };
-    (links || []).forEach(l => { if (/^https?:\/\//i.test(l.url || '')) add(l.url, String(l.title || '').trim()); });
-    const keep = String(txt || '').split('\n').filter(line => {
-      const good = (line.match(/https?:\/\/\S+/g) || []).map(u => add(u.replace(/[.,;:!?)»]+$/, '')));
-      return !(good.length && good.every(Boolean) && !line.replace(/https?:\/\/\S+/g, '').trim());
-    });
-    return { txt: list.length ? keep.join('\n').replace(/\n{3,}/g, '\n\n').trim() : String(txt || ''),
-      rows: list.length ? `<div class="lks">${list.map(([u, t, s]) => `<a class="lk" href="${escHtml(u)}" target="_blank" rel="noopener noreferrer"><em>${LK_LINK}</em><span><b>${escHtml(t)}</b>${s ? `<small>${escHtml(s)}</small>` : ''}</span>${LK_GO}</a>`).join('')}</div>` : '' };
-  };
+  // слова з живими адресами й рядки посилань із картинками — спільні з вікном програми на комп’ютері (links.js)
+  const LK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="', chLinkifyHtml = window.CSLinks.words, chLinks = window.CSLinks.split;
+  const chUrls = (ch, hidden) => (ch.days || []).flatMap(d => [...(hidden ? [] : [chLinks(String((ch.dayTexts || {})[d.date] || '').trim())]), ...(d.entries || []).filter(e => !!e.private === !!hidden).map(e => chLinks(textOf(e).trim(), e.links))]).flatMap(x => x.urls);
+  // для підпису сторінки за посиланням картинки сайтів не рахуємо: на іншому телефоні та сама картинка стиснеться трохи інакше
+  const chNoPics = s => s.replace(/(rel="noopener noreferrer"><img alt="" src=")data:[^"]+/g, '$1');
+  // посилання запису в стрічці: текст без адрес, які показують рядки, і самі рядки. grown — картка стала вищою
+  function linksOf(e, grown) { const { txt, rows } = chLinks(textOf(e).trim(), e.links); return { txt, el: rows ? window.CSLinks.box(rows, !!e.private, grown) : null }; }
   const chPlanRows = ars => {
     const rows = []; let i = 0, k = 0;
     const targets = [2.8, 3.4, 2.3];
@@ -1361,7 +1351,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '83';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '84';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
@@ -1409,6 +1399,7 @@ function mount(a) {
   const CH_END = `<footer><a class="gl up" href="#top">${LK}M12 20V4.500M5 11.500l7-7 7 7"/></svg>На початок</a><p>Створено в <a class="home" href="${CH_HOME}" target="_blank" rel="noopener">Rozdily</a></p></footer>`;
 
   async function chapterBodyHtml(ch, R) {
+    await window.CSLinks.ready(chUrls(ch), R.wait);  // картинки посилань: для файлу й сторінки за посиланням на нові трохи чекаємо (2.24.0)
     const st = chNormStyle(ch);
     const [fx, fy, fz] = chFocus(ch.coverFocus);
     const dayTitles = ch.dayTitles || {};
@@ -1660,7 +1651,7 @@ function mount(a) {
     };
 
     return {
-      skipped,
+      skipped, wait: 8000,
       bytes: () => totalBytes,
       tick: async () => { doneTasks++; await tick(); },
       async cover(c) {
@@ -1946,7 +1937,7 @@ function mount(a) {
     const items = [];
     const reg = (k, m) => ` data-g="${items.push({ k, m }) - 1}"`, fix = chFix;
     return {
-      items,
+      items, wait: 8000,
       tick() {},
       cover: c => ({ bg: '', a: reg('bg', c) }),
       image(m) {
@@ -2167,7 +2158,7 @@ function mount(a) {
     fresh.days.forEach(d => d.entries.forEach(e => e.media.forEach(m => { if (lost.delete(m.id)) way.push([e.date || d.date, m.id]); })));
     const missing = media.filter(x => !x.id).length + got.way.size, copies = [...got.ids.values()].map(x => x.id), copied = (cur && cur.docs) || [];
     const doc = { chapters_link: 1, title: pg.title, theme: pg.theme, body: pg.body, media };
-    const sig = linkSig(JSON.stringify(doc));
+    const sig = linkSig(JSON.stringify({ ...doc, body: chNoPics(doc.body) }));
     const same = () => ({ id: cur.id, code: cur.code, url: linkUrl(cur), card: cur.card, missing: cur.missing || 0, failed: 0, same: true });
     const sameDoc = !!(cur && cur.id && cur.sig === sig && (!cur.stale || (cur.redo === false && cur.missing === missing)) && !(cur.nodoc && cur.docv !== DOC_V) && !opt.force);  // файли ще в дорозі, а нового нічого немає: сторінку не переписуємо
     // картинка превʼю (2.11.0): нова потрібна, коли змінилося те, що на ній видно, або минулого разу вона не вдалася
@@ -2459,6 +2450,7 @@ function mount(a) {
       chViewLoader(win, doc, R.items);
       win.chapterHost = Object.assign({ big: chBig(win, R.items) }, o.host || {}); win.chapterDoc = docs.chapter(fr, R.items);
       win.chapterInit();
+      window.CSLinks.dress(doc, new Set(chUrls(ch, true)));
       fr.style.visibility = '';
       await first;
     }).catch(() => {
@@ -3197,7 +3189,7 @@ function mount(a) {
   if (window.CSWide) W = window.CSWide.mount({
     cloud, app: a.app, onTimeline: a.onTimeline, isoDay, pad, CH_MONTHS, CH_MONTHS_N, CH_WEEKDAYS, CH_THEMES, CH_V, chPlural, fmtSec, isDeletedLocal, markDeletedLocal, hasPc, pcDrive,
     docs, isPoster, posterBlob, isVidPath, isVisual, isCircleMedia, textOf, lookOf, sentText, mediaEl, voicePlayerEl, transitMedia, readTlSnap, saveTlSnap, startBlock,
-    chapterBodyHtml, chViewMedia, chViewLoader, chWhole, coverOf, coverBlob, chBig, chRange, chNormStyle, chFocus, chPcOnlyVideos, chOrigText, entryKey, mediaKey, draftOf, chFace, chBox, chOpen, heroFirst, makingOf, birth, shareSheet, askDeleteChapter, drawChapters, signedOut,
+    linksOf, chLinkifyHtml, escHtml, chUrls, chapterBodyHtml, chViewMedia, chViewLoader, chWhole, coverOf, coverBlob, chBig, chRange, chNormStyle, chFocus, chPcOnlyVideos, chOrigText, entryKey, mediaKey, draftOf, chFace, chBox, chOpen, heroFirst, makingOf, birth, shareSheet, askDeleteChapter, drawChapters, signedOut,
     newChapter: () => editOrCreateChapter(null),
     hush: () => pauseOtherVideos(null), playing: () => voices.size > 0 || [...document.querySelectorAll('video,audio')].some(v => !v.paused),
     live: () => live,
@@ -3210,6 +3202,8 @@ function mount(a) {
     // що зараз відкрито: «Хронологія» чи «День» і який день (кнопка «+» додає запис саме в нього, 2.6.0)
     current: () => { const w = big(); return w ? w.current() : { mode, day: sel }; },
     invalidate: () => { tlDirty = true; },
+    // вийшли з Google: знімків календаря в пам’яті не лишаємо (2.24.0)
+    forget: () => { window.CSLinks.forget(); folders.clear(); calSig = ''; calGen++; dayGen++; cal.textContent = ''; day.textContent = ''; },
     syncQuiet: () => { const w = big(); return w ? w.syncQuiet() : syncTimelineQuiet(false); },
     refresh: async () => {
       tlDirty = true;
@@ -3220,6 +3214,7 @@ function mount(a) {
       await drawChapters();
     },
     openDay: (d, id) => { const w = big(); return w ? w.openDay(d, id) : openDayMode(d, id); },
+    voice: m => voicePlayerEl(m, {}), hush: () => pauseOtherVideos(null),  // для нового запису (2.24.0)
     drawChapters,
     // «Як зібрати розділ» у Налаштуваннях (2.15.0)
     guide: async done => guide(await hasEntries(), '', done)

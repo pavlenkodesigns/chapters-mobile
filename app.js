@@ -1,6 +1,6 @@
 'use strict';
 /* Rozdily (мобільний; до 24.12.2026 — Chapters): повноцінний клієнт архіву + надійна черга відправки (Google Drive та Telegram). */
-const VERSION = '2.23.3';
+const VERSION = '2.24.0';
 const CFG = window.CHAPTERS_CONFIG || {};
 const GW = String(CFG.gateway || '').replace(/\/+$/, '');
 const TG_MAX_FILE = 50 * 1024 * 1024;
@@ -31,7 +31,11 @@ const DRIVE_MAX_FILE = (CLOUD && CLOUD.MAX_FILE) || 200e6;
 const dest = () => (CLOUD && ls.get('lf_dest', 'drive') === 'drive') ? 'drive' : 'telegram';
 
 let toastT;
-function toast(t) { const e = $('#toast'); e.textContent = t; e.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { e.hidden = true; }, 4000); }
+// act — { text, run }: дія просто в повідомленні, наприклад «Повернути» (2.24.0)
+function toast(t, act) {
+  const e = $('#toast'); e.textContent = t; e.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { e.hidden = true; }, act ? 7000 : 4000);
+  if (act) { const b = document.createElement('button'); b.type = 'button'; b.textContent = act.text; b.onclick = () => { e.hidden = true; act.run(); }; e.append(b); }
+}
 
 /* ---------- навігація (4 розділи) ---------- */
 // (2.17.0) широке вікно комп’ютера: wide.js показує архів, розділи й «Новий запис» по-своєму. null — звичайний вигляд
@@ -50,6 +54,7 @@ function showNav(name) {
   if ($('#page-title')) $('#page-title').textContent = TITLES[name] || 'Rozdily';
   if ($('#fab-add')) $('#fab-add').hidden = (name !== 'arch' && name !== 'chapters');
   if (w) w.nav(name); else window.scrollTo(0, 0);
+  window.CSFrost.show(name === 'arch');  // м’яке світло за плашками — лише в архіві (frost.js)
 }
 document.querySelectorAll('#bottom-nav button').forEach(b => { b.onclick = () => showNav(b.dataset.nav); });
 
@@ -297,6 +302,13 @@ function drawTray() {
       const x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.setAttribute('aria-label', 'Прибрати');
       x.onclick = () => { if (it.url) URL.revokeObjectURL(it.url); tray.splice(i, 1); drawTray(); };
       row.append(x); t.append(row);
+    } else if (voiceLen.has(it.file) && cloudViewRef) {
+      // голосове, записане тут: слухаємо його тим самим програвачем, що й у стрічці (2.24.0)
+      row.className = 'ti ti-voice' + (it.play ? '' : ' new');
+      if (!it.play) it.play = cloudViewRef.voice({ id: it.file.name, name: it.file.name, blob: it.file, duration: voiceLen.get(it.file), own: true });
+      const x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.setAttribute('aria-label', 'Прибрати голосове');
+      x.onclick = () => { drop(it); drawTray(); };
+      row.append(it.play, x); t.append(row);
     } else {
       row.className = 'ti' + (it.doc && it.poster ? ' ti-doc' : '') + (warn ? ' warn' : '');
       if (it.poster) { const im = document.createElement('img'); im.src = it.poster.url; im.alt = ''; if (it.doc) im.className = 'doc'; row.append(im); }
@@ -314,6 +326,8 @@ function drawTray() {
   updCompReady();
 }
 const isPdfFile = f => window.PdfDoc.is(f.name, f.type);
+const hushItem = it => { if (it.url) URL.revokeObjectURL(it.url); if (it.play) it.play._off(); };
+function drop(it) { const i = tray.indexOf(it); if (i < 0) return false; hushItem(it); tray.splice(i, 1); return true; }
 function addFiles(files, openAfter) {
   let firstErr = '';
   for (const f of files) {
@@ -382,7 +396,6 @@ function openComposer(mode, presetDate) {
   updType();
   updCompReady();
   $('#comp-title').textContent = 'Новий запис';
-  $('#voice-box').hidden = mode !== 'voice';
   if ($('#circle-box')) $('#circle-box').hidden = true;
   const sheet = $('#composer-sheet');
   const panel = PANEL;
@@ -405,11 +418,12 @@ function openComposer(mode, presetDate) {
       sheet.classList.add('is-open');
       if (tray.some(x => x.kind === 'image')) setComposerFull(true);
       if (w) $('#txt').focus({ preventScroll: true });
+      if (mode === 'voice') startRec();
     });
   });
 }
 function closeComposer() {
-  if (rec) { try { rec.mr.stop(); } catch (e) {} }
+  endRec();
   stopCircleRec(true);
   if ($('#attach-menu')) { $('#attach-menu').hidden = true; $('#battach').setAttribute('aria-expanded', 'false'); }
   const sheet = $('#composer-sheet');
@@ -591,15 +605,9 @@ if ($('#battach')) {
     }
   });
 }
-if ($('#bmic')) {
-  $('#bmic').onclick = () => {
-    $('#voice-box').hidden = false;
-    toggleRec();
-  };
-}
+if ($('#bmic')) $('#bmic').onclick = () => startRec();
 if ($('#bcircle')) {
   $('#bcircle').onclick = () => {
-    $('#voice-box').hidden = true;
     $('#circle-box').hidden = false;
     const panel = PANEL;
     if (panel) panel.classList.add('is-recording-circle');
@@ -674,8 +682,14 @@ async function createVoiceChain(rawStream) {
     comp.connect(gain);
     gain.connect(dest);
 
+    // гучність для рисок під час запису (2.24.0): тихіше за −52 дБ — тиша, −14 дБ — голос на повну
+    const an = ctx.createAnalyser(); an.fftSize = 1024; gain.connect(an);
+    const wave = new Uint8Array(an.fftSize);
+    const level = () => { an.getByteTimeDomainData(wave); let s = 0; for (const x of wave) s += (x - 128) * (x - 128); const db = 20 * Math.log10(Math.sqrt(s / wave.length) / 128 + 1e-5); return Math.max(0, Math.min(1, (db + 52) / 38)); };
+
     return {
       stream: dest.stream,
+      level,
       close: () => {
         try { src.disconnect(); } catch (e) {}
         try { if (ctx.state !== 'closed') Promise.resolve(ctx.close()).catch(() => {}); } catch (e) {}
@@ -687,10 +701,10 @@ async function createVoiceChain(rawStream) {
   }
 }
 
-/* ---------- голос з прослуховуванням перед збереженням ---------- */
-let rec = null, voicePreviewUrl = '', voiceFile = null;
+/* ---------- голос: запис іде просто в рядку кнопок, готове голосове стає в запис і його можна послухати (2.24.0; вигляд — voice-rec.js) ---------- */
+let rec = null;  // { mr, ms, t0, drop, ui }: ms — скільки вже записано до паузи, t0 — коли продовжили (0 — пауза або мікрофон ще не дали)
 const voiceLen = new WeakMap();  // файл голосового → скільки секунд: біля хвильки це видно ще до першого прослуховування (2.18.0)
-// «Перезаписати» і «Скасувати»: попереднє голосове чи кружечок виймаємо з нового запису (за самим файлом: номери в списку змінюються)
+// «Перезаписати» і «Скасувати»: попередній кружечок виймаємо з нового запису (за самим файлом: номери в списку змінюються)
 function takeOut(file) {
   const i = file ? tray.findIndex(x => x.file === file) : -1; if (i < 0) return false;
   if (tray[i].url) URL.revokeObjectURL(tray[i].url);
@@ -698,15 +712,35 @@ function takeOut(file) {
 }
 // «Зберегти», а запис голосу чи кружечка ще йде: зупиняємо його й чекаємо, поки файл стане в новий запис
 async function finishRec() {
-  const r = rec || crec; if (!r || r.mr.state === 'inactive') return;
+  const r = rec || crec; if (!r || !r.mr || r.mr.state === 'inactive') { endRec(); return; }
   await new Promise(done => { r.mr.addEventListener('stop', () => setTimeout(done, 0), { once: true }); setTimeout(done, 3000); try { r.mr.stop(); } catch (e) { done(); } });
 }
-async function toggleRec() {
-  if (rec) { rec.mr.stop(); return; }
-  if (!navigator.mediaDevices || !window.MediaRecorder) { toast('Запис голосу тут недоступний.'); return; }
+const recLen = r => (r.ms + (r.t0 ? Date.now() - r.t0 : 0)) / 1000;
+// «Готово» і «прибрати» (drop). Мікрофон ще не дали — записувати нічого, просто згортаємо
+function endRec(dropIt) {
+  const r = rec; if (!r) return;
+  if (dropIt || !r.mr) r.drop = true;
+  if (r.mr && r.mr.state !== 'inactive') { try { r.mr.stop(); } catch (e) {} } else if (!r.mr) rec = null;
+  r.ui.close();
+}
+function pauseRec() {
+  const r = rec, mr = r && r.mr; if (!mr || !mr.pause) return;
   try {
-    const s = await navigator.mediaDevices.getUserMedia({ audio: VOICE_AUDIO_OPTS });
-    const chain = await createVoiceChain(s);
+    if (mr.state === 'recording') { mr.pause(); r.ms += Date.now() - r.t0; r.t0 = 0; r.ui.state('rest'); }
+    else if (mr.state === 'paused') { mr.resume(); r.t0 = Date.now(); r.ui.state('on'); }
+  } catch (e) {}
+}
+async function startRec() {
+  if (rec || crec || PANEL.classList.contains('is-voice')) return;
+  if (!navigator.mediaDevices || !window.MediaRecorder) { toast('Запис голосу тут недоступний.'); return; }
+  const r = rec = { mr: null, ms: 0, t0: 0, drop: false, ui: null, level: () => 0 }; let s = null, chain = null;
+  PANEL.classList.add('is-voice'); keepLit(); if (cloudViewRef) cloudViewRef.hush();
+  r.ui = window.CSVoice.open({ mic: $('#bmic'), foot: PANEL.querySelector('.comp-footer'), level: () => r.level(), len: () => recLen(r), onNo: () => endRec(true), onOk: () => endRec(), onPill: pauseRec,
+    onShut: () => { PANEL.classList.remove('is-voice'); if (wide()) wide().refit(); } });
+  try {
+    s = await navigator.mediaDevices.getUserMedia({ audio: VOICE_AUDIO_OPTS });
+    if (r.drop) { s.getTracks().forEach(x => x.stop()); return; }  // прибрали, поки телефон питав про мікрофон
+    chain = await createVoiceChain(s); r.level = chain.level || (() => null);
     const mt = MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : (MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '');
     const opts = Object.assign({ audioBitsPerSecond: 128000 }, mt ? { mimeType: mt } : {});
     let mr;
@@ -715,24 +749,25 @@ async function toggleRec() {
     const chunks = [];
     mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
     mr.onstop = () => {
-      const sec = (Date.now() - rec.t0) / 1000; clearInterval(rec.t); chain.close(); s.getTracks().forEach(x => x.stop());
+      const sec = recLen(r); chain.close(); s.getTracks().forEach(x => x.stop());
       const type = mr.mimeType || mt || 'audio/mp4', ext = type.includes('webm') ? 'webm' : 'm4a';
-      rec = null; $('#brec').classList.remove('on'); if ($('#bmic')) $('#bmic').classList.remove('on'); $('#rlab').textContent = 'Перезаписати голос';
-      if (chunks.length) {
-        const f = new File(chunks, `voice_${hms(new Date())}.${ext}`, { type }); voiceLen.set(f, sec);
-        if (voicePreviewUrl) URL.revokeObjectURL(voicePreviewUrl);
-        voicePreviewUrl = URL.createObjectURL(f);
-        const vp = $('#vprev'); vp.src = voicePreviewUrl; vp.hidden = false;
-        takeOut(voiceFile); voiceFile = f;
-        addFiles([f], false);
-      }
+      if (rec === r) rec = null; r.ui.close(); if (!bigSend()) dim();
+      if (!chunks.length) return;
+      const f = new File(chunks, `voice_${hms(new Date())}.${ext}`, { type }); voiceLen.set(f, sec);
+      if (!r.drop) addFiles([f], false);
+      // довге голосове одним дотиком не губимо: кілька секунд його ще можна повернути
+      else if (sec >= 5) toast('Голосове прибрано.', { text: 'Повернути', run: () => { if ($('#composer-sheet').hidden && !wide()) openComposer('note'); addFiles([f], false); } });
     };
-    mr.start();
-    rec = { mr, t0: Date.now(), t: setInterval(() => { const x = Math.floor((Date.now() - rec.t0) / 1000); $('#rlab').textContent = `Зупинити ${Math.floor(x / 60)}:${pad(x % 60)}`; }, 500) };
-    $('#brec').classList.add('on'); if ($('#bmic')) $('#bmic').classList.add('on'); $('#rlab').textContent = 'Зупинити 0:00';
-  } catch (e) { toast('Немає доступу до мікрофона. Дозволь його в налаштуваннях ' + (wide() ? 'браузера.' : 'телефона.')); }
+    // телефон сам забрав мікрофон (подзвонили, від’єднали навушники): записане лишається
+    s.getAudioTracks().forEach(x => x.addEventListener('ended', () => { if (rec === r) endRec(); }));
+    if (r.drop) { chain.close(); s.getTracks().forEach(x => x.stop()); return; }
+    mr.start(); r.mr = mr; r.t0 = Date.now(); r.ui.state('on');
+  } catch (e) {
+    if (chain) chain.close(); if (s) s.getTracks().forEach(x => x.stop());
+    if (rec === r) rec = null; r.ui.close(); if (!bigSend()) dim();
+    if (!r.drop) toast('Немає доступу до мікрофона. Дозволь його в налаштуваннях ' + (wide() ? 'браузера.' : 'телефона.'));
+  }
 }
-$('#brec').onclick = toggleRec;
 
 /* ---------- запис відео-кружечка ---------- */
 const CIRCLE_MAX_SEC = 60;
@@ -790,6 +825,7 @@ async function toggleCircleRec() {
     if (!tray.some(x => x.kind === 'image')) setComposerFull(false);
     return;
   }
+  keepLit();
   try {
     if (circlePreviewUrl) { URL.revokeObjectURL(circlePreviewUrl); circlePreviewUrl = ''; }
     const s = await navigator.mediaDevices.getUserMedia({
@@ -958,12 +994,13 @@ $('#lightbox').onclick = e => { if (e.target.id === 'lightbox') closeLightbox();
 /* ---------- екран не гасне, поки великі файли йдуть у Google Drive (2.19.0) ----------
    iPhone гасить екран за пів хвилини без дотиків, а тоді відправка стає на паузу й робота над легкою копією відео обривається.
    Уперше Safari дозволяє тримати екран лише у відповідь на дотик, тому просимо одразу в saveDrive(), до будь-якого await; далі
-   дозволяє й без дотику. Відпускаємо за хвилину після того, як надсилати вже нічого */
+   дозволяє й без дотику. Відпускаємо за хвилину після того, як надсилати вже нічого.
+   (2.24.0) Так само й під час запису голосу та кружечка: згаслий екран обривав би запис */
 const BIG_SEND = 4e6, lit = { lock: null, timer: 0, at: 0 };  // те саме число, що й для рядка з відсотками (auth.js)
 const bigSend = () => { const q = CLOUD && CLOUD.state().sending; return !!q && q.total > BIG_SEND; };
 function dim() { clearTimeout(lit.timer); lit.timer = 0; const l = lit.lock; lit.lock = null; if (l) l.release().catch(() => {}); }
 async function keepLit() {
-  clearTimeout(lit.timer); lit.timer = setTimeout(() => { if (bigSend()) keepLit(); else dim(); }, 60000);
+  clearTimeout(lit.timer); lit.timer = setTimeout(() => { if (bigSend() || rec || crec) keepLit(); else dim(); }, 60000);
   if (lit.lock || document.hidden || !navigator.wakeLock || Date.now() - lit.at < 3000) return;
   lit.at = Date.now();
   try {
@@ -1014,12 +1051,9 @@ async function save() {
   finally { $('#send').disabled = false; }
 }
 function resetComposerState(files) {
-  files.forEach(it => it.url && URL.revokeObjectURL(it.url));
+  files.forEach(hushItem);
   ptype = 'note'; tray = []; drawTray();
   $('#txt').value = ''; $('#day').value = isoDay(new Date()); updDayLabel(); updCompReady();
-  if (voicePreviewUrl) { URL.revokeObjectURL(voicePreviewUrl); voicePreviewUrl = ''; }
-  $('#vprev').hidden = true; $('#vprev').removeAttribute('src');
-  $('#rlab').textContent = 'Почати запис';
   closeComposer();
   if (wide()) wide().composed();
 }
@@ -1326,7 +1360,7 @@ function drawTip(any) {
   box.hidden = !show;
   if (!show || box.firstChild) return;
   box.append(
-    el('img', { src: 'icons/icon-192.png?v=83', width: '46', height: '46', alt: '' }),
+    el('img', { src: 'icons/icon-192.png?v=84', width: '46', height: '46', alt: '' }),
     el('div', {}, el('b', { text: 'Rozdily завжди під рукою' }), el('p', { text: 'Додай значок на початковий екран, щоб відкривати одним дотиком.' }),
       el('button', { class: 'chip', type: 'button', text: 'Показати як', onclick: addIcon })),
     el('button', { class: 'tip-x', type: 'button', 'aria-label': 'Закрити підказку', text: '✕', onclick: () => { ls.set('lf_tip_icon', 1); drawTip(tipFor); } }));
@@ -1362,7 +1396,7 @@ function initCloud() {
     onTimeline: any => { drawTip(any); if (OPEN) OPEN.ready(); },
     // те, що потрібно широкому вигляду (wide.js)
     app: { showNav, openComposer, closeComposer, addFiles, toast, save, tab: () => currentNav, tray: () => tray, setDay: d => { $('#day').value = d; updDayLabel(); }, refresh: () => { updType(); updCompReady(); },
-      stopRec: () => { if (rec) try { rec.mr.stop(); } catch (e) {} if (crec) stopCircleRec(true); } }
+      stopRec: () => { endRec(); if (crec) stopCircleRec(true); } }
   });
   let prev = '', prevAsks = false, prevPending = -1, prevRrev = -1, tidyKey = '';
   // (2.18.0) програми на ПК немає, записи по днях розкладає сам застосунок: у Налаштуваннях видно, чи все вже на місці
@@ -1388,7 +1422,7 @@ function initCloud() {
     if (out && !hello && prev !== s.status) cloudViewRef.drawChapters().catch(() => {});
     if (out) drawTip(false);
     if (OPEN && s.status === 'signed_out' && prev !== 'signed_out' && !CLOUD.hasSession()) OPEN.forget();  // вийшли з Google: своїх фото для анімації в телефоні не лишаємо
-    if (window.CSWide && s.status === 'signed_out' && prev && prev !== 'signed_out') CSWide.forget();  // і зі знімків календаря та «Хронології» в пам’яті браузера
+    if (s.status === 'signed_out' && prev && prev !== 'signed_out') { if (window.CSWide) CSWide.forget(); if (window.CSFrost) CSFrost.forget(); cloudViewRef.forget(); }  // і зі знімків календаря та «Хронології» в пам’яті браузера
     $('#gate').hidden = !out;
     $('#cbar').hidden = out;
     $('#arch-modes').hidden = out;

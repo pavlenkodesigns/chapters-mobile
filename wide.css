@@ -30,6 +30,9 @@ main{max-width:none;margin:0 0 0 var(--w-side);padding:40px var(--w-pad) 120px;t
 #w-feed{--w-n:min(1280px,100% - var(--w-date) - var(--w-l) - var(--w-gut));width:calc(var(--w-n) + var(--w-date));margin-left:max((100% - var(--w-n))/2 - var(--w-date),var(--w-l))}
 #w-one{--w-n:min(1404px,100% - var(--w-l) - var(--w-gut));width:var(--w-n);margin-left:max((100% - var(--w-n))/2,var(--w-l))}
 #w-rule{display:block;height:0}
+/* світло за записами (frost.js): на великому екрані воно до країв гасне */
+#amb::after{background:radial-gradient(75% 80% at 58% 42%,transparent 30%,rgba(11,11,13,.62)),var(--grain);opacity:1}
+#amb canvas{filter:blur(14px)}
 #banner{display:none}
 .w-folded #banner:not([hidden]){display:block;position:fixed;z-index:12;left:50%;bottom:24px;transform:translateX(-50%);max-width:560px;margin:0;box-shadow:var(--shadow)}
 #w-side *,#w-side *::before,#w-arch *,#w-chapters *,#w-search *,.w-win *,#w-read *,#w-wiz *,#w-viewer *,#w-drop *{min-width:0}
@@ -91,16 +94,22 @@ button#w-unfold{position:fixed;left:18px;top:20px;z-index:9;display:none}.w-fold
 #w-side .w-c:disabled{color:#46464b;cursor:default;background:none}
 .w-c i{position:absolute;left:0;right:0;top:50%;aspect-ratio:1;transform:translateY(-50%);background-size:cover;background-position:center;filter:brightness(.74);transition:filter .15s}
 #w-side button.w-c.has{color:#fff;font-weight:650;text-shadow:0 0 2px rgba(0,0,0,.55),0 1px 6px rgba(0,0,0,.8)}.w-c.has:hover i{filter:brightness(1.05)}.w-c span{position:relative}
-.w-c.note::after{content:"";position:absolute;bottom:4px;width:4px;height:4px;border-radius:50%;background:var(--t2)}
-.w-c.has.note::after{display:none}
-.w-c.cur{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--t)}.w-c.cur i{filter:brightness(.92)}
+/* день із записами — папка, як у календарі на телефоні (folders.js, styles.css: .fd-in; 2.24.0) */
+#w-side .w-c.fd{background:#000;color:var(--t);box-shadow:0 0 0 1px #000}
+.w-c.fd .fd-in{inset:0 0 40%;aspect-ratio:auto;transform:none;filter:none}
+.w-c.fd svg{position:absolute;inset:0 -.5px;width:calc(100% + 1px);height:100%;fill:#29292d;transition:fill .15s}#w-side .w-c.fd:hover svg{fill:#3a3a40}
+.w-c.fd b{position:absolute;left:4.5px;top:36%;font-size:11.5px;font-weight:650;line-height:1.25}
+.w-grid .w-c.fd small{position:absolute;right:4.5px;bottom:2px;font-size:9px;font-weight:600;line-height:1.2;color:#a9a9b0}
+#w-side .w-c.fd.today{box-shadow:0 0 0 1.5px rgba(255,255,255,.42)}
+#w-side .w-c.fd.cur,#w-side .w-c.fd.cur:hover{color:var(--accent-ink)}#w-side .w-c.fd.cur svg{fill:var(--accent)}.w-grid .w-c.fd.cur small{color:rgba(11,11,13,.56)}
+.w-c.cur:not(.fd){box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--t)}.w-c.cur i{filter:brightness(.92)}
 .w-c.today:not(.has):not(.cur){box-shadow:inset 0 0 0 1.5px var(--line2)}#w-side .w-c.today:not(.has):not(.cur){color:var(--t)}
 .w-mons .w-c i{filter:brightness(.62)}#w-side .w-mons .w-c:not(.some):not(:disabled){color:var(--t3)}#w-side .w-mons .some{color:var(--t)}
 
 /* ---- архів: «Хронологія» й «День» ---- */
 #w-modes{position:sticky;top:0;z-index:7;display:flex;justify-content:center;padding:20px 0 28px;pointer-events:none;transition:transform .28s cubic-bezier(.2,.7,.2,1),opacity .2s}
 #w-modes.away:not(:focus-within){transform:translateY(-64px);opacity:0}
-#w-modes .w-seg{pointer-events:auto;background:rgba(22,22,24,.8);backdrop-filter:blur(20px)}
+#w-modes .w-seg{pointer-events:auto;background:rgba(34,34,38,.55);backdrop-filter:blur(20px) saturate(1.5)}
 #w-arch #w-modes button{padding:0 18px}
 #w-feed{overflow-anchor:none;min-height:60vh}
 /* без жодного дня поле для дати не потрібне: запрошення почати стоїть рівно посередині */
@@ -128,7 +137,7 @@ button#w-unfold{position:fixed;left:18px;top:20px;z-index:9;display:none}.w-fold
 #w-arch .w-day:hover .w-date .new,#w-arch .w-date .new:focus-visible{opacity:1}
 @media(min-width:1700px){.w-date b{font-size:84px;margin-bottom:19px}.w-date span{font-size:17px}.w-date small{font-size:14px}.w-day{padding-bottom:88px}.w-mon{font-size:58px}}
 @media(max-width:1360px){.w-date b{font-size:54px}}
-.w-none{padding:18vh 20px;text-align:center;color:var(--t2)}
+.w-none{padding:18vh 20px;text-align:center;color:var(--t2)}.w-none .spinner{display:inline-block;margin-right:9px;vertical-align:-6px}
 .w-none .w-white{margin-top:18px}
 .w-late{padding:4px 0;text-align:center;color:var(--t2);font-size:15px}
 #w-arch .w-late button{margin-left:10px;color:var(--t);text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--t3)}
@@ -147,27 +156,30 @@ button#w-unfold{position:fixed;left:18px;top:20px;z-index:9;display:none}.w-fold
 .w-shot>img{position:relative;width:100%;height:100%;object-fit:cover;display:block;opacity:1;transition:opacity .2s}
 .w-shot>img:not([src]){opacity:0}
 .w-shot.w-raw,#w-arch button.w-shot.w-raw{display:flex;align-items:center;justify-content:center;aspect-ratio:auto;min-height:84px;padding:18px;color:var(--t2);font-size:14px;line-height:1.45;overflow-wrap:anywhere;cursor:pointer}
+/* матове скло (2.24.0): кожен запис на плашці, знімок лежить усередині неї. Саме скло й світло за ним — у styles.css і frost.js */
+.w-ph,.w-vd,.w-pub,.w-ring,.w-note,.w-voice{background:var(--s1);box-shadow:var(--plate-edge);border-radius:20px}
+.w-ph,.w-vd,.w-pub{padding:8px}.w-ring{padding:14px}
+#w-arch :is(.w-ph,.w-vd,.w-pub)>:is(.w-shot,.w-reel){border-radius:13px}#w-arch .w-e .w-shot{background:var(--s2)}
 /* замітка: підпис дрібний, неяскравий, до трьох рядків; натиск показує весь */
-#w-arch .w-cap{margin:8px 2px 0}
+#w-arch .w-cap{margin:10px 8px 6px}
 .w-cap{color:var(--t2);font-size:13.5px;line-height:1.45;white-space:pre-wrap;overflow-wrap:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .w-cap.open{display:block}
-.w-vd,.w-pub,.w-note,.w-voice{background:var(--s1)}
-#w-arch .w-vd>.w-cap{margin:8px 12px 11px}
 /* публікація й нотатка: повний текст; довгий згортається */
 .w-word{font-size:15px;line-height:1.58;white-space:pre-wrap;overflow-wrap:break-word}
 .w-word a,.w-cap a{color:inherit;text-decoration:underline;text-decoration-color:var(--t3);text-underline-offset:3px;overflow-wrap:anywhere}.w-word a:hover,.w-cap a:hover{text-decoration-color:currentColor}
 .w-clip{max-height:216px;overflow:hidden;cursor:pointer;-webkit-mask-image:linear-gradient(#000 52%,rgba(0,0,0,.35) 82%,transparent);mask-image:linear-gradient(#000 52%,rgba(0,0,0,.35) 82%,transparent)}
 .w-clip.open{max-height:none;overflow:visible;cursor:auto;-webkit-mask-image:none;mask-image:none}
 #w-arch .w-rest{display:block;padding:6px 0 2px;font-size:13px;color:var(--t);opacity:.8}#w-arch .w-rest:hover{opacity:1}
-.w-pub{padding-bottom:14px}.w-pub.w-po{padding-bottom:0}
-#w-arch .w-pub>.w-word,.w-pub>.w-pill,.w-pub>.w-links{margin:13px 16px 0}#w-arch .w-pub>.w-rest{margin:0 16px}
-#w-arch .w-pub>.w-shot{border-radius:14px 14px 0 0;max-width:none!important}#w-arch .w-po>.w-shot{border-radius:14px}
-.w-note{padding:16px 18px}.w-note>.w-word:first-child{padding-right:20px}.w-note>:is(.w-pill,.w-links,.w-round):not(:first-child){margin-top:12px}#w-arch .w-note>.w-cap{margin:0}
-.w-links{display:grid;gap:8px}.w-ph>.w-links,.w-ring>.w-links,.w-voice>.w-links{margin-top:10px}.w-vd>.w-links{margin:0 12px 12px}
-.w-links a{display:block;padding:8px 10px;border-radius:10px;background:var(--s2);color:var(--t);text-decoration:none;transition:background .15s}.w-links a:hover{background:var(--s3)}
-.w-links b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:14px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}.w-links span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--t2)}
+.w-pub{padding-bottom:14px}.w-pub.w-po{padding-bottom:8px}
+#w-arch .w-pub>.w-word,.w-pub>.w-pill{margin:12px 9px 0}.w-pub>.lks{margin:13px 2px 0}.w-pub>.lks:last-child{margin-bottom:-4px}#w-arch .w-pub>.w-rest{margin:0 9px}
+#w-arch .w-pub>.w-shot{max-width:none!important}
+.w-note{padding:16px 18px}.w-note>.w-word:first-child{padding-right:20px}.w-note>:is(.w-pill,.lks,.w-round):not(:first-child){margin-top:12px}#w-arch .w-note>.w-cap{margin:0}
+/* посилання: рядок із картинкою, як на телефоні (styles.css, .lk), трохи менший */
+.w-e .lk{grid-template-columns:64px minmax(0,1fr) 13px;gap:12px;padding:8px 14px 8px 8px;border-radius:18px;transition:background .15s}.w-e .lk:hover{background:var(--s3)}.w-e .lk:active{opacity:1}
+.w-e .lk img,.w-e .lk em{width:64px;height:64px;border-radius:11px}.w-e .lk b{font-size:14.5px}.w-e .lk small{margin-top:2px;font-size:12.5px}.w-e .lk>svg{width:13px;height:13px}
+.w-ph>.lks,.w-vd>.lks,.w-ring>.lks,.w-voice>.lks{margin-top:9px}#w-arch .lk-more{padding:5px 10px;font-size:13px;color:var(--t2)}#w-arch .lk-more:hover{color:var(--t)}
 /* кілька фото й відео: гортаються вбік, форма — як у першого. Навколо знімка іншої форми — він сам, розмитий: суцільних смуг немає */
-.w-reel{position:relative;border-radius:14px 14px 0 0;overflow:hidden;background:var(--s2)}
+.w-reel{position:relative;overflow:hidden;background:var(--s2)}
 .w-tr{display:flex;gap:2px;overflow-x:auto;overflow-y:hidden;aspect-ratio:var(--ar);scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior-x:contain}
 #w-arch .w-tr>.w-shot{flex:0 0 100%;height:100%;aspect-ratio:auto;border-radius:0;scroll-snap-align:start;scroll-snap-stop:always}
 .w-fit>img{object-fit:contain}
@@ -204,7 +216,7 @@ button#w-unfold{position:fixed;left:18px;top:20px;z-index:9;display:none}.w-fold
 .w-file{display:flex;align-items:center;gap:12px;padding-right:26px;font-size:14px}.w-file>.w-i{color:var(--t2)}.w-file p{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#w-arch .w-file .w-ico{width:32px;height:32px;background:var(--s2)}
 .w-pub>.w-file{padding-right:0}
 /* документ PDF (2.23.0, docs.js): у своїй картці — лише обкладинка й назва, у публікації — окрема картка під текстом */
-#w-arch .w-voice>.dc{padding:0;background:none}#w-arch .w-pub>.dc{width:auto;margin:13px 12px 0;padding:10px 12px 10px 10px;border-radius:13px;background:var(--s2)}#w-arch .w-pub>.dc.dc-w{padding:9px 9px 12px}
+#w-arch .w-voice>.dc{padding:0;background:none}#w-arch .w-pub>.dc{width:calc(100% - 4px);margin:13px 2px 0;padding:10px 12px 10px 10px;border-radius:18px;background:var(--s2)}#w-arch .w-pub>.dc.dc-w{padding:9px 9px 12px}
 #w-arch .dc b{font-size:14.5px}#w-arch .dc small{font-size:12.5px}#w-arch .w-voice:hover>.dc-f>svg{opacity:0}
 /* кружечок на всю ширину картки */
 .w-round{position:relative}.w-pub>.w-round{margin:13px 16px 0}
@@ -360,15 +372,18 @@ body.sheet-open{overflow:visible}
 .comp-panel .ti.ti-doc{flex-direction:row;align-items:center;justify-content:flex-start;gap:12px;width:240px;padding:10px 38px 10px 12px}
 .comp-panel .ti.ti-doc img{position:static;flex:none;width:auto;height:auto;max-width:88px;max-height:90px;border-radius:6px;opacity:1}
 .comp-panel .ti.ti-doc span{flex:1;width:auto;min-width:0;overflow-wrap:anywhere}
-.comp-panel .ti button,.comp-panel .ti.ti-photo button{position:absolute;z-index:1;right:6px;top:6px;display:flex;align-items:center;justify-content:center;width:28px;height:28px;border:0;border-radius:50%;background:rgba(11,11,13,.7);backdrop-filter:none;color:#fff;font-size:13px}
+.comp-panel .ti>button,.comp-panel .ti.ti-photo>button{position:absolute;z-index:1;right:6px;top:6px;display:flex;align-items:center;justify-content:center;width:28px;height:28px;border:0;border-radius:50%;background:rgba(11,11,13,.7);backdrop-filter:none;color:#fff;font-size:13px}
 .comp-panel .ti.ti-photo .ti-photo-warn{left:6px;right:6px;bottom:6px;padding:4px 8px;font-size:11px;line-height:1.3}
 .comp-footer{padding:0}
-.comp-panel .comp-toolbar{gap:8px;margin-top:14px}.comp-tools-left{flex:1;gap:8px}
+.comp-panel .comp-toolbar,.comp-footer.vr-on .comp-toolbar{align-items:center;gap:8px;height:auto;margin-top:14px}.comp-tools-left{flex:1;gap:8px}
 .comp-panel .icon-btn{width:44px;height:44px;border:0;background:var(--s2);color:var(--t)}.comp-panel .icon-btn:hover{background:var(--s3)}.comp-panel .icon-btn.on{background:var(--bad);color:#fff}
 .w-hint{flex:1;padding-left:8px;font-size:13px;color:var(--t2)}
 .comp-panel .comp-send{width:auto;height:44px;padding:0 20px;border:0;border-radius:14px;background:var(--s3);color:var(--t3);font-size:15px;font-weight:600;transition:background .15s}.comp-panel .comp-send.is-ready{background:var(--t);color:var(--bg)}.comp-panel .comp-send.is-ready:hover{background:#fff}.comp-send svg{display:none}
-.voice-box{flex-direction:row;align-items:center;background:var(--s2)}.voice-box audio{flex:1;height:40px}
-.voice-box .rec-btn,.circle-rec-actions .rec-btn{background:var(--s3)}
+/* запис голосу: той самий овал, менший, ліворуч у рядку кнопок, час праворуч від нього; готове голосове в новому записі */
+.vr{flex-direction:row;align-items:center;gap:16px}.vr-time{order:1;font-size:14px}.vr button{width:44px;height:44px}.vr .vr-pill{width:84px}.vr .vr-b:hover{background:var(--s2)}
+.comp-panel .ti.ti-voice{flex-direction:row;align-items:center;align-self:flex-end;gap:10px;width:340px;height:64px;padding:0 44px 0 14px;border-radius:16px}.comp-panel .ti.ti-voice>button{top:18px;right:10px;background:none;color:var(--t2)}.comp-panel .ti.ti-voice>button:hover{background:var(--s3);color:var(--t)}
+.ti-voice .vp-spd{background:var(--s3);border:0}
+.circle-rec-actions .rec-btn{background:var(--s3)}
 .comp-panel.is-recording-circle #circle-box{margin:14px 0 0}
 /* поле на сторінці: спершу одним рядком, розкривається, коли пишеш */
 #w-here .comp-panel{display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;width:100%;max-height:none;overflow:visible;padding:9px 10px 9px 22px;border-radius:22px;box-shadow:inset 0 0 0 1px var(--line)}

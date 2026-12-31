@@ -101,6 +101,42 @@ $$('.pdf').forEach(c=>c.onclick=e=>{
 // у розділах, складених раніше, пропорції окремого фото записані лише в самому розмірі кадру
 $$('.zam img,.pone img,.vid img').forEach(m=>{if(m.style.getPropertyValue('--ar'))return;const a=/([\d.]+)\s*\/\s*([\d.]+)/.exec(m.style.aspectRatio||''),set=(w,h)=>{if(w>0&&h>0)m.style.setProperty('--ar',(w/h).toFixed(4))};if(a)set(+a[1],+a[2]);else if(m.naturalWidth)set(m.naturalWidth,m.naturalHeight);else m.addEventListener('load',()=>set(m.naturalWidth,m.naturalHeight),{once:true})});
 
+/* ---------- матове скло (2.24.0) ----------
+   Фото, що йдуть рядами підряд, лежать на одній плашці. За плашками — м’яке світло: дуже розмите фото, найближче до середини екрана. Малюємо його самі, на
+   крихітному малюнку (як frost.js у «Хронології»), і воно лише лежить нерухомо за сторінкою. Яскравість завжди однакова, тож текст читається й над снігом */
+$$('.day').forEach(d=>{let b=null;[...d.children].forEach(n=>{if(!n.matches('.gr')){b=null;return}if(!b){b=make('div','rows');n.before(b)}b.append(n)})});
+const amb=make('div','amb'),veil=make('i','veil');let lamps=[],lampOn=0,glowKey='',glowT=0,glowFree=0,flat=null;
+const isLight=()=>{const m=/rgba?\((\d+)/.exec(getComputedStyle(amb).backgroundColor);return !!m&&+m[1]>128},cv=(w,h)=>{const c=make('canvas');c.width=w;c.height=h;return c};
+function drawGlow(im){
+ const f=innerWidth>innerHeight,W=f?32:18,H=f?18:32,white=isLight(),aim=f?46:54;
+ if(f!==flat){flat=f;amb.replaceChildren(...lamps=[cv(W*9,H*9),cv(W*9,H*9)])}
+ let c=cv(W,H);const x=c.getContext('2d',{willReadFrequently:true});
+ if(im){const w=im.naturalWidth,h=im.naturalHeight,k=Math.max(W/w,H/h);x.imageSmoothingQuality='high';x.drawImage(im,(W-w*k)/2,(H-h*k)/2,w*k,h*k)}
+ else{x.fillStyle='#1c1d21';x.fillRect(0,0,W,H);[[W*.22,H*.1,W*.72,'#4d505a'],[W*.83,H*.69,W*.78,'#363942']].forEach(([a,b,r,s])=>{const g=x.createRadialGradient(a,b,0,a,b,r);g.addColorStop(0,s);g.addColorStop(1,'#1c1d2100');x.fillStyle=g;x.fillRect(0,0,W,H)})}
+ const d=x.getImageData(0,0,W,H),p=d.data,q=new Float32Array(p.length),lum=i=>p[i]*.3+p[i+1]*.59+p[i+2]*.11;let sum=0;for(let i=0;i<p.length;i+=4)sum+=lum(i);sum/=W*H;
+ const k=white?Math.min(1,30/Math.max(8,255-sum)):Math.min(1.7,aim/Math.max(8,sum)),cool=[34,40,56];
+ for(let i=0;i<p.length;i+=4){const l=lum(i);for(let j=0;j<3;j++){const v=l+(p[i+j]-l)*(white?2.6:2);if(white)p[i+j]=255-Math.max(0,255-v)*k;else{const n=Math.max(0,v)*k;p[i+j]=n/(1+n/230)*.7+cool[j]*aim/54*.3}}}
+ for(let n=0;n<2;n++){
+  for(let y=0;y<H;y++)for(let a=0;a<W;a++)for(let j=0;j<3;j++){let s=0;for(let e=-2;e<3;e++)s+=p[(y*W+clamp(a+e,0,W-1))*4+j];q[(y*W+a)*4+j]=s/5}
+  for(let y=0;y<H;y++)for(let a=0;a<W;a++)for(let j=0;j<3;j++){let s=0;for(let e=-2;e<3;e++)s+=q[(clamp(y+e,0,H-1)*W+a)*4+j];p[(y*W+a)*4+j]=s/5}
+ }
+ x.putImageData(d,0,0);[2,4].forEach(m=>{const n=cv(W*m,H*m),g=n.getContext('2d');g.imageSmoothingQuality='high';g.drawImage(c,0,0,n.width,n.height);c=n});
+ const old=lamps[lampOn],to=lamps[lampOn=1-lampOn],g=to.getContext('2d');g.imageSmoothingQuality='high';g.drawImage(c,0,0,to.width,to.height);
+ to.style.zIndex=2;old.style.zIndex=1;to.style.opacity=1;const done=()=>{if(lamps[lampOn]===to)old.style.opacity=0};if(to.animate)to.animate([{opacity:0},{opacity:1}],{duration:glowKey&&!calm?1500:600,easing:'ease-in-out'}).onfinish=done;else done();
+}
+// фото за посиланням лежать на іншому сайті: малюнок з них браузер віддає, лише коли попросити їх окремо, тож беремо зовсім маленьке (близько 3 КБ)
+const asked=new Map(),ask=u=>{if(!asked.has(u)){const m=new Image();m.crossOrigin='anonymous';m.src=u.replace(/=[a-z0-9-]+$/i,'=s64');asked.set(u,m.decode().then(()=>m,()=>null))}return asked.get(u)};
+async function glow(){
+ glowT=0;const now=performance.now();if(now<glowFree)return glowSoon(glowFree-now);let im=null,far=innerHeight*1.5;
+ $$('main img').forEach(m=>{if(!m.naturalWidth||m.closest('.lk,.pdf'))return;const r=m.getBoundingClientRect();if(r.width<60)return;const d=Math.abs((r.top+r.bottom)/2-innerHeight*.46)+Math.abs((r.left+r.right)/2-innerWidth/2)*.3;if(d<far){far=d;im=m}});
+ const c=!im&&!glowKey&&isPic()?coverUrl():'',u=im?im.currentSrc||im.src:c||glowKey||'-',key=(isLight()?'l':'d')+u;if(key===glowKey)return;
+ let pic=im;if(/^https:\/\/lh\d/.test(u))pic=await ask(u);else if(c)pic=await small(c);if(!amb.isConnected)return;
+ try{drawGlow(pic)}catch(_){try{drawGlow(null)}catch(_){return}}glowKey=key;glowFree=performance.now()+(calm?0:1700);
+}
+const glowSoon=ms=>{if(!glowT)glowT=setTimeout(glow,ms||170)};
+D.body.append(amb,veil);R.classList.add('glow');addEventListener('scroll',()=>glowSoon(),{passive:true});D.addEventListener('load',e=>{if(e.target.tagName==='IMG')glowSoon(140)},true);
+new MutationObserver(()=>{glowFree=0;glowSoon(20)}).observe(R,{attributes:true,attributeFilter:['data-theme']});matchMedia('(prefers-color-scheme:light)').addEventListener?.('change',()=>{glowFree=0;glowSoon(20)});
+
 /* ---------- верхній ряд: ✕, «Поділитися» і «⋯» (лише в застосунку), посередині — день, який зараз читають ---------- */
 const days=$$('section.day'),bar=make('div','bar'),edge=make('div','edge'),scrim=make('div','scrim'),dayOf=s=>{const n=$('.dnum',s),m=$('.dmeta b',s),w=$('.dmeta',s),t=$('.dtt',s);return{n:n?n.textContent.trim():'',m:m?m.textContent.trim():'',w:w&&w.lastChild&&w.lastChild.nodeType===3?w.lastChild.data.trim():'',t:t?t.textContent.trim():''}};
 bar.innerHTML=(host.close?btn('gl ic b-x','Закрити','x'):'')+'<span class="sp"></span>'+(days.length?'<button type="button" class="day-b" aria-label="Зміст"><em></em><u></u></button>':'')+(host.share?btn('gl ic b-s','Поділитися','share'):'')+(host.more&&host.more.length?btn('gl ic dot3 b-m','Ще','dots'):'');
@@ -138,9 +174,9 @@ function cutPlace(txt){
  const cut=near.length?near.reduce((a,b)=>far(b)<far(a)?b:a):Math.min(SEEN,s.length),n=clamp(row(cut),1,ROWS);return all-n<5?null:{n,y:Math.ceil(n*line),line,all};
 }
 function setFold(box,txt,c,open){
- const peek=c.line*3.2,shut=c.y+peek,fog=make('div','fog'),b=make('button','more','<span></span>'+svg('down'));b.type='button';
- box.classList.add('fold');fog.style.height=peek+'px';box.append(fog,b);let k=0,raf=0;  // 0 — згорнутий, 1 — розгорнутий
- const put=(v,full)=>{k=v;const h=lerp(shut,full,v);txt.style.height=v===1?'':h+'px';fog.style.top=h-peek+'px';fog.style.opacity=1-smooth(clamp((v-.55)/.45));b.style.marginTop=lerp(-24,8,v)*U+'px'};
+ const peek=c.line*3.2,shut=c.y+peek,b=make('button','more','<span></span>'+svg('down'));b.type='button';
+ box.classList.add('fold');txt.style.setProperty('--pk',peek+'px');box.append(b);let k=0,raf=0;  // 0 — згорнутий, 1 — розгорнутий
+ const put=(v,full)=>{k=v;const h=lerp(shut,full,v);txt.style.height=v===1?'':h+'px';txt.classList.toggle('dim',v<1);txt.style.setProperty('--m',smooth(clamp((v-.55)/.45)).toFixed(3));b.style.marginTop=lerp(-24,2,v)*U+'px'};
  const say=o=>{box.classList.toggle('open',o);b.setAttribute('aria-expanded',o);b.firstChild.textContent=o?'Згорнути':'Читати далі'};
  function turn(){
   const op=!box.classList.contains('open'),a=k,z=op?1:0,full=txt.scrollHeight,dif=full-shut+32*U;say(op);cancelAnimationFrame(raf);stopRide();
@@ -153,11 +189,11 @@ function setFold(box,txt,c,open){
   raf=requestAnimationFrame(step);
  }
  b.onclick=turn;txt.onclick=e=>{if(!e.target.closest('a')&&!String(getSelection()))turn()};say(!!open);put(open?1:0,txt.scrollHeight);
- folds.push({box,txt,fog,b});
+ folds.push({box,txt,b});
 }
 let folds=[];
 function foldAll(){
- const was=new Set(folds.filter(f=>f.box.classList.contains('open')).map(f=>f.box));folds.forEach(f=>{f.fog.remove();f.b.remove();f.box.classList.remove('fold','open');f.txt.onclick=null;f.box.append(...f.txt.childNodes);f.txt.remove()});folds=[];
+ const was=new Set(folds.filter(f=>f.box.classList.contains('open')).map(f=>f.box));folds.forEach(f=>{f.b.remove();f.box.classList.remove('fold','open');f.txt.onclick=null;f.box.append(...f.txt.childNodes);f.txt.remove()});folds=[];
  // спершу обгортаємо всі довгі тексти, тоді міряємо, тоді згортаємо: сторінка перераховується тричі, а не для кожного тексту
  const list=$$('main .note,main figcaption,main .acap'+(R.classList.contains('edit')?'':',main .dtx')).filter(b=>{const s=b.textContent;return s.length>=LONG||s.split('\n').length>16}).map(b=>{const t=make('div','txt');t.append(...[...b.childNodes].filter(n=>n.tagName!=='BUTTON'));b.prepend(t);return[b,t]});
  const cuts=list.map(([,t])=>cutPlace(t));list.forEach(([b,t],i)=>{if(cuts[i])setFold(b,t,cuts[i],was.has(b));else{b.append(...t.childNodes);t.remove()}});
@@ -449,7 +485,7 @@ if(hero)hero.addEventListener('click',e=>{
 });
 
 /* ---------- розмір вікна змінився ---------- */
-function layout(){measure();fitCover();deckUnit();foldAll();look()}
+function layout(){measure();fitCover();deckUnit();foldAll();look();veil.style.setProperty('--vh',(hero?hero.offsetTop+hero.offsetHeight+150*U:0)+'px');glowSoon(20)}
 let wasW=innerWidth,wasH=innerHeight,sizeT=0;
 addEventListener('resize',()=>{Viewer.resize();cancelAnimationFrame(sizeT);sizeT=requestAnimationFrame(()=>{if(innerWidth!==wasW){wasW=innerWidth;wasH=innerHeight;layout()}else if(innerHeight!==wasH){wasH=innerHeight;if(wide())fitCover();look()}})});
 addEventListener('keydown',e=>{if(e.key==='Escape'&&pop){e.preventDefault();e.stopPropagation();menu()}},true);

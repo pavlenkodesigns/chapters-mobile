@@ -188,7 +188,9 @@ function mount(K) {
       const ar = (i, v, off, label) => { const b = btn('ar', label, null, ic(i)); b.dataset.m = v; b.disabled = off; return b; };
       return el('div', 'w-chead', a, n, ar('prev', -1, first, pick ? 'Попередній рік' : 'Попередній місяць'), ar('next', 1, last, pick ? 'Наступний рік' : 'Наступний місяць'));
     };
-    const cell = (cls, text, url) => { const b = btn('w-c' + cls, '', null, el('span', '', text)); if (url) paint(b, url); return b; };
+    const cell = (cls, text, url) => { const b = btn('w-c' + cls, '', null, el('span', '', text)); if (url) { b.classList.add('has'); const i = el('i'); i.style.backgroundImage = `url("${url}")`; b.prepend(i); } return b; };
+    // день із записами — папка, та сама, що в календарі на телефоні (folders.js): число на язичку, скільки записів — у куті, зсередини визирає знімок
+    const folder = (cls, n, c, url) => btn('w-c fd' + cls, '', null, el('i', 'fd-in', url && peep(url)), window.CSFolders.front(), el('b', '', String(n)), el('small', '', c > 99 ? '99+' : String(c)));
     const out = [];
     if (pick) {
       out.push(head(String(pick), pick <= +lo.slice(0, 4), pick >= +hi.slice(0, 4)), el('div', 'w-mons', MONTH.map((name, i) => {
@@ -198,7 +200,7 @@ function mount(K) {
       const first = (new Date(y, m - 1, 1).getDay() + 6) % 7, last = new Date(y, m, 0).getDate(), cells = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'нд'].map(w => el('small', '', w));
       for (let i = 0; i < first; i++) cells.push(el('span'));
       for (let n = 1; n <= last; n++) {
-        const d = `${shown}-${K.pad(n)}`, c = count(d), b = cell((c ? ' note' : '') + (d === cur ? ' cur' : '') + (d === t ? ' today' : ''), String(n), tileUrl(d));
+        const d = `${shown}-${K.pad(n)}`, c = count(d), cls = (d === cur ? ' cur' : '') + (d === t ? ' today' : ''), b = c ? folder(cls, n, c, tileUrl(d)) : cell(cls, String(n));
         b.dataset.d = d; b.disabled = d > t; b.setAttribute('aria-label', long(d) + (c ? ', ' + notesOf(c) : '')); cells.push(b);
       }
       out.push(head(`${MONTH[m - 1]} ${y}`, shown <= lo, shown >= hi), el('div', 'w-grid', cells));
@@ -208,7 +210,7 @@ function mount(K) {
     if (back) { const x = $(back, calBox); if (x) x.focus({ preventScroll: true }); }
     tileMonth();
   }
-  function paint(cell, url) { cell.classList.add('has'); let i = $('i', cell); if (!i) { i = el('i'); cell.prepend(i); } i.style.backgroundImage = `url("${url}")`; }
+  const peep = (url, soft) => { const i = el('img', soft ? 'new' : ''); i.alt = ''; i.decoding = 'async'; i.src = url; return i; };
   function mark(d) {
     const m = d.slice(0, 7); cur = d;
     if (m !== shown || pick) { shown = m; pick = 0; cal(); return; }
@@ -248,7 +250,7 @@ function mount(K) {
     tx('readwrite', s => s.put(t)).catch(() => {});
     if (!on) return;
     if (pick) { calSoon(); return; }
-    const c = $(`[data-d="${d}"]`, calBox); if (c) { if (b) paint(c, tileUrl(d)); else { c.classList.remove('has'); const i = $('i', c); if (i) i.remove(); } }
+    const i = $(`[data-d="${d}"] .fd-in`, calBox), u = tileUrl(d); if (i) i.replaceChildren(...(u ? [peep(u, !i.firstChild)] : []));
   }
   let calT = 0; const calSoon = () => { clearTimeout(calT); calT = setTimeout(() => { if (on) cal(); }, 120); };
   function tileJob(d) { if (jobs.includes(d) || (tried.get(d) || 0) > 2) return; tried.set(d, (tried.get(d) || 0) + 1); jobs.push(d); runJobs(); }
@@ -277,15 +279,16 @@ function mount(K) {
     });
     return p;
   }
-  const words = e => K.textOf(e).trim(), host = u => { try { return new URL(u).host; } catch (x) { return u; } };
-  // посилання, яких немає в самому тексті
-  const links = e => { const a = (e.links || []).filter(l => /^https?:\/\//.test(l.url || '') && !words(e).includes(l.url)); return a.length ? el('div', 'w-links', a.map(l => { const x = el('a', '', el('b', '', l.title || host(l.url)), el('span', '', host(l.url))); x.href = l.url; x.target = '_blank'; x.rel = 'noopener noreferrer'; return x; })) : null; };
+  const words = e => K.textOf(e).trim();
+  // слова запису й рядки його посилань з картинками — ті самі, що на телефоні й у розділі (cloudview.js, linksOf; 2.24.0)
+  const split = e => { const x = K.linksOf(e, () => reflow(x.el)); return x; };
+  const alink = (p, t) => { p.innerHTML = K.chLinkifyHtml(K.escHtml(t)); return p; };
   // у картці виділяють текст мишею: це не натиск
   const noTap = ev => !!ev.target.closest('a') || !!String(getSelection());
   // підпис замітки: дрібний, неяскравий, до трьох рядків; натиск показує весь
-  const cap = e => { const t = words(e), p = t ? say(el('p', 'w-cap'), t) : null; if (p) p.onclick = ev => { if (noTap(ev) || !(p.classList.contains('open') || p.scrollHeight > p.clientHeight + 2)) return; p.classList.toggle('open'); reflow(p); }; return p; };
+  const cap = t => { const p = t ? alink(el('p', 'w-cap'), t) : null; if (p) p.onclick = ev => { if (noTap(ev) || !(p.classList.contains('open') || p.scrollHeight > p.clientHeight + 2)) return; p.classList.toggle('open'); reflow(p); }; return p; };
   // повний текст нотатки чи публікації; надто довгий згорне tuck()
-  const para = e => { const t = words(e), p = t ? say(el('p', 'w-word'), t) : null; if (p) p._raw = true; return p; };
+  const para = t => { const p = t ? alink(el('p', 'w-word'), t) : null; if (p) p._raw = true; return p; };
   // час і те, чи запис уже надісланий
   const WAY = { queued: 'очікує відправки', sending: 'надсилається', failed: 'не надіслано' };
   const stampText = e => [e.time ? e.time.slice(0, 5) : '', e.pending === 'sent' ? (K.hasPc() ? 'надіслано, чекає на ПК' : '') : WAY[e.pending] ? K.sentText(WAY[e.pending], e.pending, e.id) : ''].filter(Boolean).join(' · ');
@@ -379,8 +382,8 @@ function mount(K) {
   const isSeen = m => m.kind === 'video' || hasPic(m);
   // замітка: одне фото чи відео, під ним підпис
   function single(e, m) {
-    const v = m.kind === 'video', b = v ? film(e, m) : shot(e, m); b.append(stamp(e)); form(b);
-    const a = leaf(e, v ? 'w-vd' : 'w-ph', b, cap(e), links(e));
+    const v = m.kind === 'video', b = v ? film(e, m) : shot(e, m), x = split(e); b.append(stamp(e)); form(b);
+    const a = leaf(e, v ? 'w-vd' : 'w-ph', b, cap(x.txt), x.el);
     if (!isSeen(m)) rawPic(b, m, e); else lazy(b);
     return a;
   }
@@ -405,7 +408,7 @@ function mount(K) {
   const other = (m, e) => K.isCircleMedia(m, e) ? el('div', 'w-round', K.mediaEl(m, e, false)) : window.CSDocs.isPdf(m) ? K.docs.card(m, e) : sound(m, e);
   // публікація: одна картка. Угорі фото й відео (кілька гортаються вбік), під ними повний текст, далі голосові, файли й посилання
   function pub(e, vis, rest) {
-    const n = vis.length, slides = vis.map(m => m.kind === 'video' ? film(e, m) : shot(e, m)), t = para(e), l = links(e), some = t || l || rest.length; let top = slides[0], under = null;
+    const n = vis.length, slides = vis.map(m => m.kind === 'video' ? film(e, m) : shot(e, m)), x = split(e), t = para(x.txt), l = x.el, some = t || l || rest.length; let top = slides[0], under = null;
     if (n > 1) {
       const track = el('div', 'w-tr', slides), go_ = d => track.scrollTo({ left: clamp((track._i || 0) + d, 0, n - 1) * (track.clientWidth + 2), behavior: calm.matches ? 'instant' : 'smooth' });
       const back_ = btn('go l', 'Попереднє', () => go_(-1), ic('prev')); back_.disabled = true;
@@ -426,11 +429,11 @@ function mount(K) {
     [i, i + 1, i - 1].forEach(k => wake(s[k])); s.forEach((x, k) => { if (k !== i) $$('video', x).forEach(v => v.pause()); });
   }
   // нотатка й запис без фото та відео: спершу слова, під ними голосові й файли
-  const plain = (e, list) => leaf(e, 'w-note', para(e) || (!list.length && !links(e) && el('p', 'w-cap', 'Порожній запис')), list.map(m => other(m, e)), links(e), stamp(e));
+  const plain = (e, list) => { const x = split(e); return leaf(e, 'w-note', para(x.txt) || (!list.length && !x.el && el('p', 'w-cap', 'Порожній запис')), list.map(m => other(m, e)), x.el, stamp(e)); };
   // голосове, кружечок або файл, під ним підпис
   function quick(e, m) {
-    const o = other(m, e), ring = K.isCircleMedia(m, e); if (ring) o.append(stamp(e));
-    return leaf(e, ring ? 'w-ring' : 'w-voice', o, cap(e), links(e), !ring && stamp(e));
+    const o = other(m, e), ring = K.isCircleMedia(m, e), x = split(e); if (ring) o.append(stamp(e));
+    return leaf(e, ring ? 'w-ring' : 'w-voice', o, cap(x.txt), x.el, !ring && stamp(e));
   }
 
   /* ---------- записи одного дня ---------- */
@@ -778,7 +781,7 @@ function mount(K) {
   /* ---------- «Новий запис»: в архіві — поле просто на сторінці, над записами; звідусіль, де його не видно, — вікно. Сама форма одна, з app.js ---------- */
   let panel, txt, tall, pop, popText, popFile, popDay, boxed = false;  // boxed — архів відкрито, але форма тимчасово у вікні
   const inDay = () => on && atHome() && mode === 'day', sheet = () => $('#composer-sheet'), opened = () => sheet().classList.contains('is-open'), seated = () => !!panel && here.contains(panel);
-  const taping = () => $('#bmic').classList.contains('on') || !$('#circle-box').hidden, draft = () => !!txt.value.trim() || app.tray().length > 0 || !$('#voice-box').hidden || !$('#circle-box').hidden;
+  const taping = () => panel.classList.contains('is-voice') || !$('#circle-box').hidden, draft = () => !!txt.value.trim() || app.tray().length > 0 || taping();
   function buildComposer() {
     panel = $('#composer-sheet .comp-panel'); txt = $('#txt');
     // вікно закрили — форма повертається на сторінку разом із тим, що вже написано
@@ -799,7 +802,7 @@ function mount(K) {
     // клацнули повз порожнє поле: воно згортається ще до того, як спрацює сама кнопка, інакше перехід до дня рахував би старі місця
     document.addEventListener('click', e => { if (seated() && !panel.contains(e.target) && !e.target.closest('#w-add')) widen(false); }, true);
     panel.addEventListener('click', e => {
-      if (on && !e.target.closest('.w-pop')) dates(false); if (!seated()) return; if (e.target.closest('#bmic,#bcircle,#ccancel')) setTimeout(() => widen(false), 0);
+      if (on && !e.target.closest('.w-pop')) dates(false); if (!seated()) return; if (e.target.closest('#bmic')) widen(false); else if (e.target.closest('#bcircle,#ccancel')) setTimeout(() => widen(false), 0);
       if (!panel.classList.contains('w-open') && !e.target.closest('button')) txt.focus();  // поле згорнуте: писати можна, хоч де б у нього клацнули
     });
     panel.addEventListener('keydown', e => { if (on && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); app.save(); } });
@@ -837,7 +840,8 @@ function mount(K) {
     widen(true); scrollTo({ top: 0, behavior: calm.matches ? 'instant' : 'smooth' }); txt.focus({ preventScroll: true }); return true;
   }
   function addNew() { app.openComposer('note'); }
-  function composed() { $('#voice-box').hidden = true; if (seated()) { theDay(); txt.blur(); widen(false); } }  // форму щойно очистили після збереження
+  function composed() { if (seated()) { theDay(); txt.blur(); widen(false); } }  // форму щойно очистили після збереження
+  function refit() { if (seated()) widen(false); }  // запис голосу згорнувся: порожнє поле знову стає одним рядком (2.24.0)
   const hint = () => { const d = $('#day').value; return on && d && d !== today() ? `Що було ${long(d)}?` : ''; };
   // запис збережено: показуємо його на своєму дні
   async function saved(d, id) {
@@ -885,7 +889,7 @@ function mount(K) {
   // вкладку закривають, а щось іще не збережено чи не надіслано: браузер перепитає
   function unsaved() {
     if (!on || !live || !panel) return false; const s = cloud.state ? cloud.state() : {};
-    return (s.status === 'ok' && s.online !== false && s.pending > 0) || !!txt.value.trim() || app.tray().length > 0 || !$('#voice-box').hidden || !$('#circle-box').hidden || !!(editing && editing.dirty()) || !!(wiz && wiz.dirty());
+    return (s.status === 'ok' && s.online !== false && s.pending > 0) || !!txt.value.trim() || app.tray().length > 0 || taping() || !!(editing && editing.dirty()) || !!(wiz && wiz.dirty());
   }
   function bring(f) {
     if (!f.length || !canBring()) return; if (viewer) leaveView();
@@ -1048,6 +1052,7 @@ function mount(K) {
         K.chViewLoader(win_, d, R.items, o.edit ? urls : null); win_.chapterHost = { big: K.chBig(win_, R.items), home: o.home || (() => {}) }; win_.chapterDoc = K.docs.chapter(fr, R.items);
         const real = win_.addEventListener; win_.addEventListener = (...a) => { heard.push(a); return real.apply(win_, a); };
         try { win_.chapterInit(); } finally { delete win_.addEventListener; }
+        window.CSLinks.dress(d, new Set(K.chUrls(whole, true)));
         shown_ = true; if (o.edit) { names(Object.assign({}, ch, { intro: K.chNormStyle(ch).intro })); drag(); } fit();
         const e = keep && keep.day && d.getElementById(keep.day); own = -1;
         win_.scrollTo({ top: e ? win_.scrollY + e.getBoundingClientRect().top - LINE : y, behavior: 'instant' }); mark__(); if (to) goTo(to); await first; cover_.hidden = true; told();
@@ -1294,7 +1299,7 @@ function mount(K) {
     const x = (s || cloud.state()).status; if (x !== st0) { if (x === 'ok' && st0 === 'expired') syncQuiet(); st0 = x; }
   });
   const W = {
-    on: () => on, nav, leave, compose, composed, hint, saved, light, ask, lock, read, wizard, card, clear,
+    on: () => on, nav, leave, compose, composed, refit, hint, saved, light, ask, lock, read, wizard, card, clear,
     show() { live = true; build(); trail(); status(); if (!listed && !starting) start(); else syncQuiet(); },
     // день для нового запису; у розпочатого запису він уже свій
     current: () => seated() && draft() ? { mode: 'day', day: $('#day').value || today() } : { mode: inDay() ? 'day' : 'timeline', day: cur },
