@@ -1361,7 +1361,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '82';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '83';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
@@ -1973,7 +1973,7 @@ function mount(a) {
      з назвою, а чому саме, пам’ятає nodoc у записі посилання: файл із паролем, пошкоджений чи завеликий удруге не пробуємо, хіба що навчилися робити
      копії краще (DOC_V). Файл, якого в Google Drive поки немає (його туди кладе комп’ютер або надсилає телефон), — у дорозі (way, 2.23.2):
      посилання доповниться саме (lookLate). Завеликого для Google Drive (DOC_CLOUD, як PDF_MAX у cloudsync.py) комп’ютер туди не покладе */
-  const DOC_V = 2, DOC_CLOUD = 5e7;
+  const DOC_V = 2, DOC_CLOUD = 5e7, docsBusy = new Set();  // docsBusy — розділи, для посилань яких саме готуємо копії: про це каже вікно «Поділитися»
   /* Копія дуже важкого файлу може не вміститися в пам’ять телефона: тоді сторінка перезапускається посеред роботи. Щоб це не повторювалося щоразу,
      рахуємо спроби, які так урвалися: після двох тиждень не беремося за цей документ на цьому пристрої. Застосунок закрила людина — не рахуємо */
   const DOC_TRY = 'cs_doc_try';
@@ -2001,6 +2001,7 @@ function mount(a) {
       if (!docs.can(m)) { if (!hasPc()) got.no[id] = 'gone'; else if (m.size > DOC_CLOUD) got.no[id] = 'big'; else got.way.add(id); continue; }
       if (was[id] || tired(id)) { got.no[id] = was[id] || 'big'; continue; }
       const n = todo.indexOf(id); say(`Готую документи: ${n} з ${todo.length}`, n, todo.length);
+      if (!docsBusy.has(ch.id)) { docsBusy.add(ch.id); linkFans.forEach(f => f(ch.id)); }
       try { const r = await cleanDoc(id, async () => (await docs.file(m, e)).all()); got.ids.set(id, { id: await cloud.putLinkDoc(id, r.blob), n: r.blob.size }); }
       catch (x) {
         if (x && /^(offline|auth|full|rate)$/.test(x.code)) throw x;
@@ -2141,7 +2142,7 @@ function mount(a) {
   let linkQ = Promise.resolve();
   const linkSerial = fn => { const r = linkQ.then(fn); linkQ = r.catch(() => {}); return r; };
   // створити або оновити посилання. opt.onlyIfOpen — лише якщо посилання вже є (тихе оновлення); opt.onProgress(текст, зроблено, усього)
-  function publishLink(ch, opt) { return linkSerial(() => publishLinkNow(ch, opt || {})); }
+  function publishLink(ch, opt) { return linkSerial(() => publishLinkNow(ch, opt || {}).finally(() => { if (docsBusy.delete(ch.id)) linkFans.forEach(f => f(ch.id)); })); }
   async function publishLinkNow(ch, opt) {
     const say = opt.onProgress || (() => {});
     say('Готую розділ…', 0, 0);
@@ -2287,6 +2288,7 @@ function mount(a) {
     if (more) { lateIn(lateMs = Math.min(3e5, (lateMs || 1e4) * 1.5)); }
   }
   setTimeout(() => watchLinks(true), 8000); document.addEventListener('visibilitychange', () => { if (!document.hidden) watchLinks(true); });
+  if (cloud.onChange) { let was = cloud.isSignedIn(); cloud.onChange(() => { const on = cloud.isSignedIn(); if (on && !was) watchLinks(true); was = on; }); }  // вхід закінчувався, і людина ввійшла знову (2.23.3)
   const linkErr = e => e && e.code === 'offline' ? 'Немає зв’язку з інтернетом. Спробуй, коли з’явиться зв’язок.'
     : e && e.code === 'auth' ? 'Google просить увійти ще раз. Увійди у вкладці «Архів» і спробуй знову.'
     : e && e.code === 'full' ? 'У Google Drive закінчилося місце.'
@@ -2301,7 +2303,7 @@ function mount(a) {
     const old = document.querySelector('#ch-share');
     if (old) old.remove();
     const w = big(), SEND = w ? 'Скопіювати посилання' : 'Надіслати посилання';  // на комп’ютері адресу копіюють, а не «надсилають» (2.17.0)
-    let cur = null, busy = false, loaded = false, wait = false, doing = '';  // doing — посилання вже є, і воно саме доповнюється
+    let cur = null, busy = false, loaded = false, wait = false;
     // картинка, яку побачить людина під посиланням (2.11.0)
     const pic = withCard() ? h('img', { class: 'ch-share-card', alt: 'Картинка, яку видно під посиланням у повідомленні' }) : null;
     if (pic) cardOf(ch.id, chCard(ch)).then(r => {
@@ -2348,9 +2350,12 @@ function mount(a) {
       copyBtn.hidden = !url || !!w; copyBtn.disabled = busy || wait;
       fileBtn.disabled = busy;
       shutBtn.hidden = !on; shutBtn.disabled = busy;
+      // посилання вже є, і до нього саме готується копія документа, хоч би хто її почав: це вікно чи сам застосунок (2.23.3)
+      const doing = on && docsBusy.has(ch.id) ? 'Готую PDF для посилання: це до хвилини, не закривай застосунок. Надіслати посилання можна вже зараз, адреса не зміниться.' : '';
+      const why = on && cur.nodoc && cur.docv === DOC_V ? Object.values(cur.nodoc) : [];  // позначки попередніх версій зараз перевіримо заново
       note.textContent = !cloud.isSignedIn() ? 'Щоб створити посилання, увійди в Google у вкладці «Архів».'
         : lost ? 'Посилання, які вже надіслано, працюють.'
-        : doing || (on && (cur.missing || cur.nodoc)) ? [doing, !doing && cur.missing ? lateText(cur.missing) : '', !doing && cur.nodoc ? noDocs(Object.values(cur.nodoc)) : ''].filter(Boolean).join(' ')
+        : doing || (on && (cur.missing || why.length)) ? doing || [cur.missing ? lateText(cur.missing) : '', why.length ? noDocs(why) : ''].filter(Boolean).join(' ')
         : on ? 'Розділ відкривається в браузері так само, як тут. Його бачить кожен, у кого є посилання.'
         : 'Розділ відкриється в браузері так само, як тут: без входу і без застосунку. Його побачить кожен, у кого є посилання.';
     };
@@ -2412,10 +2417,8 @@ function mount(a) {
       // посилання вже є: перевіряємо, чи воно свіже (зміниться хіба що число в кінці адреси). Запис перечитуємо завжди:
       // посилання могло щойно оновитися й без цього вікна
       const ready = () => { wait = false; if (!busy && wrap.isConnected) paint(); }, late = setTimeout(ready, CARD_WAIT);
-      // копію великого документа робимо довго: кажемо про це, а надіслати посилання можна вже зараз
-      const docsNow = t => { if (doing || !/^Готую документи/.test(t)) return; doing = 'Готую PDF для посилання: це до хвилини, не закривай застосунок. Надіслати посилання можна вже зараз, адреса не зміниться.'; if (!busy && wrap.isConnected) paint(); };
-      publishLink(ch, { onlyIfOpen: true, onProgress: docsNow }).then(() => { markLinkSeen(ch.id); return busy ? null : refresh(); }).catch(() => {})
-        .finally(() => { clearTimeout(late); doing = ''; ready(); });
+      publishLink(ch, { onlyIfOpen: true }).then(() => { markLinkSeen(ch.id); return busy ? null : refresh(); }).catch(() => {})
+        .finally(() => { clearTimeout(late); ready(); });
     });
   }
 
