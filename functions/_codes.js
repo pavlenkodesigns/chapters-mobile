@@ -5,14 +5,14 @@
    лише помічник. Секрет, яким він це робить (LINK_SECRET), лежить тільки в налаштуваннях проєкту my-chapters у Cloudflare: у файлах
    сайту його немає і бути не повинно. Змінити чи загубити секрет — і всі надіслані посилання перестануть відкриватися.
 
-   Код — це літера й 43 знаки: c — розділ, p — картинка, v — відео, a — голосове. Той самий файл завжди має той самий код, тому нічого
+   Код — це літера й 43 знаки: c — розділ, p — картинка, v — відео, a — голосове, d — документ PDF (2.23.0). Той самий файл завжди має той самий код, тому нічого
    записувати не треба. Усередині: 8 байтів підпису (HMAC-SHA-256 від літери й номера) і зашифрований номер (AES-CTR, лічильник — той
    самий підпис; цей порядок зветься SIV). Зміненого чи вигаданого коду помічник не прийме: підпис не зійдеться.
    Звичайний номер Google — «1» і ще 32 знаки, вони точно вкладаються у 24 байти. Номер іншого вигляду шифруємо як текст,
    тоді літера велика. */
 
 export const ID = /^[A-Za-z0-9_-]{10,200}$/;             // номер файлу в Google Drive
-const CODE = /^([cpvaCPVA])([A-Za-z0-9_-]{24,280})$/;
+const CODE = /^([cpvadCPVAD])([A-Za-z0-9_-]{24,280})$/;
 const USUAL = /^1[A-Za-z0-9_-]{32}$/;
 const te = new TextEncoder(), td = new TextDecoder();
 const pack = b => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -34,7 +34,7 @@ async function keys(env) {
 const sign = async (k, text) => new Uint8Array(await crypto.subtle.sign('HMAC', k.mac, te.encode(text))).subarray(0, 8);
 const ctr = tag => { const counter = new Uint8Array(16); counter.set(tag); return { name: 'AES-CTR', counter, length: 64 }; };
 
-// номер файлу → код. kind — що це за файл: c, p, v чи a
+// номер файлу → код. kind — що це за файл: c, p, v, a чи d
 export async function seal(env, kind, id) {
   const k = await keys(env), usual = USUAL.test(id), mark = usual ? kind : kind.toUpperCase();
   const tag = await sign(k, mark + id), body = new Uint8Array(await crypto.subtle.encrypt(ctr(tag), k.enc, usual ? unpack(id.slice(1)) : te.encode(id)));

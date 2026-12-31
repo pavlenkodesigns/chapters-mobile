@@ -103,7 +103,7 @@ async function picture(id, url, env, ctx) {
 /* --- вміст розділу. Сторінка розділу в Google Drive — це JSON: оформлення (body, буває великим) і список файлів (media) з номерами.
    Оформлення передаємо байтами як є, а розбираємо лише кінець, від слова "media": так помічник встигає навіть із великим розділом --- */
 const MEDIA = new TextEncoder().encode('"media"'), HEAD = /^\s*\{\s*"chapters_link"\s*:\s*1\s*,/;
-const KINDS = { bg: 'p', img: 'p', vthumb: 'p', vid: 'v', aud: 'a' };  // який код дати файлу: p — картинка, v — відео, a — голосове
+const KINDS = { bg: 'p', img: 'p', vthumb: 'p', vid: 'v', aud: 'a', doc: 'd' };  // який код дати файлу: p — картинка, v — відео, a — голосове, d — документ PDF
 // де починається останнє "media": […]. Усередині рядків лапки завжди з «\», тому з оформленням це слово не сплутати
 function mediaAt(b) {
   for (let i = b.length - MEDIA.length; i > 0; i--) {
@@ -120,6 +120,7 @@ async function sealed(env, m) {
   if (ID.test(m.id || '')) o.f = await seal(env, kind, m.id);
   if (ID.test(m.p || '')) o.p = await seal(env, 'p', m.p);
   if (m.t) o.t = String(m.t).slice(0, 60);
+  if (kind === 'd' && m.n > 0) o.n = Math.floor(Number(m.n)) || 0;  // розмір документа: сторінка знає, брати його цілим чи частинами
   return o;
 }
 async function content(id, url, env) {

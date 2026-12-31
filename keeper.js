@@ -348,13 +348,15 @@ function create(k) {
     if (r.kind === 'image') r.lq = 1;
   }
   const blank = (o, id, m) => ({ id, name: str(m.name, 300), kind: kindOf(o.p, m), size: Math.max(0, +m.size || 0), sha: str(m.sha, 64), thumb: null, view: null, full: null, ids: {} });
+  // у чого є картинка: фото, відео й документ PDF (обкладинка — його перша сторінка, 2.23.0)
+  const pictured = r => r.kind === 'image' || r.kind === 'video' || (r.kind === 'file' && /\.pdf$/i.test(r.name));
   async function mediaOf(o) {
     const out = [];
     for (const [id, m] of mediaIn(o.p)) {
       const g = m.geo, r = blank(o, id, m);
-      if (str(m.title, 200)) r.title = str(m.title, 200); if (num(m.duration)) r.duration = m.duration;
+      if (str(m.title, 200)) r.title = str(m.title, 200); if (num(m.duration)) r.duration = m.duration; if (num(m.pages)) r.pages = m.pages;
       if (g && Number.isFinite(g.lat) && Number.isFinite(g.lon)) r.geo = Object.assign({ lat: g.lat, lon: g.lon }, Number.isFinite(g.alt) ? { alt: g.alt } : {});
-      const f = await original(o, id, m, r); if (r.kind === 'image' || r.kind === 'video') await copies(o, id, m, r, f);
+      const f = await original(o, id, m, r); if (pictured(r)) await copies(o, id, m, r, f);
       if (r.kind === 'video' && isPath(m.lite)) { r.lite = m.lite; if (m.ids && isFile(m.ids.l)) r.ids.l = m.ids.l; }  // легка копія довгого відео вже на місці: її поклав той, хто надсилав (2.19.0)
       if (!Object.keys(r.ids).length) delete r.ids; out.push(r);
     }
@@ -394,7 +396,7 @@ function create(k) {
     for (const [id, m] of mediaIn(p)) {
       if (await k.inChapters(id)) {  // стоїть у розділі: файл — на його місце в media/, де розділ його знайде, і копії поруч
         const r = blank(o, id, m); let f = null; try { f = await original(o, id, m, r); } catch (e) { if (e.code !== 'odd') throw e; }  // файлу немає — то й нічого не вдієш
-        if ((r.kind !== 'image' && r.kind !== 'video') || isPath(m.view) || (await oldest(parts, id + '.view.webp') && await oldest(parts, id + '.thumb.webp'))) continue;
+        if (!pictured(r) || isPath(m.view) || (await oldest(parts, id + '.view.webp') && await oldest(parts, id + '.thumb.webp'))) continue;
         // файл у цьому телефоні або оригінал із Drive; маленька копія із запису — лише тоді, коли інакше ніяк
         const own = o.x && (o.x.files || []).some(z => z.mid === id && (z.blob || z.cover));
         if (own || !f || r.kind !== 'image' || +f.size > PULL_MAX || !(await crisp(r))) await copies(o, id, m, r, f); continue;

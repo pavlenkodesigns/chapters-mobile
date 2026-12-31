@@ -1,6 +1,6 @@
 'use strict';
 /* Rozdily (мобільний; до 24.12.2026 — Chapters): повноцінний клієнт архіву + надійна черга відправки (Google Drive та Telegram). */
-const VERSION = '2.22.0';
+const VERSION = '2.23.0';
 const CFG = window.CHAPTERS_CONFIG || {};
 const GW = String(CFG.gateway || '').replace(/\/+$/, '');
 const TG_MAX_FILE = 50 * 1024 * 1024;
@@ -298,11 +298,11 @@ function drawTray() {
       x.onclick = () => { if (it.url) URL.revokeObjectURL(it.url); tray.splice(i, 1); drawTray(); };
       row.append(x); t.append(row);
     } else {
-      row.className = 'ti' + (warn ? ' warn' : '');
-      if (it.kind === 'video' && it.poster) { const im = document.createElement('img'); im.src = it.poster.url; im.alt = ''; row.append(im); }
-      else { const ic = document.createElement('div'); ic.className = 'ic'; ic.textContent = it.kind === 'video' ? (/^circle_/i.test(it.file.name || '') ? 'Кружок' : 'Відео') : it.kind === 'audio' ? 'Аудіо' : 'Файл'; row.append(ic); }
+      row.className = 'ti' + (it.doc && it.poster ? ' ti-doc' : '') + (warn ? ' warn' : '');
+      if (it.poster) { const im = document.createElement('img'); im.src = it.poster.url; im.alt = ''; if (it.doc) im.className = 'doc'; row.append(im); }
+      else { const ic = document.createElement('div'); ic.className = 'ic'; ic.textContent = it.kind === 'video' ? (/^circle_/i.test(it.file.name || '') ? 'Кружок' : 'Відео') : it.kind === 'audio' ? 'Аудіо' : isPdfFile(it.file) ? 'PDF' : 'Файл'; row.append(ic); }
       const sp = document.createElement('span'); sp.textContent = it.file.name || 'файл';
-      const sm = document.createElement('small'); sm.textContent = ' · ' + sz(it.file.size); sp.append(sm);
+      const sm = document.createElement('small'); sm.textContent = ' · ' + (it.doc ? window.CSDocs.pagesOf(it.doc.pages) + ', ' : '') + sz(it.file.size); sp.append(sm);
       if (warn) { const tw = document.createElement('small'); tw.className = 'tw'; tw.textContent = warn; sp.append(tw); }
       row.append(sp);
       const x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.setAttribute('aria-label', 'Прибрати');
@@ -313,6 +313,7 @@ function drawTray() {
   updType();
   updCompReady();
 }
+const isPdfFile = f => window.PdfDoc.is(f.name, f.type);
 function addFiles(files, openAfter) {
   let firstErr = '';
   for (const f of files) {
@@ -320,6 +321,12 @@ function addFiles(files, openAfter) {
     const it = { file: f, kind, url: kind === 'image' || kind === 'audio' ? URL.createObjectURL(f) : '' };
     if (kind === 'video') it.posterP = queuePoster(f).then(p => {
       it.poster = p && p.url ? p : null;
+      if (tray.includes(it)) drawTray();
+      return it.poster;
+    }).catch(() => null);
+    // документ PDF: обкладинка — його перша сторінка (2.23.0). Не вийшло (немає зв’язку, пароль) — запис піде без неї
+    else if (isPdfFile(f)) it.posterP = window.CSDocs.ready(f).then(d => {
+      it.doc = d; it.poster = d.url ? { url: d.url, cover: d.blob } : null;
       if (tray.includes(it)) drawTray();
       return it.poster;
     }).catch(() => null);
@@ -1027,10 +1034,10 @@ async function saveDrive(text, files) {
   if (files.reduce((n, it) => n + it.file.size, 0) > BIG_SEND) keepLit();
   $('#send').disabled = true;
   try {
-    // обкладинки відео: ті, що ще робляться, чекаємо, але не довше 4 секунд
+    // обкладинки відео й документів: ті, що ще робляться, чекаємо, але не довше 4 секунд
     const making = files.filter(it => it.posterP && !it.poster);
     if (making.length) await Promise.race([Promise.all(making.map(it => it.posterP.catch(() => null))), new Promise(r => setTimeout(r, 4000))]);
-    const posters = new Map(files.filter(it => it.poster).map(it => [it.file, it.poster.url])), covers = new Map(files.filter(it => it.poster && it.poster.cover).map(it => [it.file, it.poster.cover]));
+    const posters = new Map(files.filter(it => it.poster).map(it => [it.file, it.poster.url])), covers = new Map(files.filter(it => it.poster && it.poster.cover).map(it => [it.file, it.poster.cover])), docs = new Map(files.filter(it => it.doc).map(it => [it.file, it.doc]));
     if (window.CSCircleCache) {
       for (const it of files) {
         if (it.file && /^circle_/i.test(it.file.name || '')) {
@@ -1038,7 +1045,7 @@ async function saveDrive(text, files) {
         }
       }
     }
-    const made = await CLOUD.saveEntry({ date: day, text, files: files.map(x => x.file), type, posters, covers, lengths: voiceLen });
+    const made = await CLOUD.saveEntry({ date: day, text, files: files.map(x => x.file), type, posters, covers, lengths: voiceLen, docs });
     resetComposerState(files);
     const cs = CLOUD.state();
     if (cs.status === 'signed_out') dayToast(day, 'Поки на пристрої: увійди в Google, щоб надіслати.', 'Збережено на пристрої. Увійди в Google, щоб надіслати.');
@@ -1319,7 +1326,7 @@ function drawTip(any) {
   box.hidden = !show;
   if (!show || box.firstChild) return;
   box.append(
-    el('img', { src: 'icons/icon-192.png?v=79', width: '46', height: '46', alt: '' }),
+    el('img', { src: 'icons/icon-192.png?v=80', width: '46', height: '46', alt: '' }),
     el('div', {}, el('b', { text: 'Rozdily завжди під рукою' }), el('p', { text: 'Додай значок на початковий екран, щоб відкривати одним дотиком.' }),
       el('button', { class: 'chip', type: 'button', text: 'Показати як', onclick: addIcon })),
     el('button', { class: 'tip-x', type: 'button', 'aria-label': 'Закрити підказку', text: '✕', onclick: () => { ls.set('lf_tip_icon', 1); drawTip(tipFor); } }));

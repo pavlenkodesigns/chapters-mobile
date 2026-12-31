@@ -206,6 +206,8 @@ function mount(a) {
   const beingMade = e => Date.now() - Math.max(e.sentAt || 0, Date.parse(e.updated_at || '') || 0) < VW.soon;
   // файл, який щойно додали на цьому телефоні: поки застосунок відкритий, він ще тут, тож грає одразу
   const nearOf = m => (cloud.nearFile && m && m.id && cloud.nearFile(m.id)) || null;
+  // документи (2.23.0, docs.js): картка PDF з обкладинкою й відкриття на весь екран; інші файли зберігаються на дотик
+  const docs = window.CSDocs.create({ cloud, nearOf, isPoster, posterBlob: u => posterBlob(u), toast: t => toastMsg(t) }), { isDoc, isPdf } = window.CSDocs;
   // чи людина це місце зараз не бачить: прогорнула далі або закрила розділ. Убік — за серединою кадру: у стрічці кадрів сусідній трохи заходить на екран
   const unseen = el => { const w = el.ownerDocument.defaultView, r = el.getBoundingClientRect(), x = (r.left + r.right) / 2; return !w || r.bottom < 0 || r.top > w.innerHeight || x < 0 || x > w.innerWidth; };
   // get() — узяти відео. Файлу ще немає — чекаємо й пробуємо знову, поки картка на екрані (alive). onWait — показати, що відео готується.
@@ -701,7 +703,7 @@ function mount(a) {
         wrap.append(h('div', { class: 'cnote', text: 'Аудіо: ' + (m.title || m.name) + (e.pending ? '' : ' (на ПК)') }));
       }
     } else {
-      wrap.append(h('div', { class: 'cnote', text: 'Файл: ' + (m.title || m.name) }));
+      wrap.append(docs.card(m, e));
     }
     return wrap;
   }
@@ -1359,7 +1361,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '79';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '80';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
@@ -1377,6 +1379,19 @@ function mount(a) {
   const chImg = a => `<label class="zx"><input type="checkbox" hidden><img class="z" loading="lazy" alt=""${a}></label>`;
   // поки фото вантажиться, місце під ним — за розміром із запису; --ar — ширина, поділена на висоту: високе фото стає вужчим за екран (2.22.0)
   const chFix = m => m && m.w > 0 && m.h > 0 ? ` style="--ar:${(m.w / m.h).toFixed(4)};aspect-ratio:${Math.round(m.w)}/${Math.round(m.h)}"` : '';
+  /* документ у розділі (2.23.0). PDF — картка з обкладинкою: це його перша сторінка. r каже, що з нею можна: { tag — button, a чи div (не відкривається),
+     a — її атрибути, pic — звідки обкладинка (немає — bare: маленький значок замість аркуша), w, h, pages — якщо в самому записі їх немає,
+     note — чому не відкривається }. Інший файл — рядок із назвою */
+  const DOC_D = 'M13.500 3H7.500A1.500 1.500 0 0 0 6 4.500v15A1.500 1.500 0 0 0 7.500 21h9a1.500 1.500 0 0 0 1.500-1.500V7.500zM13.500 3v4.500H18', DOC_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${DOC_D}"/></svg>`;
+  const chShape = (w, x) => (Math.min(1.6, Math.max(0.4, x / w))).toFixed(4);  // висота обкладинки, поділена на ширину
+  const chDoc = (m, r) => {
+    const D = window.CSDocs, name = D.nameOf(m); r = r || { tag: 'div', a: '', pic: '' };
+    if (!isPdf(m)) return `<div class="lk"><em>${DOC_ICON}</em><span><b>${escHtml(name)}</b><small>${escHtml(D.label(m))}</small></span></div>`;
+    const w = m.w || r.w, x = m.h || r.h, ok = !!r.pic && w > 0 && x > 0, open = r.tag !== 'div';
+    return `<${r.tag}${r.tag === 'button' ? ' type="button"' : ''} class="pdf ${!r.pic ? 'bare' : ok && w > x ? 'flat' : 'tall'}"${r.a}${open ? ` aria-label="Відкрити PDF: ${escHtml(name)}"` : ''}>`
+      + `<span class="sheet"${ok ? ` style="aspect-ratio:1/${chShape(w, x)}"` : ''}>${DOC_ICON}${r.pic ? `<img alt=""${r.pic}>` : ''}</span>`
+      + `<span class="pt"><b>${escHtml(name)}</b><small>${escHtml(D.label(m, r.pages) + (r.note ? ' · ' + r.note : ''))}</small></span>${open ? `${LK}m9 5 7 7-7 7"/></svg>` : ''}</${r.tag}>`;
+  };
   // довжина голосового з самого файлу: на iPhone плеєр не дізнається її, поки голосове не ввімкнули
   const chAudioDur = async blob => {
     const C = window.OfflineAudioContext || window.webkitOfflineAudioContext;
@@ -1459,7 +1474,7 @@ function mount(a) {
         }
         if (look === 'pub') {
           flushGal();
-          const vis = [], auds = [], others = [];
+          const vis = [], auds = [], files = [];
           let thumbNote = '';
           for (const m of ms) {
             const lbl = m.name || m.title || m.kind || 'файл';
@@ -1478,7 +1493,7 @@ function mount(a) {
               const r = await R.video(m, e, lbl);  // кружечок у публікації
               if (r) auds.push(r.thumb ? `<div class="aud">${chImg(r.a + (r.fix || ''))}</div>` : `<figure class="vid-c">${chVideo(r.a)}</figure>`);
             } else {
-              others.push(`<div class="fileitem">📎 ${escHtml(lbl)}</div>`);
+              files.push(chDoc(m, await R.file(m, e, lbl)));
             }
             await R.tick();
           }
@@ -1493,8 +1508,10 @@ function mount(a) {
           const inside = media
             + (thumbNote ? `<p class="pnote">${escHtml(thumbNote)}</p>` : '')
             + (txt ? `<div class="ptx">${chLinkifyHtml(escHtml(txt))}</div>` : '')
-            + auds.join('') + others.join('');
-          parts.push((inside || !rows ? `<article class="post">${inside}</article>` : '') + rows);  // посилання — окремими рядками під публікацією (2.22.0)
+            + auds.join('');
+          const post = inside || !(rows || files.length);
+          // документи й посилання — окремими картками під публікацією (2.22.0, 2.23.0)
+          parts.push((post ? `<article class="post">${inside}</article>` : '') + (files.length ? `<div class="docs${post ? ' in' : ''}">${files.join('')}</div>` : '') + rows);
           continue;
         }
         // замітка: один файл і підпис під ним
@@ -1520,7 +1537,8 @@ function mount(a) {
             // окреме голосове — у своїй картці: плеєр, під ним підпис (як підпис під фото)
             if (r) parts.push(`<div class="audio">${m.title && m.title !== txt ? `<span>${escHtml(m.title)}</span>` : ''}${chPlayer(r.a, chSeed(m), r.d)}${txt ? `<p class="acap">${chLinkifyHtml(escHtml(txt))}</p>` : ''}</div>`);
           } else {
-            parts.push(`<div class="fileitem">📎 ${escHtml(cap || lbl)}</div>`);
+            const doc = chDoc(m, await R.file(m, e, lbl));
+            parts.push(txt ? `<figure class="docs">${doc}<figcaption>${chLinkifyHtml(escHtml(txt))}</figcaption></figure>` : `<div class="docs">${doc}</div>`);
           }
         }
         parts.push(rows);
@@ -1677,6 +1695,20 @@ function mount(a) {
       async audio(m, e, lbl) {
         const r = await loadAndEmbed(m, lbl, false, e);
         return r ? { a: ` src="${r.dataUrl}"`, d: await chAudioDur(r.blob) } : null;
+      },
+      // документ PDF (2.23.0): обкладинка й сам документ — його чиста копія, без імен, дат і приміток (pdf-clean.js). Не вміщується у файл
+      // чи захищений паролем — лишаються обкладинка й назва
+      async file(m, e, lbl) {
+        if (!isPdf(m)) return null;
+        const c = await docs.cover(m, e).catch(() => ({})), out = { tag: 'div', a: '', pic: '', w: c.w, h: c.h, pages: c.pages, note: '' }, no = (why, note) => { skipped.push(`${lbl} (${why})`); out.note = note || why; return out; };
+        if (c.blob) { const u = c.w > c.h ? await blobToDataUrl(c.blob) : await window.CSDocs.small(c.blob).catch(() => ''); if (isPoster(u)) { out.pic = ` src="${u}"`; totalBytes += Math.round(u.length * 0.75); } }
+        const room = () => Math.max(0, Math.min(MAX_EMBED_SINGLE, MAX_EMBED_TOTAL - totalBytes));
+        let r = null;
+        try { const src = await docs.file(m, e); if (src.size > room()) return no('завеликий для цього файлу'); r = await window.PdfClean.make(await src.all()); }
+        catch (x) { return x && x.code === 'password' ? no('захищений паролем') : no('недоступно на пристрої', 'файл недоступний'); }
+        if (r.blob.size > room()) return no('завеликий для цього файлу');
+        totalBytes += r.blob.size; out.tag = 'a'; out.a = ` href="${(await blobToDataUrl(r.blob)).replace(/^data:[^;,]*/, 'data:application/pdf')}" download="${escHtml(window.CSDocs.nameOf(m).replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'document')}.pdf"`;
+        return out;
       }
     };
   }
@@ -1764,7 +1796,12 @@ function mount(a) {
         if (isPoster(m.poster)) return { a: lazy ? reg('pos', m, e) : ` src="${m.poster}"`, fix: fix(m), thumb: true, note };
         return null;
       },
-      audio: (m, e) => (m.blob || m.voice || m.full || m.view || m.transit) ? { a: reg('aud', m, e) } : null
+      audio: (m, e) => (m.blob || m.voice || m.full || m.view || m.transit) ? { a: reg('aud', m, e) } : null,
+      // документ PDF (2.23.0): дотик відкриває його над розділом (docs.chapter); обкладинка — k 'dcov'
+      async file(m, e) {
+        if (!isPdf(m)) return null; const ok = docs.can(m), bare = await docs.bare(m);
+        return { tag: ok ? 'button' : 'div', a: ok ? ` data-doc="${items.push({ k: 'doc', m, e }) - 1}"` : '', pic: bare ? '' : reg('dcov', m, e), note: ok ? '' : docs.away() };
+      }
     };
   }
 
@@ -1792,6 +1829,7 @@ function mount(a) {
         throw new Error('none');
       }
       if (k === 'pos') return posterBlob(m.poster);
+      if (k === 'dcov') { const c = await docs.cover(m, e); if (!c.blob) throw Object.assign(new Error('none'), { bare: true }); it.c = c; return c.blob; }
       if (m.blob) return m.blob;
       if (k === 'img') {
         const p = m.view || m.thumb;
@@ -1817,8 +1855,14 @@ function mount(a) {
     }
     // обкладинка: маленька копія з картки вже стоїть (el._first, 2.20.0), велика лягає поверх неї й не блимає
     const put = (el, role, u) => { if (role === 'bg') el.style.backgroundImage = `url('${u}')` + (el._first ? `,url('${el._first}')` : ''); else el.setAttribute(role === 'poster' ? 'poster' : 'src', u); };
+    // обкладинка документа стала на місце: тепер відомо, яка вона й скільки в ньому сторінок
+    const fitDoc = (el, c) => {
+      const p = c && el.closest('.pdf'), t = p && p.querySelector('small'); if (!p) return;
+      if (c.w > 0 && c.h > 0) { p.classList.toggle('flat', c.w > c.h); p.classList.toggle('tall', c.w <= c.h); el.parentNode.style.aspectRatio = '1/' + chShape(c.w, c.h); }
+      if (c.pages && !/\d/.test(t.textContent)) t.textContent = t.textContent.replace('PDF', 'PDF · ' + window.CSDocs.pagesOf(c.pages));
+    };
     const nameOf = (it, role) => { const n = it.k === 'cover' ? it.m.path : it.m.id; return urls && n ? role + ':' + n : ''; };
-    const old = (el, it, role) => { const x = urls && urls.get(nameOf(it, role)); if (!x) return false; const ap = x.d && el.closest('.ap'); if (ap && !ap.dataset.d) ap.dataset.d = x.d; put(el, role, x.u); return true; };
+    const old = (el, it, role) => { const x = urls && urls.get(nameOf(it, role)); if (!x) return false; const ap = x.d && el.closest('.ap'); if (ap && !ap.dataset.d) ap.dataset.d = x.d; put(el, role, x.u); fitDoc(el, x.c); return true; };
     function load(el, want) {
       const i = Number(el.dataset.mk), it = items[i];
       if (!it) return Promise.reject(new Error('none'));
@@ -1833,14 +1877,15 @@ function mount(a) {
         const p = (role === 'src' && it.k === 'vid' ? untilReady(get, beingMade(it.e || {}), () => el.isConnected && !!doc.defaultView, () => { waited = true; }) : get()).then(b => {
           if (!el.isConnected) return;
           const u = win.URL.createObjectURL(b), x = { u }, n = nameOf(it, role);  // адреса живе, поки відкрита сторінка глави
-          put(el, role, u); if (n) urls.set(n, x);
+          put(el, role, u); if (it.c) fitDoc(el, x.c = it.c); if (n) urls.set(n, x);
           // голосове: довжину беремо з самого файлу, щоб її було видно ще до того, як його ввімкнули
           const ap = it.k === 'aud' && el.closest('.ap');
           if (ap && !ap.dataset.d) chAudioDur(b).then(d => { if (d && !ap.dataset.d) { x.d = ap.dataset.d = String(d); el.dispatchEvent(new win.Event('durationchange')); } });
           if (waited && (hides !== hid || unseen(el))) throw new Error('later');  // поки чекали, сторінку прогорнули: саме не вмикається, ▶ запустить його одразу
         });
-        p.catch(() => {
+        p.catch(x => {
           jobs.delete(key);
+          if (x && x.bare) { const c = el.closest('.pdf'); if (c) { c.classList.remove('tall', 'flat'); c.classList.add('bare'); el.parentNode.removeAttribute('style'); el.remove(); } return; }  // обкладинки в документа не буде
           if (role === 'bg' && !el._first) { const h_ = el.style.getPropertyValue('--h'); el.className = 'hero'; el.removeAttribute('style'); if (h_) el.style.setProperty('--h', h_); }  // обкладинка не завантажилась: як розділ без фото
         });
         jobs.set(key, p);
@@ -1896,7 +1941,8 @@ function mount(a) {
     await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; await fn(items[k], k); } }));
   }
   // як chViewMedia, лише замість завантаження — номер файлу на сторінці (data-g); самі файли сторінка за посиланням бере з Google Drive
-  function chLinkMedia() {
+  // got — чисті копії документів для цього посилання (linkDocs)
+  function chLinkMedia(got) {
     const items = [];
     const reg = (k, m) => ` data-g="${items.push({ k, m }) - 1}"`, fix = chFix;
     return {
@@ -1915,11 +1961,39 @@ function mount(a) {
         if (isPoster(m.poster)) return { a: ` src="${m.poster}"`, fix: fix(m), thumb: true, note: LINK_NO_VIDEO };
         return null;
       },
-      audio: m => (m.voice || m.full || m.view || m.transit) ? { a: reg('aud', m) } : null
+      audio: m => (m.voice || m.full || m.view || m.transit) ? { a: reg('aud', m) } : null,
+      file(m) {
+        if (!isPdf(m)) return null; const d = got.ids.get(m.id), c = got.pics.get(m.id) || {}, u = isPoster(m.poster) ? m.poster : c.u;
+        return { tag: d ? 'button' : 'div', a: d ? ` data-doc="${items.push({ k: 'doc', d }) - 1}"` : '', pic: vidCover(m) ? reg('vthumb', m) : isPoster(u) ? ` src="${u}"` : '', w: c.w, h: c.h, pages: c.pages, note: d ? '' : got.no[m.id] === 'password' ? 'захищений паролем' : 'недоступний за посиланням' };
+      }
     };
+  }
+  /* Документи PDF за посиланням (2.23.0). Читач отримує не сам файл, а його чисту копію: без імен, дат, приміток і прихованих шарів (pdf-clean.js).
+     Копію робимо один раз; вона лежить поруч зі сторінками розділів, і всі посилання з цим документом мають ту саму. Не вийшло — читач бачить картку
+     з назвою, а чому саме, пам’ятає nodoc у записі посилання: файл із паролем, пошкоджений чи завеликий удруге не пробуємо, а файл, який поки є
+     лише на комп’ютері, шукаємо щоразу */
+  async function linkDocs(ch, cur, say) {
+    const got = { ids: new Map(), pics: new Map(), no: {}, wait: 0 }, list = new Map(), was = Object.fromEntries(Object.entries((cur && cur.nodoc) || {}).filter(([, why]) => /^(password|bad|big)$/.test(why)));
+    (ch.days || []).forEach(d => (d.entries || []).forEach(e => (e.media || []).forEach(m => { if (m.id && isPdf(m)) list.set(m.id, { m, e: { id: e.id, date: e.date || d.date } }); })));
+    if (!list.size) return got;
+    const found = await cloud.linkFiles([...list.keys()].map(cloud.docPath)), todo = [...list.keys()].filter(id => !found.get(cloud.docPath(id)) && !was[id] && docs.can(list.get(id).m));
+    for (const [id, { m, e }] of list) {
+      // обкладинки в Google Drive немає (архів веде комп’ютер): маленька картинка йде в саму сторінку
+      if (!vidCover(m) && !isPoster(m.poster)) { const c = await docs.cover(m, e).catch(() => null); if (c && c.blob) got.pics.set(id, { u: await window.CSDocs.small(c.blob).catch(() => ''), w: c.w, h: c.h, pages: c.pages }); }
+      const f = found.get(cloud.docPath(id)); if (f) { got.ids.set(id, { id: f.id, n: Number(f.size) || 0 }); continue; }
+      if (was[id] || !docs.can(m)) { got.no[id] = was[id] || 'pc'; continue; }
+      const n = todo.indexOf(id); say(`Готую документи: ${n} з ${todo.length}`, n, todo.length);
+      try { const r = await window.PdfClean.make(await (await docs.file(m, e)).all()); got.ids.set(id, { id: await cloud.putLinkDoc(id, r.blob), n: r.blob.size }); }
+      catch (x) {
+        if (x && /^(offline|auth|full|rate)$/.test(x.code)) throw x;
+        if (x && /^(password|bad|big|slow|pc|gone)$/.test(x.code)) got.no[id] = x.code; else got.wait++;  // файл ще їде до Google Drive
+      }
+    }
+    return got;
   }
   // які файли з Google Drive потрібні сторінці: src — сам файл, poster — обкладинка відео. Відео — спершу легка версія
   const linkPaths = ({ k, m }) => {
+    if (k === 'doc') return {};  // його копія вже відома (linkDocs)
     if (k === 'bg') return { src: m.m ? bestPic(m.m) || m.m.transit || m.m.sent || m.path : m.path };
     if (k === 'img') return { src: bestPic(m) || m.transit };
     if (k === 'vthumb') return { src: vidCover(m) };
@@ -1930,7 +2004,7 @@ function mount(a) {
   // свіжі шляхи копій із записів дня: файли з телефона, які вже обробив комп’ютер, копії голосових, легкі версії відео
   // (2.10.4) transit, sent — файл уже в Google Drive, хоч розділ створили, поки телефон його ще надсилав; копії в телефоні й обкладинки відео:
   // у розділі, який прийшов з іншого телефона, їх немає — у списку розділів картинок не зберігаємо, вони є в самих записах
-  const CLOUD_KEYS = ['thumb', 'view', 'full', 'lite', 'voice', 'transit', 'sent', 'w', 'h'];
+  const CLOUD_KEYS = ['thumb', 'view', 'full', 'lite', 'voice', 'transit', 'sent', 'w', 'h', 'pages'];
   const freshen = (m, from) => { CLOUD_KEYS.forEach(k => { if (from[k]) m[k] = from[k]; }); if (from.lq) m.lq = 1; else delete m.lq; };  // з’явилася чітка копія — позначка lq зникає (2.18.1)
   // onlyBare — перечитуємо лише дні, де чогось бракує, і дні з файлами, які могли вже переїхати на своє місце (chSent). Де архів збирає
   // застосунок, день спершу беремо з пам’яті телефона, а з Google Drive — лише коли там цього немає (2.18.1): розділ відкривається одразу
@@ -1956,13 +2030,16 @@ function mount(a) {
             freshen(m, fm);
             if (!m.transit && m.sent) m.transit = m.sent;
             if (!m.blob && fm.blob) m.blob = fm.blob;
-            if (m.kind === 'video' && !isPoster(m.poster) && isPoster(fm.poster)) m.poster = fm.poster;
+            if ((m.kind === 'video' || isPdf(m)) && !isPoster(m.poster) && isPoster(fm.poster)) m.poster = fm.poster;
           }
           if (e.media.some(chBare)) more = true;
         }
         if (!more) break;
       }
     });
+    // (2.23.0) запису цієї миті ніде не видно: новий телефон ще не прочитав чергу. Файл шукатимемо там, куди його надіслали,
+    // інакше посилання тихо лишилося б без цих фото
+    for (const d of days) for (const e of d.entries) for (const m of e.media) if (m.sent && !m.transit && !m.full) m.transit = m.sent;
     return Object.assign({}, ch, { days });
   }
   // розділ для перегляду й для файлу (2.10.4): якщо в ньому бракує файлів чи обкладинок відео, беремо їх із записів; усе на місці — записів не перечитуємо
@@ -1970,6 +2047,7 @@ function mount(a) {
   const chBare = m => {
     if (!m.id || m.blob) return false;
     if (m.kind === 'video') return !(vidPick(m) || m.transit) || !(m.view || m.thumb || isPoster(m.poster));
+    if (isDoc(m)) return isPdf(m) && !m.full && !m.transit;
     return !m.view && !m.thumb && !m.transit && (m.kind !== 'audio' || (!m.voice && !m.full));
   };
   // архів збирає застосунок (2.18.1): розділ пам’ятає файл у transit/, а запис тим часом міг стати на свій день — читаємо один день замість
@@ -2027,6 +2105,18 @@ function mount(a) {
     } catch (e) { if (e && (e.code === 'offline' || e.code === 'auth')) throw e; }
     return was || { id: '', v: c.v + '0', n: n || 1 };
   }
+  // закрити файли, які посиланню вже не потрібні. Чисті копії документів (own) зроблено лише для посилань, тож їх видаляємо зовсім. Повертає ті, з якими не вийшло
+  async function letGo(ids, own) {
+    const mine = new Set(own || []), bad = [];
+    for (const id of ids.filter(x => mine.has(x))) { try { await cloud.dropLink(id); } catch (e) { if (e && (e.code === 'offline' || e.code === 'auth')) throw e; bad.push(id); } }
+    return bad.concat(await cloud.linkAccess(ids.filter(x => !mine.has(x)), false));
+  }
+  // документи, які за посиланням не відкриються: скільки їх і чому. why — по одному слову на документ (nodoc)
+  function noDocs(why) {
+    const one = why.length === 1, k = why.every(x => x === why[0]) ? why[0] : '', T = { password: ['він захищений паролем', 'вони захищені паролем'], big: ['він завеликий', 'вони завеликі'], bad: ['файл пошкоджений', 'файли пошкоджені'], pc: ['він є лише на комп’ютері', 'вони є лише на комп’ютері'] };
+    const t = T[k] ? T[k][one ? 0 : 1] : one ? 'файл не вдалося прочитати' : 'вони захищені паролем, пошкоджені, завеликі або є лише на комп’ютері';
+    return `${one ? 'Один документ PDF' : window.CSDocs.count(why.length) + ' PDF'} за посиланням не ${one ? 'відкриється' : 'відкриються'}: ${t}. Читач побачить лише картку з назвою.`;
+  }
   // посилання змінюються по одному: так список відкритих файлів не плутається
   let linkQ = Promise.resolve();
   const linkSerial = fn => { const r = linkQ.then(fn); linkQ = r.catch(() => {}); return r; };
@@ -2037,12 +2127,12 @@ function mount(a) {
     say('Готую розділ…', 0, 0);
     const links = await cloud.getLinks(true), cur = links[ch.id] || null;
     if (opt.onlyIfOpen && !(cur && cur.id)) return null;
-    const R = chLinkMedia();
-    const fresh = await chFresh(ch), pg = await chapterBodyHtml(fresh, R);
+    const fresh = await chFresh(ch), got = await linkDocs(fresh, cur, say), R = chLinkMedia(got), pg = await chapterBodyHtml(fresh, R);
     const want = R.items.map(linkPaths);
     say('Шукаю файли розділу…', 0, 0);
     const found = await cloud.linkFiles(want.flatMap(w => [w.src, w.poster]));
     const media = R.items.map((it, i) => {
+      if (it.k === 'doc') return { k: 'doc', id: it.d.id, n: it.d.n };  // n — розмір: сторінка одразу знає, брати документ цілим чи частинами
       const w = want[i], s = w.src && found.get(w.src), q = w.poster && found.get(w.poster), o = { k: it.k };
       if (s) o.id = s.id;
       if (q) o.p = q.id;
@@ -2051,7 +2141,7 @@ function mount(a) {
       return o;
     });
     const files = [...new Set(media.flatMap(x => [x.id, x.p]).filter(Boolean))];
-    const missing = media.filter(x => !x.id).length;
+    const missing = media.filter(x => !x.id).length + got.wait, copies = [...got.ids.values()].map(x => x.id), copied = (cur && cur.docs) || [];
     const doc = { chapters_link: 1, title: pg.title, theme: pg.theme, body: pg.body, media };
     const sig = linkSig(JSON.stringify(doc));
     const same = () => ({ id: cur.id, code: cur.code, url: linkUrl(cur), card: cur.card, missing: cur.missing || 0, failed: 0, same: true });
@@ -2068,7 +2158,7 @@ function mount(a) {
     }
     const had = new Set(cur && !opt.force ? cur.files || [] : []), toOpen = files.filter(id => !had.has(id)), now = Date.now();
     // спершу записуємо, до чого відкриватимемо доступ: якщо зв’язок обірветься посередині, «Закрити доступ» однаково закриє все
-    if (toOpen.length || (redraw && !cur)) await cloud.setLink(ch.id, Object.assign({}, cur || {}, { id: (cur && cur.id) || null, title: pg.title, files: [...new Set([...((cur && cur.files) || []), ...toOpen])], stale: true, made: (cur && cur.made) || now }));
+    if (toOpen.length || (redraw && !cur)) await cloud.setLink(ch.id, Object.assign({}, cur || {}, { id: (cur && cur.id) || null, title: pg.title, files: [...new Set([...((cur && cur.files) || []), ...toOpen])], ...(copies.length ? { docs: [...new Set([...copied, ...copies])] } : {}), stale: true, made: (cur && cur.made) || now }));
     say(`Відкриваю доступ до файлів: 0 з ${toOpen.length}`, 0, toOpen.length);
     const failed = await cloud.linkAccess(toOpen, true, (d, n) => say(`Відкриваю доступ до файлів: ${d} з ${n}`, d, n));
     if (redraw && !sameDoc) { say('Готую картинку для повідомлення…', 1, 1); pic = await putCard(ch, card, wasPic, !!(cur && cur.id)); }
@@ -2091,10 +2181,12 @@ function mount(a) {
     let keep = null; try { keep = await linkOthers(links, ch.id); } catch (_) {}
     const unneeded = ((cur && cur.files) || []).filter(id => !open.includes(id));
     const gone = keep ? unneeded.filter(id => !keep.has(id)) : [];
-    const left = !keep ? unneeded : gone.length ? await cloud.linkAccess(gone, false).catch(() => gone) : [];
+    const left = !keep ? unneeded : gone.length ? await letGo(gone, copied).catch(() => gone) : [], docsNow = [...new Set([...copies, ...left.filter(id => copied.includes(id))])];
     const rec = { id: fid, title: pg.title, files: [...open, ...left], sig, missing, stale: !!(missing || failed.length || left.length), made: doc.made, updated: now };
     if (pic) rec.card = pic;
     if (code) rec.code = code;
+    if (docsNow.length) rec.docs = docsNow;
+    if (Object.keys(got.no).length) rec.nodoc = got.no;
     await cloud.setLink(ch.id, rec);
     return { id: fid, code, url: linkUrl(rec), card: pic, missing, failed: failed.length };
   }
@@ -2107,7 +2199,7 @@ function mount(a) {
       const keep = await linkOthers(links, chId);  // спершу — що потрібне іншим посиланням: не вдалося дізнатися — нічого не змінюємо
       if (cur.id) await cloud.dropLink(cur.id);
       await cloud.dropCards(chId);  // і картинки превʼю
-      const failed = await cloud.linkAccess((cur.files || []).filter(id => !keep.has(id)), false);
+      const failed = await letGo((cur.files || []).filter(id => !keep.has(id)), cur.docs);
       if (failed.length) {
         await cloud.setLink(chId, Object.assign({}, cur, { id: null, card: null, files: failed, closing: true }));
         throw new Error('Не вдалося закрити доступ до всіх файлів розділу. Спробуй ще раз, коли буде зв’язок.');
@@ -2207,6 +2299,7 @@ function mount(a) {
       note.textContent = !cloud.isSignedIn() ? 'Щоб створити посилання, увійди в Google у вкладці «Архів».'
         : lost ? 'Посилання, які вже надіслано, працюють.'
         : on && cur.missing ? `${cur.missing} ${chPlural(cur.missing, ['файл', 'файли', 'файлів'])} ще не в Google Drive (їх надсилає телефон або обробляє комп’ютер): посилання оновиться само, коли вони там з’являться.`
+        : on && cur.nodoc ? noDocs(Object.values(cur.nodoc))
         : on ? 'Розділ відкривається в браузері так само, як тут. Його бачить кожен, у кого є посилання.'
         : 'Розділ відкриється в браузері так само, як тут: без входу і без застосунку. Його побачить кожен, у кого є посилання.';
     };
@@ -2308,7 +2401,7 @@ function mount(a) {
       if (o.host) { const [a, b] = edges(); doc.documentElement.style.setProperty('--sat', a); doc.documentElement.style.setProperty('--sab', b); }
       const first = heroFirst(win, doc, o.first);
       chViewLoader(win, doc, R.items);
-      win.chapterHost = Object.assign({ big: chBig(win, R.items) }, o.host || {});
+      win.chapterHost = Object.assign({ big: chBig(win, R.items) }, o.host || {}); win.chapterDoc = docs.chapter(fr, R.items);
       win.chapterInit();
       fr.style.visibility = '';
       await first;
@@ -2401,6 +2494,7 @@ function mount(a) {
   /* Новий розділ збирається на очах (making.js, 2.20.0): із днів календаря в скляну картку злітаються його записи, і готова картка виростає в розділ.
      makingOf — заготовка (маленькі картинки наперед); null — сцени не буде, розділ просто плавно відкриється */
   async function smallPic(m, e) {
+    if (isPdf(m)) return docs.cover(m, e).then(c => c.blob || null);
     for (const p of [m.thumb, isImgPath(m.view) ? m.view : '']) if (p) { try { return await cloud.getMedia(p); } catch (_) {} }
     if (isPoster(m.poster)) return posterBlob(m.poster);
     return m.kind === 'image' ? coverBlob({ path: '', m, e: { id: e.id, date: e.date } }, true) : null;
@@ -3036,7 +3130,7 @@ function mount(a) {
   const signedOut = () => { const c = cloud.state ? cloud.state() : {}; return c.status === 'signed_out' || (c.status === 'signing_in' && !(cloud.hasSession && cloud.hasSession())); };
   if (window.CSWide) W = window.CSWide.mount({
     cloud, app: a.app, onTimeline: a.onTimeline, isoDay, pad, CH_MONTHS, CH_MONTHS_N, CH_WEEKDAYS, CH_THEMES, CH_V, chPlural, fmtSec, isDeletedLocal, markDeletedLocal, hasPc, pcDrive,
-    isPoster, posterBlob, isVidPath, isVisual, isCircleMedia, textOf, lookOf, sentText, mediaEl, voicePlayerEl, transitMedia, readTlSnap, saveTlSnap, startBlock,
+    docs, isPoster, posterBlob, isVidPath, isVisual, isCircleMedia, textOf, lookOf, sentText, mediaEl, voicePlayerEl, transitMedia, readTlSnap, saveTlSnap, startBlock,
     chapterBodyHtml, chViewMedia, chViewLoader, chWhole, coverOf, coverBlob, chBig, chRange, chNormStyle, chFocus, chPcOnlyVideos, chOrigText, entryKey, mediaKey, draftOf, chFace, chBox, chOpen, heroFirst, makingOf, birth, shareSheet, askDeleteChapter, drawChapters, signedOut,
     newChapter: () => editOrCreateChapter(null),
     hush: () => pauseOtherVideos(null), playing: () => voices.size > 0 || [...document.querySelectorAll('video,audio')].some(v => !v.paused),

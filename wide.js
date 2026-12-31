@@ -401,7 +401,8 @@ function mount(K) {
     catch (x) { app.toast('Файл не завантажився. Спробуй ще раз.'); }
     b.disabled = false;
   }
-  const other = (m, e) => K.isCircleMedia(m, e) ? el('div', 'w-round', K.mediaEl(m, e, false)) : sound(m, e);
+  // документ PDF — та сама картка з обкладинкою, що на телефоні (docs.js, 2.23.0)
+  const other = (m, e) => K.isCircleMedia(m, e) ? el('div', 'w-round', K.mediaEl(m, e, false)) : window.CSDocs.isPdf(m) ? K.docs.card(m, e) : sound(m, e);
   // публікація: одна картка. Угорі фото й відео (кілька гортаються вбік), під ними повний текст, далі голосові, файли й посилання
   function pub(e, vis, rest) {
     const n = vis.length, slides = vis.map(m => m.kind === 'video' ? film(e, m) : shot(e, m)), t = para(e), l = links(e), some = t || l || rest.length; let top = slides[0], under = null;
@@ -732,7 +733,8 @@ function mount(K) {
 
   /* ---------- вікна ---------- */
   // поки відкрите вікно, сторінка під ним не гортається; розділ, майстер і фото займають усе вікно
-  function lock() { const full = on && !!(viewer || reader || wiz), any = full || (on && (!!$('.w-back,.ch-share') || !sheet().hidden)); root.classList.toggle('w-lock', any); root.classList.toggle('w-full', full); [side, unfold, ...$$('main')].forEach(n => { if (n) n.inert = any; }); trail(); }
+  function lock() { const full = on && !!(viewer || reader || wiz), pdf = on && window.PdfView.on(), any = full || pdf || (on && (!!$('.w-back,.ch-share') || !sheet().hidden)); root.classList.toggle('w-lock', any); root.classList.toggle('w-full', full); [side, unfold, ...$$('main')].forEach(n => { if (n) n.inert = any; }); trail(); }
+  addEventListener('pdfview', () => { if (built) lock(); });
   const back = () => { const f = document.activeElement; return () => { if (f && f.isConnected && f.focus) f.focus({ preventScroll: true }); }; };
   let asking = null;
   function ask(text, yes, no) {
@@ -1043,7 +1045,7 @@ function mount(K) {
         if (!(whole.days || []).length) d.querySelector('main').innerHTML = `<p class="nothing">${o.edit ? 'У цьому періоді немає обраних записів.' : 'У розділі немає записів.'}</p>`;
         if (o.edit) d.querySelectorAll('main>.day>.dh').forEach(h => { const b = d.createElement('button'); b.type = 'button'; b.className = 'nm'; const t = h.querySelector('.dtt'); if (t) t.before(b); else h.append(b); });
         const first = o.first && !shown_ ? K.heroFirst(win_, d, o.first) : null;
-        K.chViewLoader(win_, d, R.items, o.edit ? urls : null); win_.chapterHost = { big: K.chBig(win_, R.items), home: o.home || (() => {}) };
+        K.chViewLoader(win_, d, R.items, o.edit ? urls : null); win_.chapterHost = { big: K.chBig(win_, R.items), home: o.home || (() => {}) }; win_.chapterDoc = K.docs.chapter(fr, R.items);
         const real = win_.addEventListener; win_.addEventListener = (...a) => { heard.push(a); return real.apply(win_, a); };
         try { win_.chapterInit(); } finally { delete win_.addEventListener; }
         shown_ = true; if (o.edit) { names(Object.assign({}, ch, { intro: K.chNormStyle(ch).intro })); drag(); } fit();
@@ -1136,7 +1138,7 @@ function mount(K) {
       a.oninput = () => { S.dayTitles[d.date] = a.value; spoken(); }; b.oninput = () => { S.dayTexts[d.date] = b.value; spoken(); };
       a.onfocus = b.onfocus = () => pg.goTo(d.date); a.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); b.focus(); } };
       list.forEach(x => {
-        const pic = x.m && pics_(x.m), say_ = x.t || (x.m && (x.m.kind === 'audio' ? 'Голосове' + (x.m.duration ? ', ' + K.fmtSec(x.m.duration) : '') : x.m.kind === 'image' ? 'Фото: ' + (x.m.name || '') : x.m.kind === 'video' ? 'Відео' : 'Файл: ' + (x.m.title || x.m.name || '')));
+        const pic = x.m && pics_(x.m), say_ = x.t || (x.m && (x.m.kind === 'audio' ? 'Голосове' + (x.m.duration ? ', ' + K.fmtSec(x.m.duration) : '') : x.m.kind === 'image' ? 'Фото: ' + (x.m.name || '') : x.m.kind === 'video' ? 'Відео' : (window.CSDocs.isPdf(x.m) ? 'PDF: ' : 'Файл: ') + window.CSDocs.nameOf(x.m)));
         const c = pic ? btn('w-th', (x.m.kind === 'video' ? 'Відео' : 'Фото') + ', ' + w, null, x.m.kind === 'video' && ic('play')) : btn('w-t', '', null, el('span', '', say_)); if (pic) { c._m = x.m; c.title = words(x.e).slice(0, 200) || w; } else c.title = say_.slice(0, 300);
         c.onclick = () => { x.set.has(x.k) ? x.set.delete(x.k) : x.set.add(x.k); changed(d.date); }; x.n = c; g.append(c);
       });
@@ -1226,6 +1228,7 @@ function mount(K) {
   function escape_() {
     const m = menuOpen(), share = $('#ch-share'), h_ = $('#help-sheet');
     if (asking) asking(false);
+    else if (window.PdfView.on()) window.PdfView.close();
     else if (m) { shut(); m.focus({ preventScroll: true }); }
     else if (share) { if (share._shut) share._shut(); }
     else if (h_) h_.remove();

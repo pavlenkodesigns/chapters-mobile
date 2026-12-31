@@ -502,8 +502,26 @@ function create(opts) {
     if (opt.noCache) { const w = blurs.get(path); if (w) sharpen(Object.assign({ blob }, w)); return blob; }
     await keepBlob(path, blob); return blob;
   }
-  async function keepBlob(path, blob) {  // покласти в пам’ять телефона, а найдавніші, які давно не дивилися, прибрати
-    await tx('blobs', 'readwrite', s => s.put({ blob, size: blob.size }, path));
+  /* (2.23.0) файл у Google Drive, який можна читати частинами: { size, all(хід) → увесь файл, read(від, до) → шматок }. Так великий PDF
+     відкривається, не завантажений цілим. Невеликий беремо цілим і пам’ятаємо в телефоні: удруге він відкриється одразу */
+  const PART_MIN = 8e6;
+  async function fileAt(path, size) {
+    let id = idOf.get(path) || '', n = id && size > 0 && size <= PART_MIN ? size : 0;  // великий читатимемо частинами: його розмір має бути точним, тож питаємо в самого Google
+    if (!n) {
+      let f = null; if (id) try { f = await (await gfetch(`${API}/files/${id}?fields=id,size`)).json(); } catch (e) { if (e.code !== 'notfound') throw e; idOf.delete(path); }
+      if (!f) f = await findFile(path); if (!f) throw new CloudError('notfound', 'Файлу немає в Google Drive.');
+      id = f.id; n = Number(f.size) || 0;
+    }
+    return { size: n, all: onProgress => getMedia(path, { noCache: n > PART_MIN, onProgress }), read: async (a, b) => {
+      const r = await gfetch(`${API}/files/${id}?alt=media`, { headers: { Range: `bytes=${a}-${b - 1}` } }), u = await r.arrayBuffer(); return r.status === 206 ? u : u.slice(a, b);
+    } };
+  }
+  /* (2.23.0) обкладинка документа, якої в Google Drive немає: її зробив сам телефон (docs.js). Лежить поруч із копіями фото й так само зникає,
+     коли на неї давно не дивилися. doc — { pages, w, h } або { none: 'password' }: у цього файлу обкладинки не буде */
+  const docSeen = id => tx('blobs', 'readonly', s => s.get('pdf:' + id)).then(c => c && c.doc ? Object.assign({ blob: c.blob }, c.doc) : null, () => null);
+  const keepDoc = (id, blob, doc) => keepBlob('pdf:' + id, blob || new Blob([]), { doc }).catch(() => {});
+  async function keepBlob(path, blob, more) {  // покласти в пам’ять телефона, а найдавніші, які давно не дивилися, прибрати
+    await tx('blobs', 'readwrite', s => s.put(Object.assign({ blob, size: blob.size }, more), path));
     const idx = (await kvGet('blobidx')) || {}; idx[path] = { t: o.now(), s: blob.size };
     let total = 0; const keys = Object.keys(idx).sort((a, b) => idx[a].t - idx[b].t); keys.forEach(k => total += idx[k].s);
     while (keys.length > 1 && (total > 150e6 || keys.length > 500)) { const k = keys.shift(); total -= idx[k].s; delete idx[k]; await tx('blobs', 'readwrite', s => s.delete(k)); }
@@ -613,7 +631,7 @@ function create(opts) {
       updated_at: p.updated_at, sentAt: x.sentAt || 0, hasOriginalOnDesktop: false, cloudPreviewOnly: false, pending: x.state,
       media: (x.files || []).map(f => [f, sent(f.mid)]).map(([f, m]) => (learn(m), { id: f.mid, name: f.name, kind: f.kind, size: f.size, title: f.title || '', blob: cleanBlob(f),
         // (2.18.0) чіткі копії, які поклав у Drive той, хто надсилав, форма фото й довжина голосового
-        thumb: m.thumb || null, view: m.view || null, full: null, ...(m.lite ? { lite: m.lite } : {}), ...(m.w && m.h ? { w: m.w, h: m.h } : {}), ...(m.duration ? { duration: m.duration } : {}),
+        thumb: m.thumb || null, view: m.view || null, full: null, ...(m.lite ? { lite: m.lite } : {}), ...(m.w && m.h ? { w: m.w, h: m.h } : {}), ...(m.duration ? { duration: m.duration } : {}), ...(m.pages ? { pages: m.pages } : {}),
         // копії в телефоні вже немає (або в телефоні лише зменшена копія фото), а сам файл лежить у Google Drive (transit/):
         // звідти його й відкриваємо, поки ПК не обробив запис
         transit: (!f.blob || f.small) && f.done && f.transitName ? 'transit/' + f.transitName : null,
@@ -672,6 +690,7 @@ function create(opts) {
         if (okPath(m.lite)) x.lite = m.lite;  // легка копія довгого відео (2.19.0)
         if (okNum(m.w, 1e5) && okNum(m.h, 1e5)) { x.w = m.w; x.h = m.h; }
         if (okNum(m.duration, 1e5)) x.duration = m.duration;
+        if (okNum(m.pages, 1e5)) x.pages = Math.round(m.pages);  // скільки сторінок у документі PDF (2.23.0)
         for (const z of ['v', 't', 'l', 'f']) if (m.ids && typeof m.ids[z] === 'string' && /^[\w-]{3,120}$/.test(m.ids[z])) (x.ids = x.ids || {})[z] = m.ids[z];
         return x;
       });
@@ -1116,6 +1135,10 @@ function create(opts) {
   // картинка превʼю (2.11.0): <id розділу>.<мітка>.jpg поруч зі сторінкою. Нова картинка — новий файл, тож старої ніхто не покаже з кешу
   const cardName = (chId, v) => linkName(chId).replace(/json$/, v + '.jpg');
   const putCard = async (chId, v, blob) => newId(await upload(['chapters', 'links'], cardName(chId, v), blob, 'image/jpeg'));
+  /* чиста копія документа для читачів посилання (2.23.0, pdf-clean.js): лежить поруч зі сторінками розділів. Назву дає номер файлу запису, тож усі
+     посилання з тим самим документом мають одну копію */
+  const docPath = id => `chapters/links/doc-${String(id || '').replace(/[^\w-]/g, '_').slice(0, 120)}.pdf`;
+  const putLinkDoc = async (id, blob) => newId(await upload(['chapters', 'links'], split(docPath(id))[1], blob, 'application/pdf'));
   // прибрати картинки превʼю розділу, крім keep (id): шукаємо за назвою, тож зникають і ті, які не встигли потрапити до запису
   async function dropCards(chId, keep) {
     const pre = cardName(chId, '').slice(0, -4);  // «<id розділу>.»: крапок у самому id немає (linkName)
@@ -1285,6 +1308,7 @@ function create(opts) {
     }
     const kind = classify(name, type);
     if (!name || /^(image|photo|video|blob|file|audio)\.\w+$/i.test(name)) name = `${kind === 'image' ? 'photo' : kind}_${stamp.replace(/:/g, '-')}_${i}${extOf(name) || (kind === 'image' ? '.jpg' : '')}`;
+    if (kind === 'file' && /^application\/(x-)?pdf$/i.test(type) && !/\.pdf$/i.test(name)) name += '.pdf';  // документ PDF упізнаємо далі за назвою (2.23.0)
     if (out.size > MAX_FILE) throw new CloudError('toobig', `Файл «${name}» завеликий (максимум 200 МБ).`);
     return { blob, parts, name, kind, mime: type || 'application/octet-stream', size: out.size, sha: await sha256Blob(out, o.crypto), geo: c.geo, cl };
   }
@@ -1292,7 +1316,7 @@ function create(opts) {
     const x = Object.assign({ opid: op.opid, op, state: 'queued', created: o.now(), tries: 0, files: files || [], error: '' }, extra || {});
     await putOp(x); await countOps(); flush().catch(() => {}); return x;
   }
-  /* saveEntry({date, text, files:[File], type, private, posters, covers, lengths}) — тип запису обирає людина (2.6.0):
+  /* saveEntry({date, text, files:[File], type, private, posters, covers, lengths, docs}) — тип запису обирає людина (2.6.0):
      - без файлів: нотатка (просто текст);
      - один файл: «Замітка» — файл із підписом і позначкою style: 'note'. Так само голосове чи кружечок із текстом;
      - «Публікація» (допис, kind 'post'): type 'post' з одним фото чи відео (не кружечком) або будь-які два файли й більше.
@@ -1300,6 +1324,7 @@ function create(opts) {
      Позначка style потрібна, щоб відрізнити нову замітку з довгим підписом від старих записів: у них тип вгадуємо за довжиною підпису.
      posters — Map(File → data:image/…): обкладинки відео, які зробив телефон. Вони йдуть разом із записом в inbox/ (ПК це поле пропускає).
      covers — Map(File → Blob): той самий кадр відео, але чіткий, на весь екран; lengths — Map(File → секунди): довжина голосового (2.18.0).
+     docs — Map(File → { pages, w, h, blob }): документ PDF: скільки сторінок і обкладинка, тобто перша сторінка (2.23.0). У posters і covers — вона ж.
      Файли йдуть уже без службових даних (prep), а місце зйомки — полем geo в самому записі: його бачить лише власник архіву (2.13.0).
      Дата з файлу (useFileDate) прибрана в 2.6.0: запис іде в день, обраний у вікні */
   async function saveEntry(a) {
@@ -1310,7 +1335,8 @@ function create(opts) {
     const prepared = []; let i = 0;
     for (const f of list) {
       const pr = await prep(f, ++i, hmsOf(now)), of = m => m && typeof m.get === 'function' ? m.get(f) : null;
-      if (pr.kind === 'video') { pr.poster = posterOf(f); pr.cover = selfKept() ? of(a.covers) || null : null; }
+      if (pr.kind === 'file') pr.doc = of(a.docs) || null;
+      if (pr.kind === 'video' || pr.doc) { pr.poster = posterOf(f); pr.cover = selfKept() ? of(a.covers) || null : null; }
       if (pr.kind === 'audio' && of(a.lengths) > 0) pr.duration = Math.round(of(a.lengths) * 10) / 10;
       prepared.push(pr);
     }
@@ -1324,9 +1350,11 @@ function create(opts) {
       return { mid, name: p.name, kind: p.kind, mime: p.mime, size: p.size, sha: p.sha, blob: p.blob, parts: p.parts, transitName: tn, done: false, cl: p.cl, cover: p.cover || null };
     });
     op.media = files.map((f, n) => Object.assign({ id: f.mid, name: f.name, kind: f.kind, size: f.size, sha: f.sha, transit: 'transit/' + f.transitName }, prepared[n].poster ? { poster: prepared[n].poster } : {},
-      prepared[n].duration ? { duration: prepared[n].duration } : {},
+      prepared[n].duration ? { duration: prepared[n].duration } : {}, prepared[n].doc ? { pages: prepared[n].doc.pages, w: prepared[n].doc.w, h: prepared[n].doc.h } : {},
       prepared[n].geo ? { geo: prepared[n].geo } : {}, f.cl ? { cl: f.cl } : {}));
-    for (const f of files) if (f.kind === 'video' || f.kind === 'audio') keepNear(f.mid, f.blob);
+    for (const f of files) if (f.kind !== 'image') keepNear(f.mid, f.blob);
+    // програма на ПК обкладинки з запису не бере: пам’ятаємо її тут, щоб картка документа на цьому телефоні лишилася з обкладинкою
+    prepared.forEach((p, n) => { if (p.doc && p.doc.blob) keepDoc(files[n].mid, p.doc.blob, { pages: p.doc.pages, w: p.doc.w, h: p.doc.h }); });
     const x = await enqueue(op, files);
     return [x.op.id];
   }
@@ -1773,8 +1801,8 @@ function create(opts) {
 
   return {
     init, signIn, resume, signOut, keep, refresh, flush, retryFailed, retryOp, dropOp, getQuota: () => st.quota, refreshQuota, MAX_FILE,
-    getDay, listMonth, listDates, search, searchArchive, listChapters, listLocalChapters, getChapterBuilds, saveLocalChapter, deleteLocalChapter, syncChapters: syncChaptersToDrive, getMedia, processedMedia, nearFile: id => near.get(id) || null, dropNear: id => { near.delete(id); }, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps, slimSent, cleanSent, tidy,
-    linkFiles, linkAccess, putLink, putCard, dropCards, dropLink, getLinks, setLink, pcLinkFiles,
+    getDay, listMonth, listDates, search, searchArchive, listChapters, listLocalChapters, getChapterBuilds, saveLocalChapter, deleteLocalChapter, syncChapters: syncChaptersToDrive, getMedia, fileAt, docSeen, keepDoc, processedMedia, nearFile: id => near.get(id) || null, dropNear: id => { near.delete(id); }, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps, slimSent, cleanSent, tidy,
+    linkFiles, linkAccess, putLink, putCard, dropCards, dropLink, docPath, putLinkDoc, getLinks, setLink, pcLinkFiles,
     // розділи, видалені на ПК чи на цьому телефоні (посилання на них треба закрити)
     deletedChapters: async () => { const gone = await deletedChapterIds(); Object.keys(myDeleted()).forEach(id => gone.add(id)); return gone; },
     shrinkPhoto: b => shrinkImage ? shrinkImage(b) : Promise.resolve(b),  // копія фото до 1280 точок (для файлу глави)

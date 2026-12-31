@@ -1,16 +1,17 @@
 /* Rozdily: розділ за посиланням (2.10.0). Сторінку c.html відкриває людина, якій надіслали посилання на розділ, — без входу
    в Google і без застосунку. Адреса — /r/<код розділу> (у надісланих до 2.14.0 — /c/<номер>), віддає її помічник (functions/).
    Розділ і його файли лежать у Google Drive автора, але сторінка бере їх не там, а в помічника: вміст розділу — …/doc, відео,
-   голосові — /f/<код>. Фото йдуть прямо з Google за тимчасовими адресами (/pics). Ключа Google і номерів файлів, за якими можна
+   голосові й документи — /f/<код>. Фото йдуть прямо з Google за тимчасовими адресами (/pics). Ключа Google і номерів файлів, за якими можна
    дізнатися, хто автор, сторінка не знає (2.14.0). Оформлення й скрипт розділу — ті самі, що в застосунку, у файлі розділу й у
    програмі на комп’ютері (chapter-page.css, chapter-page.js), тож розділ виглядає так само.
    Вміст розділу приходить ззовні, тому перед показом лишаємо в ньому тільки те, з чого складається сторінка розділу:
    без скриптів, форм, вбудованих сторінок і чужих адрес файлів. */
 (function () {
 'use strict';
+const VER = (/\?v=\d+$/.exec((document.currentScript || {}).src || '') || [''])[0];  // номер версії: ?v=…
 const HERE = /^\/(?:r|c)\/[A-Za-z0-9_-]{8,300}(?=\/?$)/.exec(location.pathname);  // адреса цього розділу
 const HOME = 'https://my.rozdily.workers.dev/';  // де працює помічник: сюди ведуть і перші посилання — …/c.html#<номер> (2.10.0)
-const CODE = /^[pvaPVA][A-Za-z0-9_-]{24,280}$/;  // код файлу (functions/_codes.js)
+const CODE = /^[pvadPVAD][A-Za-z0-9_-]{24,280}$/;  // код файлу (functions/_codes.js)
 const PHOTO = /^https:\/\/lh[3-6]\.googleusercontent\.com\/[A-Za-z0-9_\/.=-]+$/;  // тимчасова адреса фото в Google
 const fileUrl = code => '/f/' + code;
 const getFile = (code, opt) => fetch(fileUrl(code), opt);
@@ -93,7 +94,7 @@ async function sorry(code, known) {
 const TAGS = new Set(['header', 'nav', 'main', 'footer', 'section', 'article', 'aside', 'div', 'span', 'p', 'b', 'i', 'em', 'small', 'strong', 'br',
   'h1', 'h2', 'h3', 'h4', 'a', 'button', 'figure', 'figcaption', 'label', 'input', 'img', 'video', 'audio', 'svg', 'path']);
 const ATTRS = new Set(['class', 'id', 'style', 'alt', 'loading', 'type', 'hidden', 'popover', 'popovertarget', 'popovertargetaction', 'aria-label',
-  'href', 'target', 'rel', 'aria-hidden', 'data-s', 'data-d', 'data-g', 'controls', 'playsinline', 'webkit-playsinline', 'preload', 'viewbox', 'd', 'src', 'poster']);
+  'href', 'target', 'rel', 'aria-hidden', 'data-s', 'data-d', 'data-g', 'data-doc', 'controls', 'playsinline', 'webkit-playsinline', 'preload', 'viewbox', 'd', 'src', 'poster']);
 const DATA_IMG = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;  // маленька обкладинка, яку зробив телефон
 const BAD_CSS = /url\s*\(|expression|@import|javascript:|behavior|\\|<|>/i;
 const OK_ATTR = {
@@ -101,7 +102,7 @@ const OK_ATTR = {
   src: v => DATA_IMG.test(v), poster: v => DATA_IMG.test(v),
   style: v => !BAD_CSS.test(v),
   id: v => /^[A-Za-z0-9_-]{1,80}$/.test(v), popovertarget: v => /^[A-Za-z0-9_-]{1,80}$/.test(v),
-  'data-g': v => /^\d{1,6}$/.test(v), 'data-d': v => /^\d{1,6}(\.\d{1,3})?$/.test(v), 'data-s': v => v.length <= 200,
+  'data-g': v => /^\d{1,6}$/.test(v), 'data-doc': v => /^\d{1,6}$/.test(v), 'data-d': v => /^\d{1,6}(\.\d{1,3})?$/.test(v), 'data-s': v => v.length <= 200,
   target: v => v === '_blank', type: v => v === 'button' || v === 'checkbox', d: v => /^[0-9MmLlHhVvCcSsQqTtAaZz .,-]{1,2000}$/.test(v)
 };
 function clean(root) {
@@ -121,9 +122,9 @@ function dropComments(root) {
   while (w.nextNode()) out.push(w.currentNode);
   out.forEach(n => n.remove());
 }
-const KINDS = new Set(['bg', 'img', 'vthumb', 'vid', 'aud']);
+const KINDS = new Set(['bg', 'img', 'vthumb', 'vid', 'aud', 'doc']);
 const TYPE_RE = /^(audio|video)\/[a-z0-9.+-]{1,40}$/;
-const item = x => x && KINDS.has(x.k) ? { k: x.k, f: CODE.test(x.f || '') ? x.f : '', p: CODE.test(x.p || '') ? x.p : '', t: TYPE_RE.test(x.t || '') ? x.t : '' } : null;
+const item = x => x && KINDS.has(x.k) ? { k: x.k, f: CODE.test(x.f || '') ? x.f : '', p: CODE.test(x.p || '') ? x.p : '', t: TYPE_RE.test(x.t || '') ? x.t : '', n: x.n > 0 ? Math.floor(x.n) : 0 } : null;
 
 // довжина голосового з самого файлу (на iPhone плеєр не знає її, поки голосове не ввімкнули) — як у застосунку
 async function audioDur(blob) {
@@ -137,11 +138,37 @@ async function audioDur(blob) {
   } catch (_) { return 0; }
 }
 
+/* --- документи PDF (2.23.0): дотик до картки відкриває файл на весь екран над розділом, як у застосунку (pdf-view.js). Потрібне для цього
+   завантажуємо, лише коли в розділі є документ. Великий файл беремо частинами: тільки те, що потрібно сторінкам на екрані --- */
+function papers(get) {
+  if (!document.querySelector('.pdf[data-doc]')) return;
+  const add = (tag, at) => new Promise((res, rej) => { const n = document.createElement(tag); Object.assign(n, at); n.onload = res; n.onerror = () => { n.remove(); rej(Object.assign(new Error('net'), { code: 'net' })); }; document.head.append(n); });
+  let got = null; const tools = () => got || (got = Promise.all([add('link', { rel: 'stylesheet', href: '/pdf-view.css' + VER }), add('script', { src: '/pdf-doc.js' + VER }), add('script', { src: '/pdf-view.js' + VER })]).catch(e => { got = null; throw e; }));
+  const part = async (code, opt) => { const r = await fetch(fileUrl(code), opt); if (!r.ok) throw Object.assign(new Error('http ' + r.status), { status: r.status }); return r; };
+  // файл: { size, all(хід) → увесь, read(від, до) → шматок } — див. pdf-doc.js
+  async function source(it) {
+    let size = it.n; const code = it.f;
+    if (!size) { const r = await part(code, { headers: { Range: 'bytes=0-0' } }); size = Number((/\/(\d+)$/.exec(r.headers.get('content-range') || '') || [])[1]) || Number(r.headers.get('content-length')) || 0; if (r.body) r.body.cancel().catch(() => {}); }
+    return { size, read: async (a, b) => { const r = await part(code, { headers: { Range: `bytes=${a}-${b - 1}` } }), u = await r.arrayBuffer(); return r.status === 206 ? u : u.slice(a, b); },
+      all: async on => {
+        const r = await part(code), all = Number(r.headers.get('content-length')) || size; if (!on || !r.body) return new Blob([await r.arrayBuffer()], { type: 'application/pdf' });
+        const rd = r.body.getReader(), list = []; let n = 0; for (;;) { const x = await rd.read(); if (x.done) break; list.push(x.value); on(n += x.value.length, all); } return new Blob(list, { type: 'application/pdf' });
+      } };
+  }
+  window.chapterDoc = async (el, o) => {
+    const i = Number(el.dataset.doc), name = (el.querySelector('.pt b') || el).textContent;
+    try { await tools(); } catch (_) { return sorry('', 'net'); }
+    const it = await get(i).catch(() => null); if (!it || !it.f) return sorry('', 'gone');
+    window.PdfView.open(Object.assign({ file: () => source(it), name, href: fileUrl(it.f), you: true }, o));
+  };
+  setTimeout(() => tools().catch(() => {}), 2500);  // наперед, але вже після самого розділу
+}
+
 /* --- файли сторінки: що видно (і трохи нижче) — одразу; відео — коли його вмикають, і грає воно одразу, частинами.
    Голосове завантажуємо цілим (воно маленьке): так видно його довжину і воно грає на будь-якому телефоні --- */
 function loader(media, more) {
   const jobs = new Map();
-  const queue = list => { for (const m of list) { const c = !m || m.k === 'aud' ? '' : m.k === 'vid' ? m.p : m.f; if (c && !line.includes(c)) line.push(c); } };
+  const queue = list => { for (const m of list) { const c = !m || m.k === 'aud' || m.k === 'doc' ? '' : m.k === 'vid' ? m.p : m.f; if (c && !line.includes(c)) line.push(c); } };
   queue(media);
   // великий розділ: решта списку файлів приходить, поки людина вже дивиться початок
   if (more) more = more.then(list => { media.push(...list); more = null; queue(list); });
@@ -199,6 +226,7 @@ function loader(media, more) {
     }
     return jobs.get(key);
   }
+  papers(async i => { if (more && i >= media.length) await more; return media[i]; });
   // те, що ввімкнули чи відкрили на весь екран. Голосове не відкрилося — кажемо чому (про відео каже job)
   window.chapterNeed = (el, twin) => load(el, el.tagName === 'VIDEO' ? 'full' : 'show', twin).catch(e => { const it = media[Number(el.dataset.g)]; if (it && it.f && it.k === 'aud') sorry(it.f); throw e; });
   const show = el => {

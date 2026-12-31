@@ -34,12 +34,12 @@ function calendar(dates, MONTHS, must) {
 }
 
 /* ---------- що летить ----------
-   k: p — фото, v — відео, o — кружечок, a — голосове, n — нотатка */
+   k: p — фото або обкладинка документа PDF, v — відео, o — кружечок, a — голосове, n — нотатка */
 function itemsOf(ch, kit) {
   const out = [];
   (ch.days || []).forEach(d => (d.entries || []).forEach(e => {
     const add = (k, m, t) => out.push({ k, m, t, e, d: d.date, i: out.length }), text = kit.textOf(e).trim();
-    (e.media || []).forEach(m => { if (m.kind === 'image') add('p', m); else if (m.kind === 'video') add(kit.circle(m, e) ? 'o' : 'v', m); else if (m.kind === 'audio') add('a', m); });
+    (e.media || []).forEach(m => { if (m.kind === 'image' || window.CSDocs.isPdf(m)) add('p', m); else if (m.kind === 'video') add(kit.circle(m, e) ? 'o' : 'v', m); else if (m.kind === 'audio') add('a', m); });
     if (text && !(e.media || []).length) add('n', null, text);
   }));
   return out;

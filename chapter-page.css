@@ -15,7 +15,7 @@ i.sat{position:absolute;left:0;top:0;width:0;height:var(--sat);visibility:hidden
 
 .gl{position:relative;display:inline-flex;align-items:center;justify-content:center;height:calc(42*var(--u));padding:0 calc(18*var(--u));border-radius:99px;color:var(--t);font-size:calc(15*var(--u));font-weight:500;line-height:1;letter-spacing:-.005em;white-space:nowrap;text-decoration:none;background:var(--soft);transition:color .3s,background-color .3s,opacity .2s}
 .gl:active{opacity:.55}
-.gl svg,.more svg,.lk>svg,.lk em svg{flex:none;width:calc(18*var(--u));height:calc(18*var(--u));fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.gl svg,.more svg,.lk>svg,.lk em svg,.pdf svg{flex:none;width:calc(18*var(--u));height:calc(18*var(--u));fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 
 /* обкладинка: один формат 5:4. Фото — фон самої .hero, показує його .cpic; --fx, --fy, --z — яку частину фото вибрала людина.
    Нижні кути фото не обрізані, а замальовані кольором сторінки (.hero.img::before): матове скло .cfrost розмиває все, що під ним, і за обрізаними кутами
@@ -82,7 +82,7 @@ figure.zam{margin:calc(34*var(--u)) 0}
 .ap-t{font:400 11px/1 var(--sans);color:var(--t2);font-variant-numeric:tabular-nums}
 .ap .ap-s{min-height:24px;padding:2px 9px;border-radius:999px;background:var(--s2);box-shadow:inset 0 0 0 .5px var(--line);color:var(--t);font:600 11px var(--sans);font-variant-numeric:tabular-nums}
 .ap audio{display:block;width:100%}html.js .ap audio{display:none}html:not(.js) .ap>:not(audio){display:none}
-.fileitem{margin:calc(18*var(--u)) 0;color:var(--t2);overflow-wrap:break-word}
+.fileitem{margin:calc(18*var(--u)) 0;color:var(--t2);overflow-wrap:break-word}.fileitem a{color:inherit}
 .post{margin:calc(34*var(--u)) calc(-1*var(--pp));background:var(--card);border-radius:var(--cr);padding:calc(16*var(--u)) var(--pp)}.post>:last-child{margin-bottom:0}
 .ptx{margin:0 0 calc(14*var(--u));white-space:pre-wrap;overflow-wrap:break-word}
 .aud{margin:0 0 calc(12*var(--u))}
@@ -122,6 +122,29 @@ figure.zam{margin:calc(34*var(--u)) 0}
 .lk em{display:grid;place-items:center;background:var(--soft);color:var(--t2)}
 .lk em svg{width:calc(24*var(--u));height:calc(24*var(--u));stroke-width:1.7}
 .lk>svg{width:calc(14*var(--u));height:calc(14*var(--u));color:var(--t2);opacity:.8}
+
+/* документи. PDF — картка з обкладинкою (це перша сторінка): стояча обкладинка — ліворуч від назви, лежача — на всю ширину. Інші файли — рядком, як посилання */
+.docs{display:grid;gap:calc(10*var(--u));margin:calc(34*var(--u)) calc(-1*var(--pp))}
+.post+.docs.in{margin-top:calc(-24*var(--u))}.docs+.lks{margin-top:calc(-24*var(--u))}
+.docs figcaption{padding:0 calc(var(--pp) + 4*var(--u))}
+.pdf{display:grid;width:100%;padding:calc(14*var(--u)) calc(18*var(--u)) calc(14*var(--u)) calc(14*var(--u));border-radius:var(--cr);background:var(--card);color:var(--t);text-align:left;text-decoration:none;line-height:1.3;transition:opacity .2s}
+button.pdf:active,a.pdf:active{opacity:.6}
+.pdf.tall{grid-template-columns:calc(118*var(--u)) minmax(0,1fr) calc(16*var(--u));align-items:center;gap:calc(18*var(--u))}
+.pdf.flat{grid-template-columns:minmax(0,1fr) calc(16*var(--u));align-items:center;gap:calc(14*var(--u)) calc(18*var(--u));padding:calc(12*var(--u)) calc(12*var(--u)) calc(16*var(--u))}
+.flat .sheet{grid-column:1/-1}.flat .pt{padding-left:calc(4*var(--u))}.flat>svg{margin-left:calc(-6*var(--u))}
+.sheet{position:relative;display:block;overflow:hidden;border-radius:calc(11*var(--u));background:#fff;aspect-ratio:1/1.4142}
+.sheet::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 max(.5px,calc(.7*var(--u))) rgba(128,128,136,.28)}
+.sheet svg{position:absolute;left:50%;top:50%;width:calc(38*var(--u));height:calc(38*var(--u));margin:calc(-19*var(--u));color:#b9b9c0;stroke-width:1.2}
+.sheet img{position:relative;display:block;width:100%;height:100%;object-fit:cover;object-position:50% 0}.sheet img:not([src]){visibility:hidden}
+.pt b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;overflow-wrap:anywhere;font-size:calc(18*var(--u));font-weight:600;letter-spacing:-.012em;line-height:1.25}
+.flat .pt b{-webkit-line-clamp:2}
+.pt small{display:block;margin-top:calc(5*var(--u));font-size:calc(13.5*var(--u));color:var(--t2)}
+.pdf>svg{width:calc(15*var(--u));height:calc(15*var(--u));color:var(--t2);opacity:.8}
+/* обкладинки немає (файл із паролем або є лише на комп’ютері): той самий рядок зі значком, що й для інших файлів */
+.pdf.bare{grid-template-columns:calc(76*var(--u)) minmax(0,1fr) calc(16*var(--u));align-items:center;gap:calc(14*var(--u));padding:calc(10*var(--u)) calc(18*var(--u)) calc(10*var(--u)) calc(10*var(--u))}
+.bare .sheet{aspect-ratio:1;border-radius:calc(14*var(--u));background:var(--soft)}.bare .sheet::after{content:none}
+.bare .sheet svg{width:calc(24*var(--u));height:calc(24*var(--u));margin:calc(-12*var(--u));color:var(--t2);stroke-width:1.7}
+.bare .pt b{-webkit-line-clamp:2;font-size:calc(17*var(--u));letter-spacing:-.01em;line-height:inherit}.bare .pt small{margin-top:calc(3*var(--u))}
 
 /* довгий текст тане, під ним неяскраве «Читати далі» */
 .fold{position:relative}.fold .txt{overflow:hidden;cursor:pointer}

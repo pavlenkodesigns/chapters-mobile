@@ -13,7 +13,7 @@ const place=e=>{const a=e.getBoundingClientRect();return{x:a.left,y:a.top,w:a.wi
 const ICON={x:'<path d="M6 6l12 12M18 6 6 18"/>',share:'<path d="M12 15V3.500M7.500 7.500 12 3l4.500 4.500M6 11.500H5A1.500 1.500 0 0 0 3.500 13v6.500A1.500 1.500 0 0 0 5 21h14a1.500 1.500 0 0 0 1.500-1.500V13a1.500 1.500 0 0 0-1.500-1.500h-1"/>',
 dots:'<circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/>',down:'<path d="m5 9 7 7 7-7"/>',up:'<path d="M12 20V4.500M5 11.500l7-7 7 7"/>',go:'<path d="M7 17 17 7M8.500 7H17v8.500"/>',
 link:'<path d="M10 13.500a4.200 4.200 0 0 0 6.100.300l3-3a4.200 4.200 0 0 0-6-6l-1.400 1.400M14 10.500a4.200 4.200 0 0 0-6.100-.300l-3 3a4.200 4.200 0 0 0 6 6l1.400-1.400"/>',left:'<path d="m15 5-7 7 7 7"/>',right:'<path d="m9 5 7 7-7 7"/>',
-play:'<path d="M8 5.140v14l11-7-11-7z"/>',pause:'<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>'};
+play:'<path d="M8 5.140v14l11-7-11-7z"/>',doc:'<path d="M13.500 3H7.500A1.500 1.500 0 0 0 6 4.500v15A1.500 1.500 0 0 0 7.500 21h9a1.500 1.500 0 0 0 1.500-1.500V7.500zM13.500 3v4.500H18"/>',pause:'<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>'};
 const svg=k=>'<svg viewBox="0 0 24 24" aria-hidden="true">'+ICON[k]+'</svg>',btn=(cls,label,k)=>'<button type="button" class="'+cls+'" aria-label="'+label+'">'+svg(k)+'</button>';
 R.classList.add('js');
 
@@ -78,6 +78,24 @@ $$('.plinks').forEach(p=>{
  const post=p.closest('.post'),box=make('div','lks');
  $$('a',p).forEach(a=>{const b=$('b',a),s=$('span',a),n=make('a','lk','<em>'+svg('link')+'</em><span><b></b><small></small></span>'+svg('go'));n.href=a.getAttribute('href');n.target='_blank';n.rel='noopener noreferrer';$('b',n).textContent=b?b.textContent:'';$('small',n).textContent=s?s.textContent.replace(/^www\./,''):'';box.append(n)});
  p.remove();if(!post)return;post.after(box);if(!post.childElementCount)post.remove();
+});
+
+/* ---------- документи. Картка PDF відкриває файл на весь екран над розділом: застосунок і сторінка за посиланням дають для цього
+   window.chapterDoc(картка, { rect, lift, back, pic, ratio, pages }). У файлі розділу сам документ лежить у посиланні картки.
+   У розділах, складених раніше, документи стояли словами зі скріпкою: робимо з них такі самі рядки, як посилання ---------- */
+$$('.fileitem').forEach(f=>{
+ const a=$('a',f),t=(a||f).textContent.replace(/^[^\p{L}\p{N}]+/u,'').trim(),x=/\.([a-z\d]{1,5})$/i.exec(t),n=make(a?'a':'div','lk','<em>'+svg('doc')+'</em><span><b></b><small></small></span>'+(a?svg('go'):'')),post=f.closest('.post');
+ $('b',n).textContent=(x?t.slice(0,x.index):t).replace(/_+/g,' ')||'Документ';$('small',n).textContent=x?x[1].toUpperCase():'Файл';if(a){n.href=a.getAttribute('href');for(const k of ['download','target'])if(a.hasAttribute(k))n.setAttribute(k,a.getAttribute(k))}
+ const at=post||f,near=post?post.nextElementSibling:f.previousElementSibling;let box=near&&near.matches('.docs.old')?near:null;if(!box){box=make('div','docs old'+(post?' in':''));at.after(box)}box.append(n);f.remove();if(post&&!post.childElementCount)post.remove();
+});
+$$('.pdf').forEach(c=>c.onclick=e=>{
+ const s=$('.sheet',c),m=$('img[src]',s),u=c.getAttribute('href')||'';
+ if(c.dataset.doc&&window.chapterDoc){e.preventDefault();window.chapterDoc(c,{rect:()=>Object.assign(place(s),{r:11*U}),lift:on=>{s.style.visibility=on?'hidden':''},back:()=>c.focus({preventScroll:true}),pic:m?m.src:'',ratio:m&&m.naturalWidth?m.naturalHeight/m.naturalWidth:0,pages:parseInt(($('small',c)||c).textContent.replace(/^\D+/,''))||0})}
+ else if(c._save)c._save=false;  // нової вкладки браузер не дав: файл завантажується
+ else if(c._url||/^data:application\/pdf;base64,/.test(u)){
+  e.preventDefault();if(!c._url){const b=atob(u.slice(28)),q=new Uint8Array(b.length);for(let i=0;i<q.length;i++)q[i]=b.charCodeAt(i);c._url=URL.createObjectURL(new Blob([q],{type:'application/pdf'}))}
+  if(!window.open(c._url)){c.href=c._url;c._save=true;c.click()}
+ }
 });
 
 // у розділах, складених раніше, пропорції окремого фото записані лише в самому розмірі кадру

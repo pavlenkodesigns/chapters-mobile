@@ -1,4 +1,4 @@
-/* Rozdily: /f/<код файлу> — відео, голосове чи фото розділу за посиланням (2.14.0). Беремо файл у Google Drive автора й одразу
+/* Rozdily: /f/<код файлу> — відео, голосове, фото чи документ PDF розділу за посиланням (2.14.0, документи — 2.23.0). Беремо файл у Google Drive автора й одразу
    передаємо читачеві, частинами, як їх просить плеєр (Range). Нічого не зберігаємо. Номер файлу, його імʼя й решту відповіді Google
    читач не бачить. Фото сторінка звичайно бере прямо з Google за тимчасовою адресою (functions/pics.js), сюди приходить, коли там
    не вийшло. HEAD — чи є файл: так сторінка дізнається, чому він не відкрився. */
@@ -7,7 +7,7 @@ import { addresses, googleKey, info, isPage, load, refusal } from '../_google.js
 import { base, none, only } from '../_chapter.js';
 
 // види файлів, які віддаємо. Решту (сторінки, картинки з кодом) — ні: за нашою адресою не має відкриватися нічого стороннього
-const OK = { p: /^image\/(jpeg|png|webp|gif|avif|bmp|hei[cf])$/, v: /^video\//, a: /^(audio\/|video\/(mp4|webm|ogg|3gpp)|application\/ogg)/ };
+const OK = { p: /^image\/(jpeg|png|webp|gif|avif|bmp|hei[cf])$/, v: /^video\//, a: /^(audio\/|video\/(mp4|webm|ogg|3gpp)|application\/ogg)/, d: /^application\/pdf$/ };
 const GUESS = { v: 'video/mp4', a: 'audio/mp4' };  // старі голосові Drive віддає як «невідомий файл»: справжній вид сторінка знає з розділу
 
 async function photo(id, key) {
@@ -20,7 +20,7 @@ export async function onRequest({ request, env, params }) {
   const url = new URL(request.url), [code, more] = [].concat(params.path || []), no = only(request);
   if (no) return no;
   if (!ready(env)) return none(503);
-  const x = more === undefined ? await unseal(env, 'pva', code) : null;
+  const x = more === undefined ? await unseal(env, 'pvad', code) : null;
   if (!x) return none();
   const key = await googleKey(env, url);
   if (request.method === 'HEAD') { const r = await info(x.id, 'id', key); return none(r && r.ok ? 200 : await refusal(r)); }
@@ -40,5 +40,6 @@ export async function onRequest({ request, env, params }) {
   for (const n of ['content-length', 'content-range']) if (r.headers.has(n)) h.set(n, r.headers.get(n));
   if (x.kind !== 'p') h.set('accept-ranges', 'bytes');  // плеєр може просити будь-яку частину
   if (guess) h.set('x-chapters', 'guess');
+  if (x.kind === 'd') h.set('content-disposition', 'attachment; filename="document.pdf"');  // документ показує сторінка розділу; сама адреса його лише зберігає
   return new Response(r.body, { status: r.status, headers: h });
 }
