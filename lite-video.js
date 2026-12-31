@@ -1,14 +1,20 @@
-/* Rozdily: легка копія довгого відео силами самого телефона чи браузера (WebCodecs, 2.19.0).
-   Для архіву: await LiteVideo.copy(file, { onProgress, signal }) -> { blob, w, h } або null, коли копія не вийшла чи не потрібна.
+/* Rozdily: копії відео силами самого телефона чи браузера (WebCodecs, 2.19.0).
+   Легка копія, щоб відео швидко відкривалося: await LiteVideo.copy(file, { onProgress, signal }) -> { blob, w, h } або null, коли не вийшла чи не потрібна.
+   Хороша копія замість завеликого оригіналу (2.25.0): await LiteVideo.plan(file) -> { size, sec } — скільки вона приблизно важитиме, або null;
+   await LiteVideo.good(file, { disk, top, onProgress, signal }) -> { blob, w, h, sec } або null. top — важчою за стільки байтів копія бути не може.
    Для проби (video-check.html): const v = LiteVideo.open(); await v.make(file, { onProgress }) -> { blob, w, h, sec, … }; v.close().
    Працює в окремому потоці: це цей самий файл, відкритий як Worker, тому екран не завмирає.
-   Копія така, як робить програма на комп’ютері (cloudsync.py, make_lite_file): H.264 до 1280 точок по довшому боці, до 30 кадрів за секунду,
+   Легка копія така, як робить програма на комп’ютері (cloudsync.py, make_lite_file): H.264 до 1280 точок по довшому боці, до 30 кадрів за секунду,
    звук без змін, без місця зйомки й інших службових даних. Читає MP4 і MOV з H.264 або HEVC — те, що пишуть телефони.
-   Не вийшло — помилка з кодом (code): format, codec, edits, audio, big, stuck, broken, stop.
-   Три особливості Safari, через які код саме такий:
+   Хороша копія (GOOD): до 1920 точок і до 60 кадрів, з датою зйомки. Вона важить сотні мегабайтів, тому пишемо її не в пам’ять,
+   а одразу у файл на диску телефона (disk): make(file, { ...LiteVideo.GOOD, disk: 'назва.mp4' }).
+   Не вийшло — помилка з кодом (code): format, codec, edits, audio, big, stuck, broken, full, stop.
+   Чотири особливості Safari, через які код саме такий:
    - кадри з розкодувальника можуть прийти не по порядку (WebKit 287516): порядок беремо з самого файлу і чекаємо на потрібний кадр (drain);
    - телефон заблокували або згорнули сторінку — відеочип забувають, кодувальник падає: продовжуємо з останнього опорного кадру (work);
-   - склеєний із шматків файл Safari неправильно кладе в базу: звук читаємо в пам’ять, а не беремо шматком оригіналу (sound). */
+   - склеєний із шматків файл Safari неправильно кладе в базу: звук читаємо в пам’ять, а не беремо шматком оригіналу (sound);
+   - скільки даних на секунду віддає кодувальник, Safari міряє за годинником, а не за самим відео. Швидкий телефон кодує хвилину за двадцять
+     секунд, тому отримує лише половину того, що просили, і картинка гірша. Просимо стільки, щоб вийшло те, що треба (ask). */
 (function (root) {
 'use strict';
 class LiteError extends Error { constructor(code, msg) { super(msg || code); this.name = 'LiteError'; this.code = code; } }
@@ -94,7 +100,8 @@ async function parse(blob) {
   if (!vid) throw new LiteError('codec', 'немає відео H.264 чи HEVC: ' + tr.map(t => t.kind + '/' + t.codec).join(', '));
   if (vid.cut) throw new LiteError('edits', 'відео складене з кількох шматків');
   if (!aud && tr.some(t => t.kind === 'soun')) throw new LiteError('audio', 'звук не AAC: ' + tr.filter(t => t.kind === 'soun').map(t => t.codec).join(', '));
-  return { mscale: d.getUint32(mh.a + (d.getUint8(mh.a) === 1 ? 20 : 12)), vid, aud };
+  const long = d.getUint8(mh.a) === 1;  // made — коли знято (секунди від 1904 року, як у самому файлі)
+  return { mscale: d.getUint32(mh.a + (long ? 20 : 12)), made: d.getUint32(mh.a + (long ? 8 : 4)), vid, aud };
 }
 const hex2 = b => b.toString(16).padStart(2, '0').toUpperCase();
 function codecOf(v) {
@@ -108,8 +115,8 @@ function codecOf(v) {
 /* t — момент показу кожного кадру файлу в мікросекундах; idx — кадри, які беремо, у порядку показу (не частіше за fps); key — де поставити опорний
    кадр: з нього починається перемотка, з нього ж продовжуємо обірвану роботу; depth — скільки кадрів щонайбільше чекають на пізніший за ними у файлі */
 function planOf({ vid, mscale }, o) {
-  const n = vid.n, t = new Float64Array(n), lag = vid.empty / mscale * 1e6, end = Math.min(vid.shown ? vid.shown / mscale * 1e6 : Infinity, o.limit ? o.limit * 1e6 : Infinity), all = [];
-  for (let i = 0; i < n; i++) { const x = Math.round((vid.cts[i] - vid.media) / vid.scale * 1e6), ok = x > -500 && x < end - 500; t[i] = Math.round((ok && x < 0 ? 0 : x) + lag); if (ok) all.push(i); }
+  const n = vid.n, t = new Float64Array(n), lag = vid.empty / mscale * 1e6, at = o.from * 1e6, end = Math.min(vid.shown ? vid.shown / mscale * 1e6 : Infinity, o.limit ? at + o.limit * 1e6 : Infinity), all = [];
+  for (let i = 0; i < n; i++) { const x = Math.round((vid.cts[i] - vid.media) / vid.scale * 1e6), ok = x > at - 500 && x < end - 500; t[i] = Math.round((ok && x < 0 ? 0 : x) + lag); if (ok) all.push(i); }
   if (!all.length) throw new LiteError('broken', 'у відео немає кадрів');
   all.sort((a, b) => t[a] - t[b]);
   // 60 чи 59,94 кадру — беремо рівно кожен другий, 120 — кожен четвертий: так рух лишається рівним
@@ -137,53 +144,87 @@ const IDENT = list([0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000]);
 const PRI = { bt709: 1, bt470bg: 5, smpte170m: 6, bt2020: 9, smpte432: 12 }, TRC = { bt709: 1, smpte170m: 6, linear: 8, 'iec61966-2-1': 13, pq: 16, hlg: 18 }, MTX = { rgb: 0, bt709: 1, bt470bg: 5, smpte170m: 6, 'bt2020-ncl': 9 };
 // у якій системі кольорів записав кодувальник. Не сказав — мовчимо й ми: програвач прочитає це з самого відео
 const colr = c => c && PRI[c.primaries] && TRC[c.transfer] && c.matrix in MTX ? [box('colr', asc('nclx'), U(PRI[c.primaries], 2), U(TRC[c.transfer], 2), U(MTX[c.matrix], 2), U(c.fullRange ? 0x80 : 0, 1))] : [];
-function trakBox(t, id, mscale, chunkOff) {
+function trakBox(t, id, mscale, chunkOff, made) {
   const video = t.kind === 'vide', total = sum(t.durs), dur = t.long(mscale);
   const entry = video
-    ? box('avc1', zero(6), U(1, 2), zero(16), U(t.w, 2), U(t.h, 2), U(0x480000, 4), U(0x480000, 4), U(0, 4), U(1, 2), zero(32), U(24, 2), U(0xffff, 2), box('avcC', t.cfg), ...colr(t.col), ...(t.pasp ? [box('pasp', t.pasp)] : []))
+    ? box(t.hevc ? 'hvc1' : 'avc1', zero(6), U(1, 2), zero(16), U(t.w, 2), U(t.h, 2), U(0x480000, 4), U(0x480000, 4), U(0, 4), U(1, 2), zero(32), U(24, 2), U(0xffff, 2), box(t.hevc ? 'hvcC' : 'avcC', t.cfg), ...colr(t.col), ...(t.pasp ? [box('pasp', t.pasp)] : []))
     : box('mp4a', zero(6), U(1, 2), zero(8), U(t.ch || 2, 2), U(16, 2), U(0, 4), U((t.rate << 16) >>> 0, 4), box('esds', t.esds));
   const sc = []; t.chunks.forEach((n, i) => { if (!i || t.chunks[i - 1] !== n) sc.push(i + 1, n, 1); });
   const tt = runs(t.durs), keys = video ? t.keys.reduce((a, k, i) => (k && a.push(i + 1), a), []) : [], late = t.late ? runs(t.late) : [];
   return box('trak',
-    full('tkhd', 3, U(0, 4), U(0, 4), U(id, 4), U(0, 4), U(dur, 4), zero(8), U(0, 2), U(0, 2), U(video ? 0 : 0x100, 2), U(0, 2), video ? t.matrix : IDENT, U(video ? (t.w << 16) >>> 0 : 0, 4), U(video ? (t.h << 16) >>> 0 : 0, 4)),
+    full('tkhd', 3, U(made, 4), U(made, 4), U(id, 4), U(0, 4), U(dur, 4), zero(8), U(0, 2), U(0, 2), U(video ? 0 : 0x100, 2), U(0, 2), video ? t.matrix : IDENT, U(video ? (t.w << 16) >>> 0 : 0, 4), U(video ? (t.h << 16) >>> 0 : 0, 4)),
     ...(t.elst ? [box('edts', box('elst', t.elst))] : []),
-    box('mdia', full('mdhd', 0, U(0, 4), U(0, 4), U(t.scale, 4), U(total, 4), U(0x55c4, 2), U(0, 2)),
+    box('mdia', full('mdhd', 0, U(made, 4), U(made, 4), U(t.scale, 4), U(total, 4), U(0x55c4, 2), U(0, 2)),
       full('hdlr', 0, U(0, 4), asc(t.kind), zero(12), asc(video ? 'Video\0' : 'Sound\0')),
       box('minf', video ? full('vmhd', 1, zero(8)) : full('smhd', 0, zero(4)), box('dinf', full('dref', 0, U(1, 4), full('url ', 1))),
         box('stbl', full('stsd', 0, U(1, 4), entry), full('stts', 0, U(tt.length / 2, 4), list(tt)), ...(late.length ? [full('ctts', 0, U(late.length / 2, 4), list(late))] : []),
           ...(video ? [full('stss', 0, U(keys.length, 4), list(keys))] : []),
           full('stsc', 0, U(sc.length / 3, 4), list(sc)), full('stsz', 0, U(0, 4), U(t.sizes.length, 4), list(t.sizes)), full('stco', 0, U(chunkOff.length, 4), list(chunkOff))))));
 }
-/* video: { w, h, cfg, col, matrix, pasp, tail, samples: [{ data, key, t }] } у тому порядку, як віддав кодувальник; t — мікросекунди.
-   audio: доріжка з parse() і bytes — самі звукові дані підряд */
-function write(video, audio, mscale) {
+/* video: { w, h, cfg, hevc, col, matrix, pasp, tail, samples: [{ data, size, key, t }] } у тому порядку, як віддав кодувальник; t — мікросекунди.
+   audio: доріжка з parse() і bytes — самі звукові дані підряд. disk: кадри й звук уже лежать на диску (store), лишилося дописати зміст файлу.
+   made — дата зйомки, 0 — не писати */
+function write(video, audio, mscale, disk, made = 0) {
   const SC = 90000, at = video.samples.map(s => Math.round(s.t * SC / 1e6)), sorted = at.slice().sort((a, b) => a - b), n = at.length;
   const first = sorted[0]; for (const a of [at, sorted]) for (let i = 0; i < n; i++) if (a[i] === first) a[i] = 0;  // перший кадр видно від самого початку, інакше звук випередить картинку
   let delay = 0; for (let i = 0; i < n; i++) delay = Math.max(delay, sorted[i] - at[i]);  // кодувальник переставив кадри: показуємо їх трохи пізніше, ніж вони лежать у файлі
   const durs = sorted.map((x, i) => Math.max(1, i + 1 < n ? sorted[i + 1] - x : Math.round(video.tail * SC / 1e6))), all = sum(durs), secs = ms => Math.round(all / SC * ms);
-  const v = { kind: 'vide', w: video.w, h: video.h, scale: SC, cfg: video.cfg, col: video.col, matrix: video.matrix, pasp: video.pasp, durs, sizes: video.samples.map(s => s.data.length), keys: video.samples.map(s => s.key), chunks: [], at: [], long: secs };
+  const v = { kind: 'vide', w: video.w, h: video.h, scale: SC, cfg: video.cfg, hevc: video.hevc, col: video.col, matrix: video.matrix, pasp: video.pasp, durs, sizes: video.samples.map(s => s.size || s.data.length), keys: video.samples.map(s => s.key), chunks: [], at: [], long: secs };
   if (delay) { v.late = at.map((x, i) => x - sorted[i] + delay); v.elst = cat([U(0, 4), U(1, 4), U(secs(mscale), 4), U(delay, 4), U(0x10000, 4)]); }
   const a = audio && { kind: 'soun', ch: audio.ch, rate: audio.rate, esds: audio.esds, scale: audio.scale, elst: audio.elst, durs: audio.dur, sizes: audio.size, chunks: [], at: [],
     long: ms => audio.total || Math.round(sum(audio.dur) / audio.scale * ms) };
   // зображення і звук чергуємо шматками по секунді: відео починає грати, не дочекавшись кінця файлу
   const data = []; let pos = 0, vi = 0, ai = 0, vt = 0, au = 0, ab = 0;
-  for (let sec = 1; vi < n || (a && ai < a.sizes.length); sec++) {
+  if (disk) { Object.assign(v, disk.video); if (a) Object.assign(a, disk.audio); pos = disk.pos(); }
+  else for (let sec = 1; vi < n || (a && ai < a.sizes.length); sec++) {
     const from = vi; while (vi < n && vt < sec * SC) vt += v.durs[vi++];
     if (vi > from) { const b = cat(video.samples.slice(from, vi).map(s => s.data)); for (let i = from; i < vi; i++) video.samples[i].data = null; data.push(b); v.at.push(pos); v.chunks.push(vi - from); pos += b.length; }
     if (a) { const k = ai, p = ab; while (ai < a.sizes.length && au < sec * a.scale) { ab += a.sizes[ai]; au += a.durs[ai++]; } if (ai > k) { data.push(audio.bytes.subarray(p, ab)); a.at.push(pos); a.chunks.push(ai - k); pos += ab - p; } }
   }
-  const ftyp = box('ftyp', asc('isom'), U(0x200, 4), asc('isomiso2avc1mp41'));
+  const ftyp = box('ftyp', asc('isom'), U(0x200, 4), asc(video.hevc ? 'isomiso2hvc1mp41' : 'isomiso2avc1mp41'));
   const moov = base => { const off = t => t.at.map(x => x + base);
-    return box('moov', full('mvhd', 0, U(0, 4), U(0, 4), U(mscale, 4), U(Math.max(v.long(mscale), a ? a.long(mscale) : 0), 4), U(0x10000, 4), U(0x100, 2), zero(10), IDENT, zero(24), U(a ? 3 : 2, 4)), trakBox(v, 1, mscale, off(v)), ...(a ? [trakBox(a, 2, mscale, off(a))] : [])); };
-  const base = ftyp.length + moov(0).length + 8; if (base + pos > 0xffffffff) throw new LiteError('big');
-  return new Blob([ftyp, moov(base), U(pos + 8, 4), asc('mdat'), ...data], { type: 'video/mp4' });
+    return box('moov', full('mvhd', 0, U(made, 4), U(made, 4), U(mscale, 4), U(Math.max(v.long(mscale), a ? a.long(mscale) : 0), 4), U(0x10000, 4), U(0x100, 2), zero(10), IDENT, zero(24), U(a ? 3 : 2, 4)), trakBox(v, 1, mscale, off(v), made), ...(a ? [trakBox(a, 2, mscale, off(a), made)] : [])); };
+  const mdat = cat([U(pos + 8, 4), asc('mdat')]), base = disk ? disk.room : ftyp.length + moov(0).length + 8; if (base + pos + 5e6 > 0xffffffff) throw new LiteError('big');
+  if (!disk) return new Blob([ftyp, moov(base), mdat, ...data], { type: 'video/mp4' });
+  // зміст — у місце, лишене спереду; решту місця позначаємо вільною. Не вмістився — кладемо його в кінець файлу, так теж можна
+  const m = moov(base), gap = base - 8 - ftyp.length - m.length;
+  if (!gap || gap >= 8) disk.put(cat([ftyp, m, ...(gap ? [box('free', zero(gap - 8))] : []), mdat]), 0);
+  else { disk.put(cat([ftyp, box('free', zero(base - 16 - ftyp.length)), mdat]), 0); disk.put(m, base + pos); }
+  return null;
+}
+/* Файл на диску телефона (OPFS, це місце бачить лише сам сайт). Кадри лягають туди шматками від опорного до опорного, слідом — звук за той самий час.
+   room — місце спереду на зміст файлу: його складаємо наприкінці, коли відомі розміри всіх кадрів */
+async function store(name, room, aud) {
+  const h = await (await (await navigator.storage.getDirectory()).getFileHandle(name, { create: true })).createSyncAccessHandle(); await h.truncate(0);
+  const d = { room, video: { chunks: [], at: [] }, audio: { chunks: [], at: [] }, kept: 0 }; let pos = 0, ai = 0, ab = 0, at = 0;
+  d.pos = () => pos; d.put = (u, p) => { for (let i = 0; i < u.length;) { const n = h.write(i ? u.subarray(i) : u, { at: p + i }); if (!(n > 0)) throw new LiteError('full', 'на диску немає місця'); i += n; } };
+  const add = (t, u, n) => { d.put(u, room + pos); t.at.push(pos); t.chunks.push(n); pos += u.length; };
+  d.frames = (out, to) => { if (to <= d.kept) return; const part = out.slice(d.kept, to); add(d.video, cat(part.map(s => s.data)), part.length); for (const s of part) s.data = null; d.kept = to; };
+  // звук до секунди sec; ready — скільки звукових кадрів уже прочитано підряд
+  d.sound = (sec, ready) => { if (!aud) return; const from = ai, p = ab; while (ai < ready && at < sec) { ab += aud.size[ai]; at += aud.dur[ai++] / aud.scale; } if (ai > from) add(d.audio, aud.bytes.subarray(p, ab), ai - from); };
+  d.rest = () => { while (aud && ai < aud.n) d.sound(at + 1, aud.n); };
+  d.again = () => { d.video.chunks.length = d.video.at.length = d.audio.chunks.length = d.audio.at.length = 0; d.kept = pos = ai = ab = at = 0; };
+  d.close = async () => { await h.flush(); await h.close(); };
+  return d;
 }
 
 /* ---------- сама робота ---------- */
-const BASE = { side: 1280, fps: 30, rate: 1.8e6, keySec: 2, limit: 0, mute: false, how: 'canvas', stuck: 20 };
+// from, limit — з якої секунди і скільки секунд узяти (проба); 0 — усе відео
+const BASE = { side: 1280, fps: 30, rate: 1.8e6, keySec: 2, from: 0, limit: 0, mute: false, how: 'canvas', stuck: 20, codec: 'avc', disk: '', room: 0, date: false };
+/* Хороша копія: 5 Мбіт/с для Full HD із 60 кадрами, 3,8 — із 30, менше для меншого кадру (rateOf). Стільки вийшло в копії на справжньому iPhone,
+   у якій людина не помітила різниці з оригіналом (31.12.2026) */
+const GOOD = { side: 1920, fps: 60, rate: 0, date: true }, rateOf = (w, h, fps) => Math.round(50 * Math.pow(w * h / 2073600, 0.75) * Math.pow(Math.min(fps, 60) / 60, 0.4)) * 1e5;
+const APPLE = /Apple/.test((root.navigator || {}).vendor || '');
+/* Скільки просити в кодувальника. t — пробна копія на кілька секунд, look — її звірка з оригіналом. Дрібних деталей багато (вода, листя, рух) —
+   даємо більше, до 1,6 раза (most — якщо стільки не можна). adj — яку частку віддає Safari за такої швидкості роботи (WebKit, BitrateAdjuster); новіший Safari може віддавати все */
+function ask(t, look, apple, most = 1.6) {
+  const part = t.blob.size * 8 / t.len / t.rate, adj = Math.min(0.95, Math.max(0.5, 1.5 / (1 + 0.5 * t.len / (t.ms / 1000)))), more = Math.min(1.6, most, Math.max(1, 1.6 - (look.psnr - 33) * 0.15));
+  return Math.round(t.rate * more / (apple && part < adj * 1.25 ? Math.max(0.5, Math.min(adj, part)) : 1));
+}
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const fit = (w, h, side) => { const k = Math.min(1, side / Math.max(w, h)), e = x => Math.max(2, Math.round(x * k / 2) * 2); return [e(w), e(h)]; };
-const level = (w, h, fps) => { const m = Math.ceil(w / 16) * Math.ceil(h / 16), s = m * fps; return m <= 3600 && s <= 108000 ? '1F' : m <= 5120 && s <= 216000 ? '20' : '28'; };
+const level = (w, h, fps) => { const m = Math.ceil(w / 16) * Math.ceil(h / 16), s = m * fps; return m <= 3600 && s <= 108000 ? '1F' : m <= 5120 && s <= 216000 ? '20' : m <= 8192 && s <= 245760 ? '28' : m <= 8704 && s <= 522240 ? '2A' : '33'; };
+const levelH = (w, h, fps) => { const m = w * h, s = m * fps; return m <= 2228224 && s <= 66846720 ? 120 : m <= 2228224 && s <= 133693440 ? 123 : 150; };  // те саме для HEVC
 const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 const plain = c => c ? { primaries: c.primaries, transfer: c.transfer, matrix: c.matrix, fullRange: c.fullRange } : null;
 const away = { on: false, wait: [] };  // сторінку згорнули чи телефон заблокували: нової роботи не починаємо
@@ -195,24 +236,32 @@ const decoderFor = vid => ({ codec: codecOf(vid), description: vid.cfg, codedWid
 function reader(blob, aud) {
   let buf = null, a = 0, b = 0, ai = 0, put = 0; const lost = [];
   if (aud) aud.bytes = new Uint8Array(sum(aud.size));
-  const near = () => { while (aud && ai < aud.n && aud.off[ai] + aud.size[ai] <= b) { const p = aud.off[ai], z = aud.size[ai]; if (p >= a) aud.bytes.set(buf.subarray(p - a, p - a + z), put); else lost.push([p, z, put]); put += z; ai++; } };
+  const near = () => { while (aud && ai < aud.n && aud.off[ai] + aud.size[ai] <= b) { const p = aud.off[ai], z = aud.size[ai]; if (p >= a) aud.bytes.set(buf.subarray(p - a, p - a + z), put); else lost.push([p, z, put, ai]); put += z; ai++; } };
   return {
+    ready: () => !aud ? 0 : lost.length ? lost[0][3] : ai,
     async at(p, size) { const e = p + size; if (!buf || p < a || e > b) { a = p; b = Math.min(blob.size, Math.max(e, p + 8e6)); buf = await read(blob, a, b); near(); } if (e > b) throw new LiteError('broken', 'файл обірваний'); return buf.subarray(p - a, e - a); },
     async sound() {  // решта звуку: те, що лежить за останнім кадром чи перед першим
-      if (!aud) return; for (; ai < aud.n; ai++) { lost.push([aud.off[ai], aud.size[ai], put]); put += aud.size[ai]; }
+      if (!aud) return; for (; ai < aud.n; ai++) { lost.push([aud.off[ai], aud.size[ai], put, ai]); put += aud.size[ai]; }
       for (let i = 0; i < lost.length;) { const p = lost[i][0]; let j = i, e = p; while (j < lost.length && lost[j][0] >= e && lost[j][0] - e < 65536 && lost[j][0] + lost[j][1] - p < 8e6) { e = lost[j][0] + lost[j][1]; j++; }
         if (j === i) { e = p + lost[i][1]; j = i + 1; } if (e > blob.size) throw new LiteError('broken', 'файл обірваний'); const u = await read(blob, p, e); for (; i < j; i++) aud.bytes.set(u.subarray(lost[i][0] - p, lost[i][0] - p + lost[i][1]), lost[i][2]); }
     }
   };
 }
 
-async function make(blob, opt, tell) {
-  const o = Object.assign({}, BASE, opt), t0 = performance.now();
+// якою буде копія і чи вміє це браузер
+async function setup(vid, pl, o) {
   if (!root.VideoDecoder || !root.VideoEncoder) throw new LiteError('codec', 'браузер не вміє WebCodecs');
-  const film = await parse(blob), { vid, mscale } = film, aud = o.mute ? null : film.aud, pl = planOf(film, o), [w, h] = fit(vid.w, vid.h, o.side), K = pl.idx.length;
-  const dc = decoderFor(vid), ec = { codec: 'avc1.6400' + level(w, h, o.fps), width: w, height: h, bitrate: o.rate, framerate: Math.min(o.fps, Math.max(1, Math.round(pl.fps))), avc: { format: 'avc' }, latencyMode: 'quality' };
+  const [w, h] = fit(vid.w, vid.h, o.side), dc = decoderFor(vid), hevc = o.codec === 'hevc', fps = Math.min(o.fps, Math.max(1, Math.round(pl.fps))), rate = o.rate || rateOf(w, h, fps) * (hevc ? 0.625 : 1);  // HEVC за тієї самої якості легший
+  const ec = { codec: hevc ? `hvc1.1.6.L${levelH(w, h, o.fps)}.B0` : 'avc1.6400' + level(w, h, o.fps), width: w, height: h, bitrate: rate, framerate: fps, latencyMode: 'quality', ...(hevc ? { hevc: { format: 'hevc' } } : { avc: { format: 'avc' } }) };
   if (!(await VideoDecoder.isConfigSupported(dc)).supported) throw new LiteError('codec', 'не читає ' + dc.codec);
   if (!(await VideoEncoder.isConfigSupported(ec)).supported) throw new LiteError('codec', 'не пише ' + ec.codec);
+  return { w, h, dc, ec, hevc, fps, rate };
+}
+async function make(blob, opt, tell) {
+  const o = Object.assign({}, BASE, opt), t0 = performance.now();
+  const film = await parse(blob), { vid, mscale } = film, aud = o.mute ? null : film.aud, pl = planOf(film, o), K = pl.idx.length, { w, h, dc, ec, hevc, fps, rate } = await setup(vid, pl, o);
+  const disk = o.disk ? await store(o.disk, o.room || Math.ceil((8192 + K * 20 + (aud ? aud.n * 12 : 0)) / 4096) * 4096, aud) : null;
+  try {
   const src = reader(blob, aud), num = new Map(pl.idx.map((i, k) => [pl.t[i], k]));  // за моментом показу впізнаємо номер кадру
   const canvas = o.how === 'canvas' ? new OffscreenCanvas(w, h) : null, g = canvas && canvas.getContext('2d', { alpha: false }); if (g) { g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'medium'; }
   // скільки кадрів одночасно в роботі: у 4K один кадр займає 12–25 МБ, тому їх менше
@@ -228,7 +277,9 @@ async function make(blob, opt, tell) {
       const m = meta && meta.decoderConfig;
       if (m && m.colorSpace) col = plain(m.colorSpace);
       if (m && m.description) { const x = m.description, u = ArrayBuffer.isView(x) ? new Uint8Array(x.buffer, x.byteOffset, x.byteLength).slice() : new Uint8Array(x.slice(0)); if (!cfg) cfg = u; else if (!same(cfg, u)) throw new LiteError('cfg', 'кодувальник змінив налаштування'); }
-      const data = new Uint8Array(ch.byteLength); ch.copyTo(data); out.push({ data, key: ch.type === 'key', t: ch.timestamp }); while (queue.length && queue[0] <= ch.timestamp) { queue.shift(); done++; } ring();  // пропущений кодувальником кадр теж рахуємо, бо його вже не буде
+      const data = new Uint8Array(ch.byteLength), key = ch.type === 'key'; ch.copyTo(data); out.push({ data, size: data.length, key, t: ch.timestamp });
+      if (disk && key && out.length - 1 > disk.kept && ch.timestamp - out[disk.kept].t >= 1e6) { disk.frames(out, out.length - 1); disk.sound(ch.timestamp / 1e6, src.ready()); }  // усе до цього опорного кадру вже не зміниться
+      while (queue.length && queue[0] <= ch.timestamp) { queue.shift(); done++; } ring();  // пропущений кодувальником кадр теж рахуємо, бо його вже не буде
     } catch (e) { stop(e); } } });
     // кадри йдуть у кодувальник строго в порядку показу. Потрібного ще немає — чекаємо; не прийшов зовсім — обходимося без нього
     const drain = all => { while (wait.size) {
@@ -258,33 +309,36 @@ async function make(blob, opt, tell) {
   };
   for (let same0 = 0, best = -1; ;) {
     try { await pass(); break; } catch (e) {
-      const x = errOf(e); stops.push({ at: Math.round(out.length / K * 100), code: x.code, msg: x.msg, away: away.on }); if (stops.length > 20 || x.code === 'broken') throw e;
+      const x = errOf(e); stops.push({ at: Math.round(out.length / K * 100), code: x.code, msg: x.msg, away: away.on }); if (stops.length > 20 || ['broken', 'full', 'QuotaExceededError'].includes(x.code)) throw e;
       if (out.length > best) { best = out.length; same0 = 0; } if (++same0 > 3 || (!out.length && x.code === 'NotSupportedError')) throw e;
-      if (x.code === 'cfg') { out.length = 0; cfg = null; }  // нові налаштування: доведеться спочатку
+      if (x.code === 'cfg') { out.length = 0; cfg = null; if (disk) disk.again(); }  // нові налаштування: доведеться спочатку
       let k = out.length - 1; while (k > 0 && !out[k].key) k--; from = out.length ? num.get(out[k].t) || 0 : 0; out.length = Math.max(0, k); told = -1;
       await sleep(300 * same0); await back();
     }
   }
   if (!out.length || !cfg) throw new LiteError('broken', 'порожньо');
-  await src.sound();
+  await src.sound(); if (disk) { disk.frames(out, out.length); disk.rest(); }
   // матриця повороту лишається, а зсув у ній (якщо є) рахували для старого розміру — міняємо на новий
   const m = vid.matrix.slice(), md = new DataView(m.buffer), k = w / vid.w; for (const p of [24, 28]) md.setInt32(p, Math.round(md.getInt32(p) / 65536 * k) * 65536);
   const li = pl.idx[K - 1], frames = out.length, keys = out.filter(s => s.key).length, turned = out.some((s, i) => i && s.t < out[i - 1].t);
-  const file = write({ w, h, cfg, col, matrix: m, pasp: vid.pasp, tail: Math.max(1000, vid.dur[li] / vid.scale * 1e6), samples: out }, aud, mscale);
-  return { blob: file, w, h, sec: (pl.t[li] + vid.dur[li] / vid.scale * 1e6) / 1e6, frames, want: K, from: vid.n, keys, missed, idle, lag, stops, turned, col, how: o.how, depth: pl.depth, audio: !!aud, ms: Math.round(performance.now() - t0) };
+  const file = write({ w, h, cfg, hevc, col, matrix: m, pasp: vid.pasp, tail: Math.max(1000, vid.dur[li] / vid.scale * 1e6), samples: out }, aud, mscale, disk, o.date ? film.made : 0), over = pl.t[li] + vid.dur[li] / vid.scale * 1e6;
+  return { blob: file, disk: o.disk, w, h, fps, rate, codec: ec.codec, sec: over / 1e6, len: (over - pl.t[pl.idx[0]]) / 1e6, frames, want: K, from: vid.n, keys, missed, idle, lag, stops, turned, col, how: o.how, depth: pl.depth, audio: !!aud, ms: Math.round(performance.now() - t0) };
+  } finally { if (disk) await disk.close(); }
 }
 
-// що за файл обрали: розміри, кадри, кольори, звук
-async function info(blob) {
-  const f = await parse(blob), p = planOf(f, BASE), v = f.vid, a = f.aud, li = p.idx[p.idx.length - 1], sec = (p.t[li] + v.dur[li] / v.scale * 1e6) / 1e6;
-  return { size: blob.size, w: v.w, h: v.h, codec: codecOf(v), bits: v.bits, hdr: !!v.hdr, trc: v.trc || 0, fps: +p.fps.toFixed(2), sec, depth: p.depth, turn: Math.round(Math.atan2(new DataView(v.matrix.buffer).getInt32(4), new DataView(v.matrix.buffer).getInt32(0)) * 180 / Math.PI), sound: a ? `${a.ch}×${a.rate}` : '', rate: Math.round(sum(v.size) * 8 / Math.max(0.1, sec)) };
+// що за файл обрали: розміри, кадри, кольори, звук. opt — яка копія потрібна: est — скільки вона приблизно важитиме, 0 — цей браузер її не зробить
+async function info(blob, opt) {
+  const f = await parse(blob), p = planOf(f, BASE), v = f.vid, a = f.aud, li = p.idx[p.idx.length - 1], sec = (p.t[li] + v.dur[li] / v.scale * 1e6) / 1e6; let est = 0;
+  if (opt && root.FileSystemFileHandle && root.FileSystemFileHandle.prototype.createSyncAccessHandle) try { const s = await setup(v, p, Object.assign({}, BASE, opt)); est = Math.round(s.rate / 8 * sec + (a ? sum(a.size) : 0) + v.n * 12); await navigator.storage.getDirectory(); } catch (e) { est = 0; }
+  return { est, size: blob.size, w: v.w, h: v.h, codec: codecOf(v), bits: v.bits, hdr: !!v.hdr, trc: v.trc || 0, fps: +p.fps.toFixed(2), sec, depth: p.depth, turn: Math.round(Math.atan2(new DataView(v.matrix.buffer).getInt32(4), new DataView(v.matrix.buffer).getInt32(0)) * 180 / Math.PI), sound: a ? `${a.ch}×${a.rate}` : '', rate: Math.round(sum(v.size) * 8 / Math.max(0.1, sec)) };
 }
 
 /* Наскільки копія схожа на оригінал: у трьох місцях беремо той самий кадр з обох файлів, зменшуємо й порівнюємо.
-   Повертає { diff, light }: середня різниця й різниця яскравості, у відсотках від повної шкали */
-async function snap(blob, vid, t, i) {
-  const S = 48, c = new OffscreenCanvas(S, S), g = c.getContext('2d', { willReadFrequently: true }), dc = decoderFor(vid); let bad = null, px = null;
-  const dec = new VideoDecoder({ error: e => { bad = e; }, output: f => { try { if (f.timestamp === t[i]) { g.drawImage(f, 0, 0, S, S); px = g.getImageData(0, 0, S, S).data; } } catch (e) { bad = e; } finally { f.close(); } } });
+   Повертає { diff, light }: середня різниця й різниця яскравості, у відсотках від повної шкали. fine: ще й psnr — наскільки збереглися дрібні деталі:
+   беремо середину кадру точка в точку, без зменшення. Понад 40 — різниці не видно, 35 — дуже близько */
+async function snap(blob, vid, t, i, cut) {
+  const S = cut ? cut.s : 48, c = new OffscreenCanvas(S, S), g = c.getContext('2d', { willReadFrequently: true }), dc = decoderFor(vid); let bad = null, px = null;
+  const dec = new VideoDecoder({ error: e => { bad = e; }, output: f => { try { if (f.timestamp === t[i]) { if (cut) g.drawImage(f, (S - cut.w) / 2, (S - cut.h) / 2, cut.w, cut.h); else g.drawImage(f, 0, 0, S, S); px = g.getImageData(0, 0, S, S).data; } } catch (e) { bad = e; } finally { f.close(); } } });
   try {
     dec.configure(dc); let e = i; for (let j = i + 1; j < Math.min(vid.n, i + 33); j++) if (t[j] < t[i]) e = j;
     for (let j = syncOf(vid, t, i), k = 0; j <= e && !bad; j++, k++) { dec.decode(new EncodedVideoChunk({ type: vid.key[j] ? 'key' : 'delta', timestamp: t[j], data: await read(blob, vid.off[j], vid.off[j] + vid.size[j]) })); while (!bad && dec.decodeQueueSize > 6) await sleep(5); }
@@ -292,14 +346,15 @@ async function snap(blob, vid, t, i) {
   } finally { try { if (dec.state !== 'closed') dec.close(); } catch (e) {} }
 }
 async function compare(orig, copy, opt) {
-  const o = Object.assign({}, BASE, opt), A = await parse(orig), B = await parse(copy), pa = planOf(A, o), pb = planOf(B, Object.assign({}, o, { fps: 1000, limit: 0 })), K = pb.idx.length; let diff = 0, light = 0, n = 0;
+  const o = Object.assign({}, BASE, opt), A = await parse(orig), B = await parse(copy), pa = planOf(A, o), pb = planOf(B, Object.assign({}, o, { fps: 1000, from: 0, limit: 0 })), K = pb.idx.length, cut = { w: B.vid.w, h: B.vid.h, s: Math.min(512, B.vid.w, B.vid.h) & ~1 }; let diff = 0, light = 0, n = 0, err = 0, m = 0;
   if (Math.abs(K - pa.idx.length) > Math.max(2, pa.idx.length * 0.05)) return { diff: 100, light: 0, frames: [pa.idx.length, K] };
   for (const q of [0.1, 0.5, 0.9]) {
     const kb = Math.min(K - 1, Math.floor(K * q)), tb = pb.t[pb.idx[kb]]; let ka = 0; while (ka + 1 < pa.idx.length && Math.abs(pa.t[pa.idx[ka + 1]] - tb) <= Math.abs(pa.t[pa.idx[ka]] - tb)) ka++;
     const a = await snap(orig, A.vid, pa.t, pa.idx[ka]), b = await snap(copy, B.vid, pb.t, pb.idx[kb]);
     for (let i = 0; i < a.length; i++) if (i % 4 !== 3) { const x = b[i] - a[i]; diff += Math.abs(x); light += x; n++; }
+    if (o.fine) { const c = await snap(orig, A.vid, pa.t, pa.idx[ka], cut), d = await snap(copy, B.vid, pb.t, pb.idx[kb], cut); for (let i = 0; i < c.length; i += 4) { const x = (d[i] - c[i]) * 0.2126 + (d[i + 1] - c[i + 1]) * 0.7152 + (d[i + 2] - c[i + 2]) * 0.0722; err += x * x; m++; } }
   }
-  return { diff: +(diff / n / 2.55).toFixed(2), light: +(light / n / 2.55).toFixed(2) };
+  return { diff: +(diff / n / 2.55).toFixed(2), light: +(light / n / 2.55).toFixed(2), ...(m ? { psnr: +(10 * Math.log10(65025 / Math.max(err / m, 0.0065))).toFixed(1) } : {}) };
 }
 
 /* Копія без необов’язкових частин заголовка: colr — запис про кольори (програвач прочитає їх із самого відео), edts — зсув звуку (кілька сотих секунди),
@@ -331,14 +386,19 @@ if (typeof root.document === 'undefined') {
     v.muted = v.defaultMuted = v.playsInline = true; v.preload = 'metadata'; v.style.cssText = 'position:fixed;left:0;bottom:0;width:48px;height:48px;opacity:.01;pointer-events:none;z-index:-1';
     v.onloadedmetadata = () => end(v.videoWidth > 0 && v.duration > 0); v.onerror = () => end(false); document.body.append(v); v.src = u;
   });
-  root.LiteVideo = { LiteError, open() {
+  // файл, який потік поклав на диск телефона
+  const fileOf = async name => { const f = await (await (await navigator.storage.getDirectory()).getFileHandle(name)).getFile(); return f.type === 'video/mp4' ? f : f.slice(0, f.size, 'video/mp4'); };
+  // спосіб: у Safari швидше, коли кадр зменшує сам кодувальник (на iPhone втричі), у решти — через полотно. HDR — лише через полотно: воно перераховує кольори
+  const ways = f => f.hdr || f.bits > 8 ? ['canvas'] : APPLE ? ['direct', 'canvas'] : ['canvas', 'direct'];
+  const CAN = !!(root.VideoEncoder && root.VideoDecoder && root.OffscreenCanvas);
+  root.LiteVideo = { LiteError, GOOD, fileOf, open() {
     const w = new Worker(here), jobs = new Map(); let n = 0; const seen = () => w.postMessage({ hidden: PHONE && document.hidden });
     const over = e => { for (const j of jobs.values()) j.no(e); jobs.clear(); };
     w.onmessage = ev => { const { id, p, done, bad } = ev.data, j = jobs.get(id); if (!j) return; if (p !== undefined) return j.tell && j.tell(p); jobs.delete(id); if (bad) j.no(new LiteError(bad.code, bad.msg)); else j.ok(done); };
     w.onerror = e => { e.preventDefault(); over(new LiteError('broken', 'потік зупинився: ' + (e.message || ''))); };
     document.addEventListener('visibilitychange', seen); seen();
     const ask = (job, args, tell) => new Promise((ok, no) => { jobs.set(++n, { ok, no, tell }); w.postMessage({ id: n, job, args }); });
-    return { info: f => ask('info', [f]), make: (f, { onProgress, ...o } = {}) => ask('make', [f, o], onProgress), compare: (a, b, o) => ask('compare', [a, b, o || {}]),
+    return { info: (f, o) => ask('info', [f, o || null]), make: (f, { onProgress, ...o } = {}) => ask('make', [f, o], onProgress).then(async r => { if (r.disk) r.blob = await fileOf(r.disk); return r; }), compare: (a, b, o) => ask('compare', [a, b, o || {}]),
       close() { document.removeEventListener('visibilitychange', seen); w.terminate(); over(new LiteError('stop')); } };
   },
   // Схована сторінка відео не відкриває. На телефоні чекаємо, поки людина повернеться; на комп’ютері віримо звірці кадрів (compare)
@@ -359,21 +419,44 @@ if (typeof root.document === 'undefined') {
     return null;
   },
   /* Копія для архіву. Віддаємо її лише тоді, коли певні: кадри такі самі, як в оригіналі, і програвач її відкриває. Інакше null — гратиме оригінал.
-     Відео, яке й так стиснене, не чіпаємо: копія вийшла б майже така сама завбільшки.
-     Спосіб: у Safari швидше, коли кадр зменшує сам кодувальник (на iPhone втричі), у решти — через полотно. HDR — лише через полотно: воно перераховує кольори */
+     Відео, яке й так стиснене, не чіпаємо: копія вийшла б майже така сама завбільшки */
   async copy(file, { onProgress, signal } = {}) {
-    if (!root.VideoEncoder || !root.VideoDecoder || !root.OffscreenCanvas || (signal && signal.aborted)) return null;
+    if (!CAN || (signal && signal.aborted)) return null;
     let lv = null; const stop = () => { if (lv) lv.close(); };
     try {
       lv = root.LiteVideo.open(); if (signal) signal.addEventListener('abort', stop);
       const f = await lv.info(file); if (f.sec * (BASE.rate / 8 + 16e3) > file.size * 0.6) return null;
-      for (const how of f.hdr || f.bits > 8 ? ['canvas'] : /Apple/.test(navigator.vendor || '') ? ['direct', 'canvas'] : ['canvas', 'direct']) try {
+      for (const how of ways(f)) try {
         const r = await lv.make(file, { how, onProgress }), look = await lv.compare(file, r.blob), good = look.diff < 6 && r.blob.size < file.size * 0.8 && await root.LiteVideo.playable(r.blob);
         if (good) return { blob: good, w: r.w, h: r.h, sec: r.sec, how, diff: look.diff };
       } catch (e) { if (signal && signal.aborted) return null; }
       return null;
     } catch (e) { return null; }
     finally { if (signal) signal.removeEventListener('abort', stop); stop(); }
+  },
+  // чи варто робити хорошу копію цього відео і скільки вона приблизно важитиме
+  async plan(file) {
+    if (!CAN) return null;
+    const lv = root.LiteVideo.open();
+    try { const f = await Promise.race([lv.info(file, GOOD), sleep(15000)]); return f && f.est && f.est < file.size * 0.7 ? { size: f.est, sec: f.sec } : null; } catch (e) { return null; } finally { lv.close(); }
+  },
+  /* Хороша копія — одразу у файл disk на диску телефона. Спершу три секунди із середини: з них видно, чи впорається цей спосіб і скільки просити
+     в кодувальника (ask). Готову звіряємо з оригіналом і перевіряємо, що програвач її відкриває. Не вийшло — null, тоді надсилаємо оригінал */
+  async good(file, { disk, top, onProgress, signal } = {}) {
+    if (!CAN || (signal && signal.aborted)) return null;
+    const lv = root.LiteVideo.open(), stop = () => lv.close(); if (signal) signal.addEventListener('abort', stop);
+    try {
+      const f = await lv.info(file, GOOD); if (!f.est) return null;
+      for (const how of ways(f)) try {
+        const part = { ...GOOD, how, from: Math.max(0, f.sec / 2 - 1.5), limit: 3 }, t = await lv.make(file, { ...part, mute: true }), look = await lv.compare(file, t.blob, { ...part, fine: true });
+        if (look.diff >= 6) continue;
+        const r = await lv.make(file, { ...GOOD, how, disk, rate: ask(t, look, APPLE, top ? Math.max(0.5, top * 0.95 / f.est) : 1.6), onProgress });
+        if (r.blob.size < file.size * 0.8 && (await lv.compare(file, r.blob, GOOD)).diff < 6 && await root.LiteVideo.opens(r.blob)) return { blob: r.blob, w: r.w, h: r.h, sec: r.sec, how, rate: r.rate };
+      } catch (e) { if (signal && signal.aborted) return null; }
+      return null;
+    } catch (e) { return null; }
+    finally { if (signal) signal.removeEventListener('abort', stop); stop(); }
   } };
+  root.LiteVideo._test = { ask };
 }
 })(typeof self !== 'undefined' ? self : this);

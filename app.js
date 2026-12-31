@@ -1,6 +1,6 @@
 'use strict';
 /* Rozdily (мобільний; до 24.12.2026 — Chapters): повноцінний клієнт архіву + надійна черга відправки (Google Drive та Telegram). */
-const VERSION = '2.24.0';
+const VERSION = '2.25.0';
 const CFG = window.CHAPTERS_CONFIG || {};
 const GW = String(CFG.gateway || '').replace(/\/+$/, '');
 const TG_MAX_FILE = 50 * 1024 * 1024;
@@ -240,14 +240,50 @@ const queuePoster = f => (posterQ = posterQ.catch(() => null).then(() => videoPo
 function fileLimitError(it) {
   const f = it.file, name = f.name || 'без назви';
   if (dest() === 'drive') {
-    if (f.size > DRIVE_MAX_FILE) return `Файл «${name}» (${sz(f.size)}) завеликий: поки що можна до 200 МБ.`;
-    const q = CLOUD && CLOUD.getQuota ? CLOUD.getQuota() : null;
-    if (q && q.limit != null && q.available != null && f.size > q.available) return `У Google Drive недостатньо місця для «${name}» (потрібно ${sz(f.size)}, доступно ${sz(q.available)}).`;
+    if (isBig(it)) {
+      if (f.size > BIG_MAX) return `Відео «${name}» (${sz(f.size)}) завелике: можна до 4 ГБ.`;
+      if (it.plan === undefined) return '';  // ще дивимося, якою вийде копія
+      if (!copySize(it) && !canOrig(it)) return CLOUD.state().pc ? `Відео «${name}» (${sz(f.size)}) завелике: програма на комп’ютері поки приймає до ${sz(topSize())}. Онови її.` : `Відео «${name}» (${sz(f.size)}) можна додати, лише коли є зв’язок із Google Drive.`;
+    } else if (f.size > DRIVE_MAX_FILE) return `Файл «${name}» (${sz(f.size)}) завеликий: поки що можна до 200 МБ.`;
+    const q = CLOUD && CLOUD.getQuota ? CLOUD.getQuota() : null, need = sendSize(it);
+    if (q && q.limit != null && q.available != null && need > q.available) return `У Google Drive недостатньо місця для «${name}» (потрібно ${sz(need)}, доступно ${sz(q.available)}).`;
     return '';
   }
   const compressible = it.kind === 'image' && ls.get('lf_pmode', 'original') === 'compressed' && extOf(f.name, f.type) !== 'gif';
   if (f.size > TG_MAX_FILE && !compressible) return `Файл «${name}» (${sz(f.size)}) перевищує ліміт Telegram (50 МБ). Обери Google Drive у налаштуваннях.`;
   return '';
+}
+
+/* ---------- завелике відео (2.25.0) ----------
+   Відео понад 200 МБ іде хорошою копією: Full HD, у кілька разів легша, на око майже така сама. Її перед самою відправкою робить телефон
+   (lite-video.js), а оригінал лишається в галереї. Хто хоче, надсилає сам оригінал. it.plan — якою вийде копія: { size }; null — не вийде;
+   undefined — ще дивимося. Програма на комп’ютері до 3.25 бере лише 200 МБ: довге відео для неї стискаємо сильніше, але не більш як удвічі */
+const BIG_MAX = 4e9; let vway = 'copy';
+const isBig = it => dest() === 'drive' && it.kind === 'video' && it.file.size > DRIVE_MAX_FILE, topSize = () => CLOUD.maxOf('video');
+const copySize = it => it.plan && it.plan.size / 2 <= topSize() * 0.95 ? Math.min(it.plan.size, topSize() * 0.95) : 0, canOrig = it => it.file.size <= topSize();
+const wayOf = it => copySize(it) && (vway === 'copy' || !canOrig(it)) ? 'copy' : 'orig', sendSize = it => isBig(it) && wayOf(it) === 'copy' ? copySize(it) : it.file.size;
+const planFor = it => it.planP || (it.planP = (window.LiteVideo ? LiteVideo.plan(it.file) : Promise.resolve(null)).catch(() => null).then(p => {
+  it.plan = p; if (!tray.includes(it)) return;
+  drawTray(); const err = fileLimitError(it); if (err) toast(err);
+}));
+const times = k => k < 2 ? '' : k === 2 ? 'удвічі ' : k === 3 ? 'утричі ' : `у ${k} ${k % 10 > 1 && k % 10 < 5 && (k < 12 || k > 14) ? 'рази' : 'разів'} `;
+function updBig() {
+  const box = $('#bigv'), list = tray.filter(it => isBig(it) && !fileLimitError(it)); if (!box) return;
+  box.hidden = !list.length; PANEL.classList.toggle('has-big', !!list.length); if (!list.length) return;
+  list.forEach(planFor);
+  const wait = list.some(it => it.plan === undefined), can = !wait && list.some(copySize), all = f => list.reduce((n, it) => n + f(it), 0), copy = all(it => copySize(it) || it.file.size), orig = all(it => it.file.size), own = list.every(canOrig), on = vway === 'copy' || !own ? 'copy' : 'orig';
+  box.querySelector('.seg').hidden = !wait && !can;
+  box.querySelectorAll('button').forEach(b => {
+    const w = b.dataset.w; b.classList.toggle('on', w === on); b.setAttribute('aria-pressed', String(w === on)); b.disabled = w === 'orig' && !own;
+    b.querySelector('small').textContent = w === 'orig' ? sz(orig) : wait ? '…' : '≈ ' + (copy >= 1e9 ? sz(copy) : Math.max(1, Math.round(copy / 1e7)) * 10 + ' МБ');
+  });
+  box.querySelector('p').textContent = !wait && !can ? 'Легшої копії цього відео не вийде, тож надішлеться сам оригінал.'
+    : on === 'orig' ? `Без жодних змін, але ${times(Math.round(orig / copy))}важче: довше надсилається й займає більше місця в Google Drive.`
+    : `Full HD, на око майже не відрізнити. Оригінал лишається тільки ${isIOS || isAndroid ? 'в галереї телефона' : 'на цьому пристрої'}: в архіві буде ця копія.` + (own ? '' : CLOUD.state().pc ? ' Щоб надсилати такі відео оригіналом, онови програму на комп’ютері.' : ' Оригінал можна обрати, коли є зв’язок із Google Drive.');
+}
+if ($('#bigv')) {
+  $('#bigv').onclick = e => { const b = e.target.closest('button[data-w]'); if (b && !b.disabled) { vway = b.dataset.w; drawTray(); } };
+  if (CLOUD && CLOUD.onChange) CLOUD.onChange(() => { if (!$('#bigv').hidden) updBig(); });  // щойно дізналися, скільки бере програма на комп’ютері
 }
 
 /* ---------- плаваюча кнопка «+», меню та форма додавання ---------- */
@@ -323,6 +359,7 @@ function drawTray() {
     }
   });
   updType();
+  updBig();
   updCompReady();
 }
 const isPdfFile = f => window.PdfDoc.is(f.name, f.type);
@@ -516,7 +553,7 @@ function closeComposer() {
       }
     } else {
       // Swipe down from half → slide sheet down to dismiss
-      panel.style.height = drag.halfH + 'px';
+      panel.style.height = drag.startH + 'px';
       panel.style.transform = 'translate3d(0, ' + dy + 'px, 0)';
       const alpha = Math.max(0, 0.62 * (1 - dy / Math.max(220, drag.halfH)));
       sheet.style.backgroundColor = 'rgba(0, 0, 0, ' + alpha.toFixed(3) + ')';
@@ -1052,20 +1089,21 @@ async function save() {
 }
 function resetComposerState(files) {
   files.forEach(hushItem);
-  ptype = 'note'; tray = []; drawTray();
+  ptype = 'note'; vway = 'copy'; tray = []; drawTray();
   $('#txt').value = ''; $('#day').value = isoDay(new Date()); updDayLabel(); updCompReady();
   closeComposer();
   if (wide()) wide().composed();
 }
 async function saveDrive(text, files) {
-  const day = $('#day').value || isoDay(new Date()), type = ptype;
+  const day = $('#day').value || isoDay(new Date()), type = ptype, big = files.filter(isBig);
+  if (files.reduce((n, it) => n + it.file.size, 0) > BIG_SEND) keepLit();
+  if (big.some(it => it.plan === undefined)) { $('#send').disabled = true; try { await Promise.all(big.map(planFor)); } finally { $('#send').disabled = false; } }
   for (const it of files) { const err = fileLimitError(it); if (err) { toast(err); return; } }
   const q = CLOUD.getQuota ? CLOUD.getQuota() : null;
   if (q && q.limit != null && q.available != null) {
-    const total = files.reduce((s, it) => s + it.file.size, 0) + new Blob([text]).size;
+    const total = files.reduce((s, it) => s + sendSize(it), 0) + new Blob([text]).size;
     if (total > q.available) { toast(`У Google Drive недостатньо місця (потрібно ${sz(total)}, доступно ${sz(q.available)}).`); return; }
   }
-  if (files.reduce((n, it) => n + it.file.size, 0) > BIG_SEND) keepLit();
   $('#send').disabled = true;
   try {
     // обкладинки відео й документів: ті, що ще робляться, чекаємо, але не довше 4 секунд
@@ -1079,7 +1117,7 @@ async function saveDrive(text, files) {
         }
       }
     }
-    const made = await CLOUD.saveEntry({ date: day, text, files: files.map(x => x.file), type, posters, covers, lengths: voiceLen, docs });
+    const made = await CLOUD.saveEntry({ date: day, text, files: files.map(x => x.file), type, posters, covers, lengths: voiceLen, docs, ways: new Map(big.map(it => [it.file, wayOf(it)])) });
     resetComposerState(files);
     const cs = CLOUD.state();
     if (cs.status === 'signed_out') dayToast(day, 'Поки на пристрої: увійди в Google, щоб надіслати.', 'Збережено на пристрої. Увійди в Google, щоб надіслати.');
@@ -1168,8 +1206,8 @@ function tgStatus(e) {
 }
 function driveStatus(x) {
   if (x.state === 'sending') {
-    const q = CLOUD ? CLOUD.state().sending : null, my = q && q.opid === x.opid && q.total > 4e6, lite = my && q.lite != null, p = my ? ` ${Math.floor((lite ? q.lite : q.sent / q.total) * 100)}%` : '';  // (2.13.1, 2.19.0)
-    return { icon: '↻', text: (lite ? 'Готую легку копію відео…' : 'Надсилається…') + p, kind: 'sending' };
+    const q = CLOUD ? CLOUD.state().sending : null, my = q && q.opid === x.opid && q.total > 4e6, lite = my && q.lite != null, make = my && q.make != null, p = my ? ` ${Math.floor((lite ? q.lite : make ? q.make : q.sent / q.total) * 100)}%` : '';  // (2.13.1, 2.19.0, 2.25.0)
+    return { icon: '↻', text: (lite ? 'Готую легку копію відео…' : make ? 'Готую копію відео…' : 'Надсилається…') + p, kind: 'sending' };
   }
   if (x.state === 'failed') return { icon: '⚠️', text: 'Помилка відправки', kind: 'fail' };
   if (x.state === 'queued') {
@@ -1360,7 +1398,7 @@ function drawTip(any) {
   box.hidden = !show;
   if (!show || box.firstChild) return;
   box.append(
-    el('img', { src: 'icons/icon-192.png?v=84', width: '46', height: '46', alt: '' }),
+    el('img', { src: 'icons/icon-192.png?v=85', width: '46', height: '46', alt: '' }),
     el('div', {}, el('b', { text: 'Rozdily завжди під рукою' }), el('p', { text: 'Додай значок на початковий екран, щоб відкривати одним дотиком.' }),
       el('button', { class: 'chip', type: 'button', text: 'Показати як', onclick: addIcon })),
     el('button', { class: 'tip-x', type: 'button', 'aria-label': 'Закрити підказку', text: '✕', onclick: () => { ls.set('lf_tip_icon', 1); drawTip(tipFor); } }));

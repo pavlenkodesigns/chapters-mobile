@@ -126,7 +126,7 @@ function mount(a) {
   // Файли вже там, а легка копія довгого відео ще робиться — «майже готово»: 100%, які довго стоять, виглядали б так, ніби щось застрягло (2.19.0)
   const sentText = (text, pending, id) => {
     const q = pending === 'sending' && cloud.state ? cloud.state().sending : null;
-    return !q || q.id !== id || q.total <= 4e6 ? text : q.lite != null ? text.replace('надсилається', 'майже готово') : `${text} ${Math.floor(q.sent / q.total * 100)}%`;
+    return !q || q.id !== id || q.total <= 4e6 ? text : q.lite != null ? text.replace('надсилається', 'майже готово') : q.make != null ? `${text.replace('надсилається', 'готую копію')} ${Math.floor(q.make * 100)}%` : `${text} ${Math.floor(q.sent / q.total * 100)}%`;
   };
   if (cloud.onChange) cloud.onChange(() => document.querySelectorAll('.cmeta[data-snd]').forEach(el => {
     const t = sentText(el.getAttribute('data-txt'), 'sending', el.getAttribute('data-snd')); if (el.textContent !== t) el.textContent = t;
@@ -637,7 +637,7 @@ function mount(a) {
               start(vv);
             } catch (err) {
               if (v === vv) fail(err && err.late ? 'Відео ще готується. Спробуй за кілька хвилин.'
-                : err && err.code === 'offline' ? `Немає зв’язку. ${big() ? 'Натисни' : 'Торкнися'} ще раз, коли з’явиться інтернет.` : `Не вдалося завантажити відео. ${big() ? 'Натисни' : 'Торкнися'} ще раз.`);
+                : err && err.code === 'toobig' ? err.message : err && err.code === 'offline' ? `Немає зв’язку. ${big() ? 'Натисни' : 'Торкнися'} ще раз, коли з’явиться інтернет.` : `Не вдалося завантажити відео. ${big() ? 'Натисни' : 'Торкнися'} ще раз.`);
             }
           };
         } else if (beingMade(e)) {

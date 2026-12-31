@@ -360,6 +360,7 @@ body.sheet-open{overflow:visible}
 .comp-panel #txt,.comp-panel.has-media #txt,.comp-panel.is-recording-circle #txt{display:block;width:100%;min-height:128px;max-height:40vh;padding:0;font-size:20px;line-height:1.5;resize:none;overflow:auto;field-sizing:content}.comp-panel #txt::placeholder{color:var(--t3)}
 .comp-body .ptype{display:inline-flex;width:auto;margin:12px 0 0;border:0;box-shadow:inset 0 0 0 1px var(--line)}.ptype button{flex:none;height:32px;min-height:0;padding:0 15px;font-size:14px;font-weight:550}
 .ptype-hint{display:inline-block;margin:0 0 0 14px;font-size:13px}
+.comp-panel.has-big{min-height:0}.bigv{margin-bottom:6px}.bigv .ptype button{height:46px}.bigv .ptype-hint{display:block;margin:8px 0 0}
 .comp-panel .tray{flex-direction:row;flex-wrap:wrap;gap:8px;margin:0}.comp-panel .tray:not(:empty){margin:14px 0 6px}
 .comp-panel .ti,.comp-panel .ti.ti-photo{position:relative;height:112px;padding:0;border:0;border-radius:12px;overflow:hidden;background:var(--s2)}
 .comp-panel .ti.ti-photo img{width:auto;min-width:64px;max-width:260px;height:100%;max-height:none;object-fit:cover;border-radius:0}

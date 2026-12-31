@@ -2609,6 +2609,11 @@ body.lb-open {
 .comp-sheet.is-open .comp-panel {
   transform: translate3d(0, 0, 0);
 }
+/* завелике відео (2.25.0): вікно рівно таке, щоб вибір «Хороша копія / Оригінал» було видно без прокручування */
+.comp-panel.has-big {
+  height: auto;
+  min-height: 50dvh;
+}
 .comp-panel.is-full {
   height: calc(100dvh - env(safe-area-inset-top) - 10px);
 }
@@ -3912,6 +3917,21 @@ body.sheet-open {
   margin: 6px 2px 0;
   font-size: 12.5px;
   line-height: 1.4;
+  color: var(--t2);
+}
+/* завелике відео: хорошою копією чи оригіналом, під назвою — скільки важить (2.25.0) */
+.bigv {
+  flex: 0 0 auto;
+  margin-bottom: 4px;
+}
+.bigv button {
+  padding: 6px 8px;
+}
+.bigv small {
+  display: block;
+  margin-top: 1px;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--t2);
 }
 

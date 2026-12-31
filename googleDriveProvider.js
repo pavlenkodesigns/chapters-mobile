@@ -11,7 +11,8 @@ const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const API = 'https://www.googleapis.com/drive/v3', UP = 'https://www.googleapis.com/upload/drive/v3/files';
 const FOLDER = 'application/vnd.google-apps.folder';
 const ROOT_NAME = 'Rozdily', ROOT_OLD = 'Chapters';  // папка архіву; до 2.12.0 застосунок звався Chapters, і такі папки він знаходить і далі
-const MAX_FILE = 200e6;            // стільки приймає ПК з transit/
+const MAX_FILE = 200e6;            // стільки приймає ПК з transit/ (програма від 3.25 — більше, і сама про це каже: manifest.json, max)
+const MAX_VIDEO = 4e9;             // найбільше відео. Важче за MAX_FILE йде хорошою копією, а за бажанням людини — оригіналом (2.25.0)
 const SIMPLE_MAX = 4 * 1024 * 1024; // більше цього вантажимо через resumable
 const CHUNK_SIZE = 4 * 1024 * 1024; // розмір першого фрагмента (кратний 256 КБ)
 const CHUNK_MIN = 1024 * 1024, CHUNK_MAX = 32 * 1024 * 1024; // далі фрагмент росте чи меншає разом зі швидкістю зв’язку (2.13.1)
@@ -104,7 +105,9 @@ function create(opts) {
     cleaner: root.CleanMedia, cleanDelay: 5000, wait: 75000,  // wait — скільки чекати на відповідь Google (gfetch)
     // (2.18.0) keeper: true — там, де програми на ПК немає, архів збирає сам застосунок; strong() — комп’ютер: можна брати з Drive оригінали фото;
     // rootName — інша назва папки архіву (лише для перевірок); liteWait — скільки чекати на легку копію відео, коли оригінал уже надіслано (2.19.0)
-    Keeper: root.ArchiveKeeper, keeper: false, strong: () => false, sharpDelay: 1500, liteWait: 120000, locks: root.navigator && root.navigator.locks, rootName: '' }, opts || {});
+    // makeGood і disk — хороша копія завеликого відео і місце на диску телефона, де вона лежить до відправки (2.25.0; у перевірках — підставні);
+    // diskKeep — скільки вона лежить там ще й після: її саме можуть дивитися чи складати з неї розділ
+    Keeper: root.ArchiveKeeper, keeper: false, strong: () => false, sharpDelay: 1500, liteWait: 120000, diskKeep: 600000, locks: root.navigator && root.navigator.locks, rootName: '' }, opts || {});
 
   /* --- IndexedDB: kv, docs (кеш JSON), blobs (кеш превʼю), ops (черга й надіслане) --- */
   let dbp;
@@ -123,7 +126,17 @@ function create(opts) {
     t.oncomplete = () => res(rq && rq.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
   }));
   const kvGet = k => tx('kv', 'readonly', s => s.get(k)), kvSet = (k, v) => tx('kv', 'readwrite', s => s.put(v, k));
-  const putOp = x => tx('ops', 'readwrite', s => s.put(x)), delOp = id => tx('ops', 'readwrite', s => s.delete(id));
+  /* Хороша копія відео (2.25.0) важить сотні мегабайтів, тож у базу її не кладемо: вона лежить на диску телефона, у теці самого сайту (OPFS),
+     куди її одразу й пише lite-video.js. У записі — лише назва (f.disk), а сам файл додаємо, коли читаємо чергу */
+  const store = root.navigator && root.navigator.storage, disk = 'disk' in o ? o.disk : store && store.getDirectory && root.LiteVideo ? {
+    file: root.LiteVideo.fileOf,
+    // файл, який ще хтось тримає (роботу щойно зупинили), прибираємо за секунду
+    drop: async name => { const d = await store.getDirectory(); await d.removeEntry(name).catch(async e => { if (e.name !== 'NotFoundError') { await sleep(1000); await d.removeEntry(name); } }); },
+    names: async () => { const a = []; for await (const n of (await store.getDirectory()).keys()) a.push(n); return a; }
+  } : null;
+  const goodName = f => 'good-' + f.mid + '.mp4', dropFile = n => { if (disk) disk.drop(n).catch(() => {}); }, dropGood = f => { if (f.disk || f.good) dropFile(goodName(f)); };
+  const bare = x => (x.files || []).some(f => f.disk) ? Object.assign({}, x, { files: x.files.map(f => f.disk ? Object.assign({}, f, { blob: null }) : f) }) : x;
+  const putOp = x => tx('ops', 'readwrite', s => s.put(bare(x))), delOp = id => tx('ops', 'readwrite', s => s.delete(id));
   /* Хід відправки (2.13.1). Запис у черзі лежить у базі разом зі своїми файлами. Раніше після кожного фрагмента (4 МБ) ми записували
      його туди заново, і телефон щоразу переписував на диск усі файли: відео на 109 МБ — 27 разів. Відправка тривала в рази довше.
      Тепер те, що під час відправки змінюється (стан, помилка, які файли вже в Google Drive, адреса завантаження), лежить окремо,
@@ -142,7 +155,11 @@ function create(opts) {
     return x;
   };
   const allOps = () => Promise.all([kvGet('up'), tx('ops', 'readonly', s => s.getAll())])
-    .then(([up, a]) => (a || []).map(x => withUp(x, up && up[x.opid])).sort((x, y) => x.created - y.created));
+    .then(async ([up, a]) => {
+      const all = (a || []).map(x => withUp(x, up && up[x.opid])).sort((x, y) => x.created - y.created);
+      for (const x of all) for (const f of x.files || []) if (f.disk && disk) f.blob = await disk.file(f.disk).catch(() => null);
+      return all;
+    });
 
   /* --- щойно додані відео й голосові (2.13.2) ---
      Після відправки телефон їх у базі не тримає, а програма на комп’ютері забирає відео й ще хвилину-дві робить легку копію.
@@ -163,12 +180,14 @@ function create(opts) {
   let sess = (() => { try { return JSON.parse(lsGet(SKEY)) || {}; } catch (e) { return {}; } })();
   const saveSess = () => lsSet(SKEY, JSON.stringify(sess));
   const PCKEY = 'cs_pc';  // чи підключалась уже програма на ПК до цього Drive: '1' так, '0' ще ні (немає manifest.json)
+  const PMKEY = 'cs_pcmax';  // який найважчий файл бере програма на ПК (manifest.json, max; 2.25.0)
   const PDKEY = 'cs_pcd';  // (2.10.2) програма на ПК зберігає оригінали в Google Drive (manifest.json, originals: 'drive'): '1' так
   const st = { status: 'signed_out', email: '', online: true, error: null, folder: 'unknown', syncedAt: 0, pending: 0, failed: 0, busy: false, quota: null,
-    pc: lsGet(PCKEY) === '1' ? true : lsGet(PCKEY) === '0' ? false : null, pcDrive: lsGet(PDKEY) === '1',
+    pc: lsGet(PCKEY) === '1' ? true : lsGet(PCKEY) === '0' ? false : null, pcDrive: lsGet(PDKEY) === '1', pcMax: +lsGet(PMKEY) || MAX_FILE,
     cleaning: 0,  // скільки надісланих раніше записів ще треба очистити від службових даних (2.13.0)
     sending: null,  // який запис із файлами надсилається просто зараз: { opid, id, sent, total } у байтах (2.13.1); lite: 0…1 — файли вже в
-                    // Google Drive, а легка копія відео ще готується (2.19.0)
+                    // Google Drive, а легка копія відео ще готується (2.19.0); make: 0…1 — ще нічого не надсилаємо, телефон робить хорошу
+                    // копію завеликого відео; whole: 1 — копія не вийшла, тож іде оригінал (2.25.0)
     renewing: false,  // вхід закінчився, але саме продовжується сам, без людини: «Увійти» поки не просимо (2.17.0)
     tidy: null,  // застосунок саме розкладає записи по днях: { n: скільки вже, m: усього } (2.18.0)
     trev: 0,     // зростає, коли розкладання скінчилося і tidied() каже щось нове (2.18.1)
@@ -333,10 +352,10 @@ function create(opts) {
   async function signOut(a) {
     a = a || {};
     if (a.revoke && sess.token) { try { await o.fetch('https://oauth2.googleapis.com/revoke?' + qs({ token: sess.token }), { method: 'POST' }); } catch (e) {} }
-    sess = {}; saveSess(); lsDel('cs_gd_state'); lsDel(PCKEY); lsDel(PDKEY); dirs = {}; rootP = null; rIdxP = null; rGen++; near.clear(); idOf.clear(); blurs.clear(); freshDirs.clear(); dropLites(); if (keeper) keeper.stop();
+    sess = {}; saveSess(); lsDel('cs_gd_state'); lsDel(PCKEY); lsDel(PDKEY); lsDel(PMKEY); dirs = {}; rootP = null; rIdxP = null; rGen++; near.clear(); idOf.clear(); blurs.clear(); freshDirs.clear(); dropLites(); if (keeper) keeper.stop();
     await Promise.all([tx('docs', 'readwrite', s => s.clear()), tx('blobs', 'readwrite', s => s.clear()), tx('kv', 'readwrite', s => s.clear())]).catch(() => {});
     rIdxP = null;  // ще раз: поки чистили базу, хтось міг прочитати старий список
-    set({ status: 'signed_out', email: '', error: null, folder: 'unknown', syncedAt: 0, quota: null, pc: null, pcDrive: false, cleaning: 0, sending: null, tidy: null });
+    set({ status: 'signed_out', email: '', error: null, folder: 'unknown', syncedAt: 0, quota: null, pc: null, pcDrive: false, pcMax: MAX_FILE, cleaning: 0, sending: null, tidy: null });
   }
 
   /* --- HTTP до Drive: токен, повтори, зрозумілі помилки --- */
@@ -487,6 +506,8 @@ function create(opts) {
       if (opt.maxSize != null && Number(f.size) > opt.maxSize) throw new CloudError('toobig', 'Файл завеликий.');
       r = await gfetch(`${API}/files/${f.id}?alt=media`);
     }
+    // (2.25.0) оригінал відео без легкої копії може важити гігабайти: цілим у пам’ять такого не беремо, бо iPhone закрив би застосунок
+    if (Number(r.headers.get('content-length')) > (o.strong() ? 15e8 : 3e8)) { if (r.body && r.body.cancel) r.body.cancel().catch(() => {}); throw new CloudError('toobig', 'Це відео завелике, щоб відкрити його тут. Воно лежить у твоєму Google Drive.'); }
     let blob;
     if (opt.onProgress && r.body && r.body.getReader) {
       const total = Number(f && f.size) || Number(r.headers.get('content-length')) || 0, rd = r.body.getReader(), parts = [];
@@ -589,13 +610,15 @@ function create(opts) {
       let restart = false;
       while (offset < blob.size) {
         step(offset);
-        const chunk = blob.slice(offset, Math.min(offset + part, blob.size)), end = offset + chunk.size - 1, t0 = o.now();
+        const chunk = blob.slice(offset, Math.min(offset + part, blob.size)), end = offset + chunk.size - 1;
+        // файл на диску телефона (2.25.0) спершу читаємо самі: не прочитався — це не «немає зв’язку»
+        const body = stObj.disk ? await chunk.arrayBuffer().catch(() => { throw new CloudError('error', 'Не вдалося прочитати копію відео з пам’яті пристрою.'); }) : chunk, t0 = o.now();
         let p;
         try {
           p = await o.fetch(stObj.uploadUrl, {
             method: 'PUT',
             headers: { 'Content-Type': mime, 'Content-Range': `bytes ${offset}-${end}/${blob.size}` },
-            body: chunk
+            body
           });
         } catch (e) { set({ online: false }); throw new CloudError('offline'); }
         if (!st.online) set({ online: true });
@@ -1214,9 +1237,12 @@ function create(opts) {
       // (2.10.2) де програма на ПК зберігає оригінали: у Google Drive вона не збирає повних версій глав — відео й так там
       const drv = !!(r.data && r.data.originals === 'drive');
       lsSet(PDKEY, drv ? '1' : '0'); if (st.pcDrive !== drv) set({ pcDrive: drv });
+      const max = (r.data && +r.data.max) || MAX_FILE; lsSet(PMKEY, max); if (st.pcMax !== max) set({ pcMax: max });
       return since;
     } catch (e) { return null; }
   }
+  // найважчий файл, який можна надіслати (2.25.0): без програми на ПК межа наша, з нею — скільки бере вона
+  const maxOf = kind => kind !== 'video' ? MAX_FILE : st.pc === false ? MAX_VIDEO : Math.min(MAX_VIDEO, st.pcMax);
   const AGED = 'ПК не обробив запис за 45 днів.';
   const isAged = x => x.state === 'failed' && !!x.sentAt && (!!x.aged || x.error === AGED);
   async function refreshAcks() {
@@ -1305,7 +1331,7 @@ function create(opts) {
     if (!o.cleaner || kind === 'file') return { blob, parts: null, geo: null, date: '', changed: false, cl: 0 };
     const c = await o.cleaner.clean(blob); return Object.assign(c, { cl: c.ok ? 1 : 2 });
   }
-  async function prep(file, i, stamp) {
+  async function prep(file, i, stamp, way) {
     let name = String(file.name || '').trim(), type = file.type || '';
     const c = await cleanOf(file, classify(name, type)); let blob = file, parts = c.parts, out = c.blob, cl = c.cl;  // out — що піде в Google Drive
     if (['.heic', '.heif'].includes(extOf(name)) || /hei[cf]/i.test(type)) {
@@ -1317,14 +1343,18 @@ function create(opts) {
     const kind = classify(name, type);
     if (!name || /^(image|photo|video|blob|file|audio)\.\w+$/i.test(name)) name = `${kind === 'image' ? 'photo' : kind}_${stamp.replace(/:/g, '-')}_${i}${extOf(name) || (kind === 'image' ? '.jpg' : '')}`;
     if (kind === 'file' && /^application\/(x-)?pdf$/i.test(type) && !/\.pdf$/i.test(name)) name += '.pdf';  // документ PDF упізнаємо далі за назвою (2.23.0)
-    if (out.size > MAX_FILE) throw new CloudError('toobig', `Файл «${name}» завеликий (максимум 200 МБ).`);
-    return { blob, parts, name, kind, mime: type || 'application/octet-stream', size: out.size, sha: await sha256Blob(out, o.crypto), geo: c.geo, cl };
+    // (2.25.0) завелике відео: копію зробимо перед самою відправкою (goods). SHA-256 важчого за MAX_FILE не рахуємо: це довго, а бере його лише
+    // програма, якій досить того, що порахував сам Google
+    const big = kind === 'video' && out.size > MAX_FILE, good = big && way !== 'orig' ? 1 : 0;
+    if (out.size > (good ? MAX_VIDEO : maxOf(kind))) throw new CloudError('toobig', kind === 'video' ? `Відео «${name}» завелике (максимум ${good || maxOf(kind) === MAX_VIDEO ? '4 ГБ' : '200 МБ'}).` : `Файл «${name}» завеликий (максимум 200 МБ).`);
+    return { blob, parts, name, kind, mime: type || 'application/octet-stream', size: out.size, sha: big ? '' : await sha256Blob(out, o.crypto), geo: c.geo, cl, good };
   }
   async function enqueue(op, files, extra) {
     const x = Object.assign({ opid: op.opid, op, state: 'queued', created: o.now(), tries: 0, files: files || [], error: '' }, extra || {});
-    await putOp(x); await countOps(); flush().catch(() => {}); return x;
+    try { await putOp(x); } catch (e) { throw e && e.name === 'QuotaExceededError' ? new CloudError('phonefull', 'На цьому пристрої замало місця, щоб підготувати такий файл. Звільни трохи й спробуй ще раз.') : e; }
+    await countOps(); flush().catch(() => {}); return x;
   }
-  /* saveEntry({date, text, files:[File], type, private, posters, covers, lengths, docs}) — тип запису обирає людина (2.6.0):
+  /* saveEntry({date, text, files:[File], type, private, posters, covers, lengths, docs, ways}) — тип запису обирає людина (2.6.0):
      - без файлів: нотатка (просто текст);
      - один файл: «Замітка» — файл із підписом і позначкою style: 'note'. Так само голосове чи кружечок із текстом;
      - «Публікація» (допис, kind 'post'): type 'post' з одним фото чи відео (не кружечком) або будь-які два файли й більше.
@@ -1333,6 +1363,7 @@ function create(opts) {
      posters — Map(File → data:image/…): обкладинки відео, які зробив телефон. Вони йдуть разом із записом в inbox/ (ПК це поле пропускає).
      covers — Map(File → Blob): той самий кадр відео, але чіткий, на весь екран; lengths — Map(File → секунди): довжина голосового (2.18.0).
      docs — Map(File → { pages, w, h, blob }): документ PDF: скільки сторінок і обкладинка, тобто перша сторінка (2.23.0). У posters і covers — вона ж.
+     ways — Map(File → 'orig'): завелике відео, яке людина хоче надіслати саме оригіналом, а не хорошою копією (2.25.0).
      Файли йдуть уже без службових даних (prep), а місце зйомки — полем geo в самому записі: його бачить лише власник архіву (2.13.0).
      Дата з файлу (useFileDate) прибрана в 2.6.0: запис іде в день, обраний у вікні */
   async function saveEntry(a) {
@@ -1342,7 +1373,7 @@ function create(opts) {
     const mk = (date, extra) => Object.assign({ opid: uuid(o.crypto), op: 'add', id: uuid(o.crypto), date, time: hmsOf(now), updated_at: isoZ(o.now()), device, private: !!a.private }, extra);
     const prepared = []; let i = 0;
     for (const f of list) {
-      const pr = await prep(f, ++i, hmsOf(now)), of = m => m && typeof m.get === 'function' ? m.get(f) : null;
+      const of = m => m && typeof m.get === 'function' ? m.get(f) : null, pr = await prep(f, ++i, hmsOf(now), of(a.ways));
       if (pr.kind === 'file') pr.doc = of(a.docs) || null;
       if (pr.kind === 'video' || pr.doc) { pr.poster = posterOf(f); pr.cover = selfKept() ? of(a.covers) || null : null; }
       if (pr.kind === 'audio' && of(a.lengths) > 0) pr.duration = Math.round(of(a.lengths) * 10) / 10;
@@ -1355,7 +1386,7 @@ function create(opts) {
       : mk(a.date, { kind: prepared[0].kind, caption: text, style: 'note' });
     const files = prepared.map((p, n) => {
       const mid = asPost ? `${op.id}-${n + 1}` : op.id, tn = `${mid}${extOf(p.name)}`;
-      return { mid, name: p.name, kind: p.kind, mime: p.mime, size: p.size, sha: p.sha, blob: p.blob, parts: p.parts, transitName: tn, done: false, cl: p.cl, cover: p.cover || null };
+      return Object.assign({ mid, name: p.name, kind: p.kind, mime: p.mime, size: p.size, sha: p.sha, blob: p.blob, parts: p.parts, transitName: tn, done: false, cl: p.cl, cover: p.cover || null }, p.good ? { good: 1 } : {});
     });
     op.media = files.map((f, n) => Object.assign({ id: f.mid, name: f.name, kind: f.kind, size: f.size, sha: f.sha, transit: 'transit/' + f.transitName }, prepared[n].poster ? { poster: prepared[n].poster } : {},
       prepared[n].duration ? { duration: prepared[n].duration } : {}, prepared[n].doc ? { pages: prepared[n].doc.pages, w: prepared[n].doc.w, h: prepared[n].doc.h } : {},
@@ -1419,19 +1450,21 @@ function create(opts) {
         for (const x of q) {
           if (dropped.has(x.opid)) continue;
           x.state = 'sending'; x.error = ''; await saveUp(x); await countOps();
-          const total = x.files.reduce((n, f) => n + (f.size || 0), 0);
+          let total = 0, whole = 0; const weigh = () => { total = x.files.reduce((n, f) => n + (f.size || 0), 0); }; weigh();
           // скільки вже в Google Drive: готові файли і n байтів того, що йде зараз. Запис прибрали з черги — далі не надсилаємо
           const step = n => {
             if (dropped.has(x.opid)) throw new CloudError('dropped', 'Запис прибрано з черги.');
-            if (total) set({ sending: { opid: x.opid, id: x.op.id, sent: Math.min(total, x.files.reduce((s, f) => s + (f.done ? f.size || 0 : 0), n || 0)), total } });
+            if (total) set({ sending: Object.assign({ opid: x.opid, id: x.op.id, sent: Math.min(total, x.files.reduce((s, f) => s + (f.done ? f.size || 0 : 0), n || 0)), total }, whole ? { whole } : {}) });
           };
           const lites = selfKept() ? liteRound(x, v => { if (st.sending && st.sending.opid === x.opid) set({ sending: Object.assign({}, st.sending, { lite: v }) }); }) : null;
           try {
             for (const f of x.files) if (!f.done) { step(); await cleanQueued(x, f); }
+            whole = await goods(x, p => set({ sending: { opid: x.opid, id: x.op.id, sent: 0, total, make: p } })); weigh();
             // (2.18.0) чіткі копії робимо й надсилаємо одночасно з оригіналами: так запис із ними йде майже так само швидко, як без них
             const originals = async () => {
               for (const f of x.files) if (!f.done) {
-                step(); f.id = await idIn(await upload(['transit'], f.transitName, cleanBlob(f), f.mime || 'application/octet-stream', f, () => saveUp(x), null, step));
+                step(); const b = cleanBlob(f); if (!b) throw new CloudError('lost', `Файл «${f.name}» не зберігся на цьому пристрої. Прибери запис із черги й додай його ще раз.`);
+                f.id = await idIn(await upload(['transit'], f.transitName, b, f.mime || 'application/octet-stream', f, () => saveUp(x), null, step));
                 f.done = true; f.uploadUrl = null; await saveUp(x);
               }
               step();
@@ -1439,13 +1472,14 @@ function create(opts) {
             const both = await Promise.allSettled([sent, lites ? addCopies(x).then(lites.run) : null, x.files.length ? dirId(['inbox'], true) : null]), no = both.find(r => r.status === 'rejected');
             if (no) throw no.reason; if (selfKept()) fileIds(x); step(); await addPreviews(x).catch(() => {}); step();
             await upload(['inbox'], x.opid + '.json', new Blob([JSON.stringify(x.op)], { type: 'application/json' }), 'application/json');
+            const used = x.files.filter(f => f.disk || f.good).map(goodName); x.files.forEach(f => { if (f.disk) f.disk = ''; if (f.good) f.good = 0; });
             x.state = 'sent'; x.sentAt = o.now(); x.error = ''; x.files.forEach(f => { if (f.kind !== 'image') { f.blob = null; f.parts = null; } else if (f.view) { f.blob = f.view; f.small = true; f.parts = null; } f.view = f.cover = null; });
             dropLites(x.opid);
             if (!dropped.has(x.opid)) await putOp(x);
-            await setUp(x.opid, null);
+            await setUp(x.opid, null); if (used.length) { const t = setTimeout(() => used.forEach(dropFile), o.diskKeep); if (t.unref) t.unref(); }
           } catch (e) {
             if (e.code === 'dropped') { dropLites(x.opid); await forget(x); continue; }
-            if (['offline', 'rate', 'auth'].includes(e.code)) {
+            if (['offline', 'rate', 'auth', 'busy'].includes(e.code)) {
               x.state = 'queued'; x.error = e.message; await saveUp(x); setErr(e); stop = true; break;
             }
             if (['full', 'noroot', 'forbidden', 'toobig'].includes(e.code)) {
@@ -1604,6 +1638,38 @@ function create(opts) {
       }
     };
     return { run, stop, last: () => { alone = true; for (const j of liteJobs.values()) if (j.opid === x.opid && j.tell) j.tell(); let left = o.liteWait; timer = setInterval(() => { if ((left -= 1000) <= 0) stop(); }, Math.min(1000, left)); } };
+  }
+  /* --- хороша копія замість завеликого відео (2.25.0) --- до 1920 точок, до 60 кадрів, у кілька разів легша (LiteVideo.good). Робимо її перед самою
+     відправкою. Готова лягає на диск телефона, і запис переписуємо: далі це звичайне відео, як і будь-яке інше, а важкий оригінал лишається
+     тільки в галереї. Не вийшла — надсилаємо оригінал: запис важливіший. kv 'ltry' із 'g:' — скільки разів застосунок закрився посеред роботи.
+     Рахуємо лише поки він на екрані: згорнутий телефон закриває його сам, і копія тут ні до чого. Повертає 1, якщо йде оригінал */
+  const GOOD_TRIES = 3, makeGood = 'makeGood' in o ? o.makeGood : (root.LiteVideo && root.LiteVideo.good) || null;
+  // друге вікно того самого застосунку вже робить цю копію: не заважаємо
+  const solo = (name, fn) => o.locks && o.locks.request ? o.locks.request(name, { ifAvailable: true }, l => { if (!l) throw new CloudError('busy', 'Це відео вже готує інше вікно Rozdily.'); return fn(); }) : fn();
+  async function goodOne(x, f, show) {
+    const key = 'g:' + f.mid, n = ((await kvGet('ltry')) || {})[key] || 0; if (!makeGood || !disk || !f.blob || n >= GOOD_TRIES) return null;
+    const ctl = new AbortController(), mark = () => liteTry(key, o.doc && o.doc.hidden ? n : n + 1).catch(() => {}), watch = o.doc && o.doc.addEventListener ? o.doc : null; let c = null;
+    liteJobs.set(key, { opid: x.opid, ctl }); await mark(); if (watch) watch.addEventListener('visibilitychange', mark);
+    try { show(0); c = await makeGood(cleanBlob(f), { disk: goodName(f), top: maxOf('video'), signal: ctl.signal, onProgress: show }); } catch (e) {}
+    finally { liteJobs.delete(key); if (watch) watch.removeEventListener('visibilitychange', mark); }
+    if (dropped.has(x.opid) || ctl.signal.aborted) { dropGood(f); throw new CloudError(dropped.has(x.opid) ? 'dropped' : 'auth'); }
+    await liteTry(key, c ? 0 : GOOD_TRIES); return c;
+  }
+  async function goods(x, show) {
+    const list = x.files.filter(f => f.good && !f.done); let whole = 0;
+    for (const [i, f] of list.entries()) {
+      const m = (x.op.media || []).find(z => z.id === f.mid), c = await solo('rozdily-good-' + f.mid, () => goodOne(x, f, p => show((i + p) / list.length)));
+      if (!c || c.blob.size > maxOf('video')) {
+        dropGood(f); if (f.size > maxOf('video')) throw new CloudError('toobig', `Зробити копію відео «${f.name}» не вийшло, а оригінал завеликий для програми на комп’ютері.`);
+        whole = 1; continue;
+      }
+      const name = f.name.replace(/\.[^.]+$/, '') + '.mp4', tn = f.mid + '.mp4', size = c.blob.size, sha = size > MAX_FILE ? '' : await sha256Blob(c.blob, o.crypto);
+      Object.assign(f, { name, mime: 'video/mp4', size, sha, blob: c.blob, parts: null, transitName: tn, cl: 1, good: 0, disk: goodName(f), uploadUrl: null });
+      if (m) Object.assign(m, { name, size, sha, transit: 'transit/' + tn, cl: 1 });
+      await saveUp(x); const y = bare(Object.assign({}, x, { state: 'queued' }));
+      await tx('ops', 'readwrite', s => { const rq = s.get(x.opid); rq.onsuccess = () => { if (rq.result) s.put(y); }; return rq; });  // запис тим часом могли прибрати з черги
+    }
+    return whole;
   }
   // що зменшувати: фото, вже надіслане в transit/, більше 300 КБ, ще не зменшене і не спробуване; GIF не чіпаємо (там анімація)
   const slimOk = f => f.kind === 'image' && f.done && f.blob && !f.small && !f.slimTried && f.blob.size > SLIM_MIN && !/gif/i.test(f.mime || f.blob.type || '');
@@ -1775,7 +1841,7 @@ function create(opts) {
   }
   const tidy = () => selfKept() && sessionStatus() === 'ok' ? keeper.run().catch(() => null) : Promise.resolve(null);
   async function again(x) {
-    x.state = 'queued'; x.tries = 0; x.error = '';
+    x.state = 'queued'; x.tries = 0; x.error = ''; for (const f of x.files || []) if (f.good) await liteTry('g:' + f.mid, 0).catch(() => {});  // і копію відео пробуємо знову
     if (x.sentAt) { x.sentAt = 0; x.aged = false; await putOp(x); }  // запис уже надсилали, та ПК його не обробив: надсилаємо знову
     await saveUp(x);
   }
@@ -1788,6 +1854,7 @@ function create(opts) {
   async function dropOp(id) {
     dropped.add(id); dropLites(id); const x = (await allOps()).find(z => z.opid === id), tries = (await kvGet('ltry').catch(() => null)) || {};
     const began = x && !x.sentAt && x.op.op === 'add' && (x.files || []).some(f => f.done || f.uploadUrl || tries[f.mid] != null);
+    if (x) (x.files || []).forEach(dropGood);
     await delOp(id); await setUp(id, began ? { gone: { opid: id, op: { id: x.op.id, date: x.op.date }, files: x.files.map(f => ({ mid: f.mid, transitName: f.transitName })) } } : null);
     await countOps(); if (began) flush().catch(() => {});
   }
@@ -1799,7 +1866,13 @@ function create(opts) {
     const ops = await allOps().catch(() => []), ids = new Set(ops.filter(x => !x.sentAt).map(x => x.opid));
     for (const x of ops) if (x.state === 'sending') { x.state = 'queued'; await saveUp(x).catch(() => {}); }  // застосунок закрили посеред відправки: продовжимо
     for (const [id, u] of Object.entries((await kvGet('up').catch(() => null)) || {})) if (!ids.has(id) && !u.gone) await setUp(id, null).catch(() => {});
-    const tries = await kvGet('ltry').catch(() => null); if (tries) await kvSet('ltry', Object.fromEntries(Object.entries(tries).filter(([mid]) => ops.some(x => !x.sentAt && (x.files || []).some(f => f.mid === mid))))).catch(() => {});
+    const tries = await kvGet('ltry').catch(() => null); if (tries) await kvSet('ltry', Object.fromEntries(Object.entries(tries).filter(([mid]) => ops.some(x => !x.sentAt && (x.files || []).some(f => f.mid === mid.replace('g:', '')))))).catch(() => {});
+    // копії відео на диску, які вже нікому не потрібні: запис надіслано або прибрано з черги (2.25.0). Відкриття на це не чекає. Спершу дивимося,
+    // що лежить на диску, і лише потім — чергу: копія, яку саме зараз роблять, завжди має в ній запис
+    if (disk) disk.names().then(async l => {
+      const old = l.filter(n => /^good-/.test(n)); if (!old.length) return;
+      const need = new Set((await allOps()).filter(x => !x.sentAt).flatMap(x => (x.files || []).map(goodName))); old.filter(n => !need.has(n)).forEach(dropFile);
+    }).catch(() => {});
     await countOps().catch(() => {});
     if (knownClient()) loadGis().catch(() => {});  // вхід у вікні має стартувати прямо з натискання, тож скрипт Google вантажимо заздалегідь
     if (st.status === 'ok') afterAuth().catch(() => {});
@@ -1808,7 +1881,7 @@ function create(opts) {
   }
 
   return {
-    init, signIn, resume, signOut, keep, refresh, flush, retryFailed, retryOp, dropOp, getQuota: () => st.quota, refreshQuota, MAX_FILE,
+    init, signIn, resume, signOut, keep, refresh, flush, retryFailed, retryOp, dropOp, getQuota: () => st.quota, refreshQuota, MAX_FILE, maxOf,
     getDay, listMonth, listDates, search, searchArchive, listChapters, listLocalChapters, getChapterBuilds, saveLocalChapter, deleteLocalChapter, syncChapters: syncChaptersToDrive, getMedia, fileAt, docSeen, keepDoc, processedMedia, nearFile: id => near.get(id) || null, dropNear: id => { near.delete(id); }, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps, slimSent, cleanSent, tidy,
     linkFiles, linkAccess, putLink, putCard, dropCards, dropLink, docPath, putLinkDoc, getLinks, setLink, pcLinkFiles,
     // розділи, видалені на ПК чи на цьому телефоні (посилання на них треба закрити)

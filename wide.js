@@ -162,7 +162,7 @@ function mount(K) {
     else if (s.status === 'expired' && !s.renewing) { cls = 'warn'; head = 'Google просить увійти'; small = 'Щоб бачити й надсилати нове'; act = ['Увійти', () => cloud.resume()]; }
     else if (s.online === false) { cls = 'off'; head = 'Немає інтернету'; small = n ? 'Записи надішлються самі' : 'Видно збережене раніше'; }
     else if (s.failed) { cls = 'warn'; head = 'Не надіслано: ' + s.failed; small = 'Запис чекає в цьому браузері'; act = ['Повторити', () => cloud.retryFailed()]; }
-    else if (n) { cls = 'busy'; const lite = q && q.lite != null; p = q && q.total ? Math.floor((lite ? q.lite : q.sent / q.total) * 100) : 0; head = lite ? `Готую легку копію ${p}%` : q && q.total > 1e6 ? `Надсилаю ${p}%` : 'Надсилаю'; small = n > 1 ? `Лишилося: ${n}. Не закривай вкладку` : 'Не закривай вкладку'; }
+    else if (n) { cls = 'busy'; const lite = q && q.lite != null, make = q && q.make != null; p = q && q.total ? Math.floor((lite ? q.lite : make ? q.make : q.sent / q.total) * 100) : 0; head = lite ? `Готую легку копію ${p}%` : make ? `Готую копію ${p}%` : q && q.total > 1e6 ? `Надсилаю ${p}%` : 'Надсилаю'; small = n > 1 ? `Лишилося: ${n}. Не закривай вкладку` : 'Не закривай вкладку'; }
     else if (s.tidy && s.tidy.m > 3) { cls = 'busy'; p = Math.floor(s.tidy.n / s.tidy.m * 100); head = 'Впорядковую архів'; small = `${s.tidy.n} з ${s.tidy.m}`; }  // програми на ПК немає: по днях розкладає сам застосунок (2.18.0)
     root.classList.toggle('w-warn', cls === 'warn'); unfold.title = cls === 'warn' ? head : 'Показати панель'; arch.hidden = !!(K.signedOut && K.signedOut());
     const key = [cls, head, small, act && act[0]].join('|');

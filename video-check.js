@@ -1,4 +1,4 @@
-/* Проба відео (30.12.2026): чи може цей телефон сам зробити копію довгого відео. Робить усе модуль lite-video-next.js.
+/* Проба відео (30.12.2026): чи може цей телефон сам зробити копію довгого відео. Робить усе модуль lite-video.js, той самий, що й у застосунку.
    Версія 3 — хороша копія (Full HD) замість завеликого оригіналу: пишемо її на диск телефона й показуємо поруч з оригіналом, кадр у кадр.
    Адреса з #lite робить легку копію, як версія 2. #all — перевірити всі способи відкрити копію.
    Спершу проби по 3 секунди: кадр іде в кодувальник «напряму» або через полотно, і ще HEVC — новіший, легший запис. Яка краща, тою робимо все відео.
@@ -75,7 +75,8 @@ async function work(lv, file, tell, tries) {
   const ways = order.filter(x => tries[x]).flatMap(x => LITE ? [[x, '']] : [[x, FILE], [x, '']]); let skip = '';
   for (const [how, disk] of ways) if (skip !== how) try {
     show(0.1, 'Рахую, скільки це триватиме…'); step('копія ' + HOW[how]); const t0 = performance.now();
-    const r = await lv.make(file, { ...KIND, how, disk, onProgress: p => { const t = (performance.now() - t0) / 1000; show(0.1 + p * 0.86, t > 2 && p > 0.02 ? 'Лишилося приблизно ' + long(t / p * (1 - p)) : 'Рахую, скільки це триватиме…'); } });
+    const t3 = tries[how], rate = !LITE && t3.look.psnr ? LiteVideo._test.ask(t3, t3.look, /Apple/.test(navigator.vendor)) : 0;  // скільки просити, рахуємо так само, як застосунок (2.25.0)
+    const r = await lv.make(file, { ...KIND, how, disk, ...(rate ? { rate } : {}), onProgress: p => { const t = (performance.now() - t0) / 1000; show(0.1 + p * 0.86, t > 2 && p > 0.02 ? 'Лишилося приблизно ' + long(t / p * (1 - p)) : 'Рахую, скільки це триватиме…'); } });
     show(0.97, 'Порівнюю з оригіналом…'); step('порівняння'); r.look = await look(r);
     if (disk) { r.blob.disk = true; r.blob.raw = await (await (await navigator.storage.getDirectory()).getFileHandle(FILE)).getFile(); }
     tell('Копія ' + HOW[how] + (LITE ? '' : disk ? ', на диск' : ', у пам’ять'), about(r) + ` · у файлі ${r.from} · ${hue(r.col)}`);
@@ -89,7 +90,7 @@ async function go(file) {
   $('head').textContent = DOING; $('say').textContent = 'Не закривай цю сторінку й не блокуй телефон.'; $('pick').hidden = $('see').hidden = $('tech').hidden = true; $('work').hidden = false; scrollTo(0, 0);
   const told = [], tell = (a, b) => told.push([a, b]), tries = {}; let lv = null, r = null, best = null; if (last && last.stage) tell('Минулого разу', broken());
   try { lv = LiteVideo.open(); r = await work(lv, file, tell, tries); show(0.98, 'Відкриваю копію…'); step('відкриття'); best = await tryOpen(r.blob, file, tries, tell); } catch (e) { tell('Помилка', `${stage}, ${pct}%: ${fell(e)}`); }
-  if (hides.length) tell('Згортали', hides.join('; ')); told.unshift(['Пристрій', device() + await room() + ' · сторінка 3']); if (lv) lv.close(); busy = false; last = null; put({ told }); if (lock) lock.release().catch(() => {}); lock = null;
+  if (hides.length) tell('Згортали', hides.join('; ')); told.unshift(['Пристрій', device() + await room() + ' · сторінка 4']); if (lv) lv.close(); busy = false; last = null; put({ told }); if (lock) lock.release().catch(() => {}); lock = null;
   $('tech').replaceChildren(); for (const x of told) line(...x);
   $('work').hidden = true; $('pick').hidden = false; $('pickname').textContent = 'Спробувати інше відео'; document.querySelector('main').append($('pick'));
   $('head').textContent = !r ? 'Не вийшло' : best ? 'Вийшло!' : 'Копія є, але не відкрилася'; $('say').textContent = r ? `Було ${mb(file.size)}, стало ${mb(r.blob.size)}. Відео на ${clock(r.sec)} телефон обробив за ${long(r.ms / 1000)}. ${SHOT}${best ? ' Нижче можна порівняти копію з оригіналом.' : ''}` : 'Це теж відповідь. ' + SHOT;
