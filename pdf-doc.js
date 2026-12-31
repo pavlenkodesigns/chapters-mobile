@@ -44,11 +44,15 @@ window.PdfDoc = (() => {
     try {
       const o = { worker: c.w, verbosity: 0, wasmUrl: DIR + 'wasm/', cMapUrl: DIR + 'cmaps/', standardFontDataUrl: DIR + 'standard_fonts/', iccUrl: DIR + 'iccs/', canvasMaxAreaInBytes: 1 << 26 };
       if (src.read && src.size > WHOLE) {
+        // початок і кінець файлу потрібні завжди (там заголовок і зміст): просимо їх одразу разом. По черзі Google відповідав би вдвічі довше
+        const last = Math.floor((src.size - 1) / PART) * PART, early = new Map();
+        for (const a of src.size - last < PART / 4 ? [0, last, last - PART] : [0, last]) { const p = src.read(a, Math.min(a + PART, src.size)); p.catch(() => {}); early.set(a, p); }
+        const take = (a, b) => { const p = early.get(a); if (!p || b !== Math.min(a + PART, src.size)) return src.read(a, Math.min(b, src.size)); early.delete(a); return p; };
         const parts = new class extends m.PDFDataRangeTransport {
           async requestDataRange(a, b) {
             busy++;
             for (let i = 0; !gone; i++) {
-              try { const x = await src.read(a, Math.min(b, src.size)); if (!gone) this.onDataRange(a, new Uint8Array(x)); break; }
+              try { const x = await take(a, b); if (!gone) this.onDataRange(a, new Uint8Array(x)); break; }
               catch (e) { if (gone) break; if (i > 2) { const x = err(e && e.code || 'net', e); drop(x); if (pdf && lost) lost(x); break; } await nap(500 * (i + 1)); }
             }
             busy--; quiet = 0;

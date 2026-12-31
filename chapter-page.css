@@ -52,7 +52,7 @@ main{max-width:calc(var(--col) + 2*var(--side));margin:0 auto;padding:0 var(--si
 .dh+.dtx{margin-top:calc(-16*var(--u))}
 .note{margin:calc(34*var(--u)) 0;white-space:pre-wrap;overflow-wrap:break-word}
 .note+.note::before,.dtx+.note::before{content:"";display:block;width:calc(44*var(--u));height:1px;margin:0 0 calc(34*var(--u));background:var(--t2);opacity:.5}
-main a:not(.lk){color:inherit;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;text-decoration-color:var(--t2)}
+main a:not(.lk):not(.pdf){color:inherit;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;text-decoration-color:var(--t2)}
 
 img.z{cursor:pointer;-webkit-user-drag:none;user-select:none;-webkit-user-select:none}
 .gr{display:flex;gap:calc(8*var(--u));align-items:flex-start;margin:0 0 calc(8*var(--u))}

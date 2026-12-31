@@ -217,12 +217,12 @@ window.PdfView = (() => {
       if (!me.file) me.file = await me.src.file(); if (S !== me) return;
       const doc = await PdfDoc.open(me.file, { progress: (a, b) => { if (S === me) { me.got = b ? a / b : 0; label(); } }, password: wrong => ask(me, wrong), lost: e => trouble(me, e) });
       if (S !== me) { doc.close(); return; }
-      const old = me.doc; me.doc = doc; me.got = 0; if (old) old.close(); if (job) job.t.stop(); for (const p of P) p.fail = 0; count(doc.n); label(); for (const p of P) if (!p.cv) p.el.classList.add('pv-load'); sizes(me); plan();
+      const old = me.doc; me.doc = doc; me.got = 0; box.classList.remove('pv-dim'); if (old) old.close(); if (job) job.t.stop(); for (const p of P) p.fail = 0; count(doc.n); label(); for (const p of P) if (!p.cv) p.el.classList.add('pv-load'); sizes(me); plan();
     } catch (e) { trouble(me, e); }
   }
   const good = c => c && c.w > 2 && c.h > 2 && c.x < W && c.y < H && c.x + c.w > 0 && c.y + c.h > 0;  // картку видно: є куди летіти
   async function open(src) {
-    if (S) return; build(); const me = S = { src, doc: null, file: null, blob: null, got: 0, t: -1e9 }; box.hidden = false; box.className = 'pv-busy'; tell(); hush(); size(); z = 1; live = null; g = null; later = []; still = true; state = 'open'; view.style.transform = ''; view.style.touchAction = 'pan-y';
+    if (S) return; build(); const me = S = { src, doc: null, file: null, blob: null, got: 0, t: -1e9 }; box.hidden = false; box.className = 'pv-busy' + (src.pic ? '' : ' pv-dim'); tell(); hush(); size(); z = 1; live = null; g = null; later = []; still = true; state = 'open'; view.style.transform = ''; view.style.touchAction = 'pan-y';
     pin.textContent = ''; P = []; count(Math.max(1, src.pages || 1)); view.scrollTop = view.scrollLeft = lastY = 0; label(); for (const p of P) p.el.classList.add('pv-load'); const p0 = P[0], one = p0.el; if (src.pic) { one.style.backgroundImage = `url("${src.pic}")`; one.classList.remove('pv-load'); }
     bg.style.opacity = 0; pin.style.visibility = 'hidden'; start(me);
     if (src.pic) { const im = new Image(); im.src = src.pic; await Promise.race([im.decode().catch(() => {}), nap(160)]); if (S !== me) return; }
