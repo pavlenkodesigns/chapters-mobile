@@ -1,6 +1,6 @@
 'use strict';
 /* Rozdily (мобільний; до 24.12.2026 — Chapters): повноцінний клієнт архіву + надійна черга відправки (Google Drive та Telegram). */
-const VERSION = '2.27.0';
+const VERSION = '2.28.0';
 const CFG = window.CHAPTERS_CONFIG || {};
 const GW = String(CFG.gateway || '').replace(/\/+$/, '');
 const TG_MAX_FILE = 50 * 1024 * 1024;
@@ -51,7 +51,7 @@ function showNav(name) {
     if (el) el.hidden = k !== name;
   });
   document.querySelectorAll('#bottom-nav button').forEach(b => b.classList.toggle('on', b.dataset.nav === name));
-  if ($('#page-title')) $('#page-title').textContent = TITLES[name] || 'Rozdily';
+  $('#page-title').textContent = TITLES[name] || 'Rozdily'; $('#logo').setAttribute('aria-label', $('#page-title').textContent + '. Як це працює');
   // «+» в архіві додає запис, а в розділах — новий розділ (2.26.0)
   const plus = $('#fab-add'); if (plus) { plus.hidden = name !== 'arch' && name !== 'chapters'; plus.setAttribute('aria-label', name === 'chapters' ? 'Новий розділ' : 'Додати запис'); }
   if (w) w.nav(name); else window.scrollTo(0, 0);
@@ -1369,44 +1369,55 @@ if ('serviceWorker' in navigator) {
   });
 }
 
-/* ---------- допомога: значок на початковому екрані, як зібрати розділ, написати нам (2.15.0) ---------- */
+/* ---------- допомога: «Як це працює» з логотипа (2.28.0, guide.js), значок на початковому екрані, написати нам ---------- */
 function el(tag, props, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) { if (k === 'text') e.textContent = v; else if (k === 'class') e.className = v; else if (k.startsWith('on')) e[k] = v; else e.setAttribute(k, v); }
   e.append(...kids.filter(x => x != null)); return e;
 }
-function helpSheet(title, make) {
-  const old = $('#help-sheet'); if (old) old.remove();
-  const close = () => wrap.remove(), box = el('div', {});
-  const wrap = el('div', { id: 'help-sheet', class: 'sheet', role: 'dialog', 'aria-label': title }, el('div', { class: 'panel' },
-    el('div', { class: 'sheet-handle' }), el('div', { class: 'ph' }, el('b', { text: title }), el('button', { class: 'link', type: 'button', text: 'Готово', onclick: close })), box));
-  wrap.onclick = ev => { if (ev.target === wrap) close(); };
-  make(box, close); document.body.append(wrap);
+const atDoor = () => document.body.classList.contains('hello');  // екран входу: логотипа вгорі немає, є кнопка «Як це працює»
+// те, що інструкції потрібно від застосунку
+const GUIDE = {
+  wide: () => wide(), toast: t => toast(t), title: () => (atDoor() || wide() ? '' : $('#page-title').textContent),
+  anchor: () => (atDoor() ? $('#how') : wide() ? $('#w-side .w-logo') : $('#logo')),  // звідси вона розкривається й сюди згортається
+  inside: () => $('#gate').hidden,  // людина ввійшла: є куди вести кнопкам «Відкрити…»
+  show(page) {
+    const tab = { chap: 'chapters', find: 'search', set: 'settings' }[page]; if (tab) { showNav(tab); return; }
+    showNav('arch'); const day = page === 'day', b = wide() ? $(`#w-modes [data-mode="${day ? 'day' : 'feed'}"]`) : $(`#arch-modes [data-m="${day ? 'day' : 'timeline'}"]`); if (b && !b.classList.contains('on')) b.click();
+  },
+  canInstall: () => !!installEvt, install: () => install()
+};
+async function openGuide(page) {
+  if (!window.CSGuide) return false;
+  if (cloudViewRef) cloudViewRef.hush();  // відео й голосове під інструкцією не грають далі
+  return window.CSGuide.open(page, GUIDE);
 }
-// Значок потрібен лише в браузері телефона. Android уміє поставити його сам (installEvt), на iPhone людина робить це через «Поширити»
+// «?» біля логотипа — лише доки людина вперше не відкрила з нього інструкцію. Сам логотип відкриває її завжди
+const LOGO_KEY = 'lf_guide';
+function drawHint() { const known = !!ls.get(LOGO_KEY, 0); document.querySelectorAll('#logo .q, .w-logo .q').forEach(q => { q.hidden = known; }); }
+async function fromLogo() {
+  if (await openGuide({ chapters: 'chap', search: 'find', settings: 'set' }[currentNav] || 'main') && !ls.get(LOGO_KEY, 0)) { ls.set(LOGO_KEY, 1); drawHint(); }
+}
+$('#logo').onclick = fromLogo;
+$('#logo').addEventListener('pointerdown', () => { if (window.CSGuide) window.CSGuide.warm(); }, { passive: true });  // вигляд інструкції береться з пам’яті, поки палець ще не піднявся
+drawHint();
+// адреса з #how на кінці одразу відкриває інструкцію: її можна надіслати тому, хто ще не має Rozdily
+async function howLink() {
+  if (location.hash !== '#how') return; history.replaceState(history.state, '', location.pathname + location.search);
+  if (document.readyState !== 'complete') await new Promise(ok => addEventListener('load', ok, { once: true }));
+  if (OPEN) await OPEN.done; openGuide('main');
+}
+addEventListener('hashchange', howLink);
+// Значок потрібен лише в браузері телефона. Android уміє поставити його сам (installEvt), на iPhone людина робить це через «Поширити»: кроки — в інструкції
 let installEvt = null, tipFor = false;
 const canIcon = () => !standalone && (isIOS || isAndroid) && !(window.CSAuth && CSAuth.inApp && CSAuth.inApp());
-addEventListener('beforeinstallprompt', e => { if (!canIcon()) return; e.preventDefault(); installEvt = e; });
-addEventListener('appinstalled', () => { installEvt = null; ls.set('lf_tip_icon', 1); drawTip(tipFor); });
-async function addIcon() {
-  if (installEvt) {
-    const e = installEvt; installEvt = null;  // Chrome дозволяє скористатися подією один раз
-    try { e.prompt(); await e.userChoice; } catch (x) {}
-    return;
-  }
-  const steps = isIOS ? [
-    ['Натисни «Поширити»', 'Це квадрат зі стрілкою вгору. Не видно його? Спершу натисни «⋯» унизу.'],
-    ['Обери «На Початковий екран»', 'Немає в списку? Прогорни його нижче.'],
-    ['Натисни «Додати»', 'Значок Rozdily з’явиться поруч з іншими застосунками.'],
-    ['Відкрий Rozdily зі значка', 'Увійди ще раз через Google: записи вже там.']
-  ] : [
-    ['Відкрий меню браузера', 'Три крапки вгорі праворуч.'],
-    ['Обери «Установити й створити ярлик»', 'У деяких телефонах це «Додати на головний екран».'],
-    ['Натисни «Установити»', 'Значок Rozdily з’явиться поруч з іншими застосунками.']
-  ];
-  helpSheet('Rozdily на екрані телефона', box => {
-    box.append(el('ol', { class: 'guide-steps' }, ...steps.map(([t, d], i) => el('li', {}, el('i', { text: String(i + 1), 'aria-hidden': 'true' }), el('div', {}, el('b', { text: t }), el('small', { text: d }))))));
-  });
+const freshGuide = () => { if (window.CSGuide) window.CSGuide.fresh(); };  // чи показувати «Установити одразу»
+addEventListener('beforeinstallprompt', e => { if (!canIcon()) return; e.preventDefault(); installEvt = e; freshGuide(); });
+addEventListener('appinstalled', () => { installEvt = null; ls.set('lf_tip_icon', 1); drawTip(tipFor); freshGuide(); });
+async function install() {
+  const e = installEvt; if (!e) return; installEvt = null;  // Chrome дозволяє скористатися подією один раз
+  try { e.prompt(); await e.userChoice; } catch (x) {}
+  freshGuide();
 }
 function drawTip(any) {
   tipFor = any;
@@ -1414,16 +1425,14 @@ function drawTip(any) {
   box.hidden = !show;
   if (!show || box.firstChild) return;
   box.append(
-    el('img', { src: 'icons/icon-192.png?v=87', width: '46', height: '46', alt: '' }),
+    el('img', { src: 'icons/icon-192.png?v=88', width: '46', height: '46', alt: '' }),
     el('div', {}, el('b', { text: 'Rozdily завжди під рукою' }), el('p', { text: 'Додай значок на початковий екран, щоб відкривати одним дотиком.' }),
-      el('button', { class: 'chip', type: 'button', text: 'Показати як', onclick: addIcon })),
+      el('button', { class: 'chip', type: 'button', text: 'Показати як', onclick: () => (installEvt ? install() : openGuide('icon')) })),
     el('button', { class: 'tip-x', type: 'button', 'aria-label': 'Закрити підказку', text: '✕', onclick: () => { ls.set('lf_tip_icon', 1); drawTip(tipFor); } }));
 }
 $('#help-icon').hidden = !canIcon();
-$('#help-icon').onclick = addIcon;
-$('#help-chapter').onclick = () => helpSheet('Як зібрати розділ', async (box, close) => {
-  if (cloudViewRef) box.append(await cloudViewRef.guide(() => { close(); showNav('chapters'); }));
-});
+$('#help-icon').onclick = () => openGuide('icon');
+$('#help-chapter').onclick = () => openGuide('chap');
 if (CFG.support) {  // куди пише людина: пошта (mailto:…) або Telegram
   const w = $('#help-write'); w.href = CFG.support; w.hidden = false;
   if (/^mailto:/.test(CFG.support)) w.removeAttribute('target');  // лист відкриває пошта телефона, нова порожня сторінка ні до чого
@@ -1437,7 +1446,7 @@ function initCloud() {
   $('#cloudset').hidden = false;
   $('#dest-wrap').hidden = false;
   $('#sync-top').hidden = false;
-  CSAuth.mount({ cloud: CLOUD, gate: $('#gate'), bar: $('#cbar') });
+  CSAuth.mount({ cloud: CLOUD, gate: $('#gate'), bar: $('#cbar'), how: () => openGuide('main') });
   cloudViewRef = CSView.mount({
     cloud: CLOUD,
     modes: $('#arch-modes'),
@@ -1449,7 +1458,7 @@ function initCloud() {
     onOpenDay: () => showNav('arch'),
     onTimeline: any => { drawTip(any); if (OPEN) OPEN.ready(); },
     // те, що потрібно широкому вигляду (wide.js)
-    app: { showNav, openComposer, closeComposer, addFiles, toast, save, tab: () => currentNav, tray: () => tray, setDay: d => { $('#day').value = d; updDayLabel(); }, refresh: () => { updType(); updCompReady(); },
+    app: { showNav, fromLogo, drawHint, openComposer, closeComposer, addFiles, toast, save, tab: () => currentNav, tray: () => tray, setDay: d => { $('#day').value = d; updDayLabel(); }, refresh: () => { updType(); updCompReady(); },
       stopRec: () => { endRec(); if (crec) stopCircleRec(true); } }
   });
   let prev = '', prevAsks = false, prevPending = -1, prevRrev = -1, tidyKey = '';
@@ -1544,3 +1553,4 @@ function initCloud() {
   }, 30000);
 }
 if (CLOUD && window.CSAuth && window.CSView) initCloud(); else if (OPEN) OPEN.ready();
+howLink();

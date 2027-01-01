@@ -1411,7 +1411,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '87';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '88';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
@@ -3099,18 +3099,17 @@ function mount(a) {
     drawChapters();
   }
   /* Поки немає жодного розділу: приклад і чотири кроки (2.15.0, макет «Понятный старт 25.12.2026»). Перший крок зроблено, щойно в
-     архіві є записи; до того кнопка веде не в порожній майстер, а до першого запису. Те саме показує «Як зібрати розділ» у
-     Налаштуваннях: done — що зробити перед дією (закрити вікно) */
+     архіві є записи; до того кнопка веде не в порожній майстер, а до першого запису */
   const GUIDE = [['Додавай записи', 'Фото, відео, голос, кілька слів'], ['Обери період', 'Тиждень, місяць або свої дати'],
     ['Обери вигляд', 'Обкладинка, назва й тема'], ['Поділися посиланням', 'Близькі відкриють розділ без входу']];
   const hasEntries = async () => tlDates.length > 0 || cloud.listDates().then(r => (r.dates || []).length > 0).catch(() => false);  // Хронологія вже намальована — питати Google не треба
-  const newChapter = async done => { const any = await hasEntries(); if (done) done(); if (any) editOrCreateChapter(null); else a.openComposer(); };
-  function guide(has, title, done) {
+  const newChapter = async () => { if (await hasEntries()) editOrCreateChapter(null); else a.openComposer(); };
+  function guide(has) {
     return h('div', { class: 'guide' },
       h('div', { class: 'guide-pic' }, h('img', { src: 'start-sample.jpg', width: '1200', height: '630', alt: 'Приклад розділу: «Тиждень у Карпатах»' }), h('span', { text: 'Приклад' })),
-      title ? h('h2', { text: title }) : null,
+      h('h2', { text: 'Збери свій перший розділ' }),
       h('ol', { class: 'guide-steps' }, GUIDE.map(([t, d], i) => h('li', { class: has && !i ? 'done' : '' }, h('i', { 'aria-hidden': 'true', text: has && !i ? '✓' : String(i + 1) }), h('div', {}, h('b', { text: t }), h('small', { text: d }))))),
-      h('button', { class: 'primary', type: 'button', text: has ? 'Створити розділ' : 'Додати перший запис', onclick: () => newChapter(done) }));
+      h('button', { class: 'primary', type: 'button', text: has ? 'Створити розділ' : 'Додати перший запис', onclick: () => newChapter() }));
   }
   let chFullTimer = 0, chGen = 0, bare = false;  // bare — на екрані підказка «Додати перший запис»
   if (window.ResizeObserver) new ResizeObserver(() => { if (!big()) window.CSCards.fit(a.chaptersRoot); }).observe(a.chaptersRoot);  // вкладку відкрили чи телефон повернули
@@ -3123,7 +3122,7 @@ function mount(a) {
     const all = cloudList.concat(localList), has = all.length ? true : await hasEntries();
     if (gen !== chGen || w !== big()) return;  // список уже малюють заново
     bare = !has;
-    if (!all.length) { root.replaceChildren(guide(has, 'Збери свій перший розділ')); return; }
+    if (!all.length) { root.replaceChildren(guide(has)); return; }
     const top = w ? null : h('div', { class: 'ch-top' }, h('p', { text: `${all.length} ${chPlural(all.length, ['розділ', 'розділи', 'розділів'])}` }));  // новий розділ — кнопка «+» (2.26.0)
     const grid = w ? [] : h('div', { class: 'ch-grid' });
     const fulls = [];
@@ -3185,7 +3184,7 @@ function mount(a) {
     const hasOpenOverlay = ev => {
       if (document.body.classList.contains('lb-open') || document.body.classList.contains('sheet-open')) return true;
       if (document.querySelector('.sheet:not([hidden])')) return true;
-      if (ev && ev.target && ev.target.closest && ev.target.closest('.sheet, #lightbox')) return true;
+      if (ev && ev.target && ev.target.closest && ev.target.closest('.sheet, #lightbox, #guide')) return true;
       return false;
     };
     window.addEventListener('touchstart', ev => {
@@ -3264,9 +3263,7 @@ function mount(a) {
     openDay: (d, id) => { const w = big(); return w ? w.openDay(d, id) : openDayMode(d, id); },
     voice: m => voicePlayerEl(m, {}), hush: () => pauseOtherVideos(null),  // для нового запису (2.24.0)
     drawChapters, newChapter: () => newChapter(),  // кнопка «+» у вкладці «Розділи» (2.26.0)
-    atChapters: () => { if (bare) drawChapters().catch(() => {}); },  // вкладку відкрили: записи могли з’явитися вже після того, як намалювали підказку
-    // «Як зібрати розділ» у Налаштуваннях (2.15.0)
-    guide: async done => guide(await hasEntries(), '', done)
+    atChapters: () => { if (bare) drawChapters().catch(() => {}); }  // вкладку відкрили: записи могли з’явитися вже після того, як намалювали підказку
   };
 }
 window.CSView = { mount };

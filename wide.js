@@ -105,7 +105,8 @@ function mount(K) {
   let side, unfold, calBox, sync, arch, modes, ruler, feed, one, here, chapters, shelf, search, found, qbox;
   function build() {
     if (built) return; built = true;
-    const logo = btn('w-logo', 'Rozdily, на початок', () => go('arch'), el('b', '', 'Rozdily'));
+    const q = el('i', 'q', '?'); q.hidden = true; q.setAttribute('aria-hidden', 'true');  // видно до першого натискання (app.js, drawHint)
+    const logo = btn('w-logo', 'Rozdily. Як це працює', () => app.fromLogo(), el('b', '', 'Rozdily'), q);
     const item = (name, icon, text, cls) => { const b = btn(cls || '', '', () => go(name), ic(icon), el('span', '', text)); b.dataset.go = name; return b; };
     const nav = el('nav', '', item('arch', 'cal', 'Архів'), item('chapters', 'cards', 'Розділи'), item('search', 'find', 'Пошук'), item('settings', 'gear', 'Налаштування', 'w-low'));
     nav.setAttribute('aria-label', 'Навігація');
@@ -144,7 +145,7 @@ function mount(K) {
     feed.addEventListener('scroll', reelMoved, true); one.addEventListener('scroll', reelMoved, true);
     qbox.oninput = () => { clearTimeout(qt); qt = setTimeout(hunt, 260); };
     buildComposer(); buildDrop(); setMode(mode);
-    status();
+    status(); app.drawHint();
   }
   const FOLD = 'cs_w_fold';
   function setFold(v) { slide(() => root.classList.toggle('w-folded', v)); store.set(FOLD, v ? '1' : null); (v ? unfold : $('#w-fold')).focus({ preventScroll: true }); }
@@ -723,7 +724,8 @@ function mount(K) {
 
   /* ---------- вікна ---------- */
   // поки відкрите вікно, сторінка під ним не гортається; розділ, майстер і фото займають усе вікно
-  function lock() { const full = on && !!(viewer || reader || wiz), pdf = on && window.PdfView.on(), any = full || pdf || (on && (!!$('.w-back,.ch-share') || !sheet().hidden)); root.classList.toggle('w-lock', any); root.classList.toggle('w-full', full); [side, unfold, ...$$('main')].forEach(n => { if (n) n.inert = any; }); trail(); }
+  const guided = () => !!(window.CSGuide && window.CSGuide.on);  // відкрито «Як це працює» (guide.js)
+  function lock() { const full = on && !!(viewer || reader || wiz), pdf = on && window.PdfView.on(), any = full || pdf || (on && (guided() || !!$('.w-back,.ch-share') || !sheet().hidden)); root.classList.toggle('w-lock', any); root.classList.toggle('w-full', full); [side, unfold, ...$$('main')].forEach(n => { if (n) n.inert = any; }); trail(); }
   addEventListener('pdfview', () => { if (built) lock(); });
   const back = () => { const f = document.activeElement; return () => { if (f && f.isConnected && f.focus) f.focus({ preventScroll: true }); }; };
   let asking = null;
@@ -1272,12 +1274,12 @@ function mount(K) {
   /* ---------- клавіші ---------- */
   // Esc закриває те, що зверху; true — щось закрили
   function escape_() {
-    const m = menuOpen(), share = $('#ch-share') || $('#cov-sheet'), h_ = $('#help-sheet');
+    const m = menuOpen(), share = $('#ch-share') || $('#cov-sheet');
     if (asking) asking(false);
+    else if (guided()) window.CSGuide.shut();
     else if (window.PdfView.on()) window.PdfView.close();
     else if (m) { shut(); m.focus({ preventScroll: true }); }
     else if (share) { if (share._shut) share._shut(); }
-    else if (h_) h_.remove();
     else if (editing) editing();
     else if (!sheet().hidden) app.closeComposer();
     else if (viewer) leaveView();

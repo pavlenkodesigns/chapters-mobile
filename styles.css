@@ -74,10 +74,64 @@ button, input, select, textarea {
 }
 
 #top h1 {
+  display: flex;
   margin: 0;
   font-size: 21px;
   font-weight: 700;
   letter-spacing: -0.025em;
+}
+/* логотип — кнопка: відкриває «Як це працює» (guide.js). Саме слово стоїть точно там, де й у шапці інструкції */
+#logo {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  background: none;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+#logo::before {
+  content: "";
+  position: absolute;
+  inset: -3px -10px -3px -11px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.2);
+  opacity: 0;
+  transform: scale(0.94);
+  transition: opacity 0.2s, transform 0.25s;
+}
+#logo:active::before {
+  opacity: 1;
+  transform: none;
+}
+/* влучити легко: натискається вся шапка заввишки й трохи більше за слово завширшки */
+#logo::after {
+  content: "";
+  position: absolute;
+  inset: -12px -14px -12px -20px;
+}
+#logo > * {
+  position: relative;
+}
+.q {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 50%;
+  color: #a2a2a9;
+  font: 600 11.5px/1 var(--font-sans);
+  letter-spacing: 0;
+}
+/* інструкція закрила весь екран: застосунок під нею не малюємо */
+.g-on body > :not(#guide):not(#toast) {
+  visibility: hidden;
 }
 
 .top-actions {
@@ -495,6 +549,27 @@ body.hello .hello-box {
   line-height: 1.4;
   color: var(--t2);
 }
+/* «Як це працює»: інструкція ще до входу (2.28.0) */
+.hello-how {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  margin-bottom: 22px;
+  padding: 0 16px 0 12px;
+  border: 0;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.2s;
+}
+.hello-how:active {
+  transform: scale(0.96);
+}
 .hello-foot {
   width: 100%;
   margin-top: auto;
@@ -545,12 +620,16 @@ body.hello .hello-box {
     font-size: 16px;
   }
   .hello-why {
-    margin: 18px 0;
+    margin: 16px 0 14px;
     gap: 12px;
+  }
+  .hello-how {
+    min-height: 36px;
+    margin-bottom: 14px;
   }
 }
 /* усередині іншого застосунку внизу на дві речі більше (пояснення й друга кнопка), тож верх компактний завжди, коли тісно */
-@media (max-height: 780px) {
+@media (max-height: 830px) {
   .hello-in .hello-logo {
     width: 56px;
     height: 56px;
@@ -560,8 +639,24 @@ body.hello .hello-box {
     font-size: 27px;
   }
   .hello-in .hello-why {
-    margin: 18px 0;
+    margin: 14px 0;
     gap: 12px;
+  }
+  .hello-in .hello-how {
+    min-height: 36px;
+    margin-bottom: 14px;
+  }
+}
+/* вхід не вдався, а вікно невисоке: місце потрібне повідомленню й другому способу увійти. Решта екрана стоїть, де стояла */
+@media (max-height: 740px) {
+  .hello-box:has(.gerr:not([hidden])) .hello-how {
+    display: none;
+  }
+}
+/* зовсім тісно: пояснення до кожного пункту є в «Як це працює» */
+@media (max-height: 680px) {
+  .hello-in .hello-why small {
+    display: none;
   }
 }
 /* вікно всередині Telegram, Instagram…: спершу — відкрити у звичайному браузері */
@@ -912,9 +1007,6 @@ body.hello .hello-box {
 .set-out {
   margin: 0;
   text-align: center;
-}
-#help-sheet .panel {
-  max-width: 480px;
 }
 
 /* ---------- Timeline ---------- */

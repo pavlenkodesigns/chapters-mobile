@@ -61,6 +61,7 @@ button.w-chip:hover{background:var(--s3)!important}button.w-chip:disabled{color:
 .w-folded #w-side{transform:translateX(-100%);visibility:hidden}
 .w-brand{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}
 #w-side .w-logo{height:32px;border-radius:8px;color:var(--t)}
+#w-side .w-logo{display:flex;align-items:center;gap:8px;margin-left:-9px;padding:0 9px;transition:background .15s}#w-side .w-logo:hover{background:var(--s1)}
 .w-logo b{font:650 19px/1 var(--disp);letter-spacing:-.02em}
 #w-side #w-fold{width:32px;height:32px;margin-right:-4px;background:none;color:var(--t3)}#w-side #w-fold:hover{background:var(--s1)!important;color:var(--t)}#w-fold .w-i,#w-unfold .w-i{stroke-width:1.7}
 button#w-unfold{position:fixed;left:18px;top:20px;z-index:9;display:none}.w-folded button#w-unfold{display:flex}
@@ -303,6 +304,7 @@ body.hello .hello-why{margin:32px 0 34px;gap:18px}
 body.hello .hello-foot{margin-top:0;max-width:430px}
 body.hello .hello-foot .gnote{margin:16px 0 8px;text-align:left}
 body.hello .hello-foot .gfoot{text-align:left}body.hello .hello-foot .gfoot a{padding:8px 0}
+@media(max-height:690px){body.hello .hello-tag{margin-top:18px;font-size:34px}body.hello .hello-why{margin:20px 0 18px;gap:13px}body.hello .hello-how{min-height:38px;margin-bottom:14px}}
 body:not(.hello) #gate:not([hidden]){max-width:520px;margin:18vh auto 0}
 
 /* ---- перегляд фото ---- */

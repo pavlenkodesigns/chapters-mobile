@@ -65,10 +65,11 @@ function mount(a) {
     }
     a.gate.textContent = '';
     a.gate.append(h('div', { class: app ? 'hello-box hello-in' : 'hello-box' },
-      h('img', { class: 'hello-logo', src: 'icons/icon-192.png?v=87', width: '84', height: '84', alt: '' }),
+      h('img', { class: 'hello-logo', src: 'icons/icon-192.png?v=88', width: '84', height: '84', alt: '' }),
       h('h2', { text: 'Rozdily' }),
       h('p', { class: 'hello-tag', text: 'Твоє життя, розділ за розділом' }),
       h('ul', { class: 'hello-why' }, WHY.map(([p, t, d]) => h('li', {}, ic(p), h('div', {}, h('b', { text: t }), h('small', { text: d }))))),
+      h('button', { id: 'how', class: 'hello-how', type: 'button', onclick: () => a.how() }, h('i', { class: 'q', 'aria-hidden': 'true', text: '?' }), h('span', { text: 'Як це працює' })),  // інструкція до входу (2.28.0)
       h('div', { class: 'hello-foot' }, out, e.err, e.btn, e.other, e.off,
         h('p', { class: 'gnote', text: 'Усе зберігається у твоєму Google Drive. Інших твоїх файлів Rozdily не бачить.' }),
         h('p', { class: 'gfoot' }, h('a', { href: 'privacy.html', text: 'Політика конфіденційності' })))));
