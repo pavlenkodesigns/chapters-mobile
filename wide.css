@@ -200,7 +200,7 @@ button#w-unfold{position:fixed;left:18px;top:20px;z-index:9;display:none}.w-fold
 :is(#w-arch,#w-line) .w-e:hover .w-time,:is(#w-arch,#w-line) .w-e:hover .w-more>button,:is(#w-arch,#w-line) .w-more>button:focus-visible,:is(#w-arch,#w-line) .w-more>button[aria-expanded=true]{opacity:1}
 .w-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:9;min-width:168px;padding:6px;border-radius:14px;background:rgba(40,40,45,.9);backdrop-filter:blur(22px) saturate(1.4);box-shadow:0 0 0 1px var(--line2),0 16px 44px rgba(0,0,0,.55)}
 .w-menu.up{top:auto;bottom:calc(100% + 6px)}
-:is(#w-arch,#w-line) .w-menu>*,#w-chapters .w-menu>*,.w-menu>button,.w-menu>label{display:block;width:100%;padding:9px 12px;border-radius:9px;text-align:left;font-size:15px;font-weight:400;line-height:1.35;color:var(--t);cursor:pointer;opacity:1;background:none;height:auto}
+.w-menu>button{white-space:nowrap}:is(#w-arch,#w-line) .w-menu>*,#w-chapters .w-menu>*,.w-menu>button,.w-menu>label{display:block;width:100%;padding:9px 12px;border-radius:9px;text-align:left;font-size:15px;font-weight:400;line-height:1.35;color:var(--t);cursor:pointer;opacity:1;background:none;height:auto}
 :is(#w-arch,#w-line) .w-menu>*:hover,#w-chapters .w-menu>*:hover,.w-menu>*:hover{background:var(--s3)!important}.w-menu>.w-bad{color:var(--bad)!important}.w-menu>:disabled{color:var(--t3)!important;cursor:default;background:none!important}
 /* голосове: кнопка, хвилька, швидкість і час в один рядок, під ними підпис */
 .w-voice{border-radius:16px;padding:12px 14px}:is(#w-arch,#w-line) .w-voice>.w-cap{margin:9px 0 0}.w-voice>.w-cap{font-size:12.5px;line-height:1.4}.w-voice>.w-more{top:14px}
@@ -362,6 +362,7 @@ body.sheet-open{overflow:visible}
 .comp-panel .ti:not(.ti-photo) span{position:relative;flex:none;width:100%;white-space:normal;font-size:14px;line-height:1.35;max-height:76px}
 .comp-panel .ti small{font-size:12px}
 /* документ PDF: обкладинка — аркуш ліворуч, назва поруч (поверх сторінки її не прочитати) */
+.comp-panel .ti-w{display:contents}.comp-panel .ti:not(.ti-photo) .ti-w>span{max-height:38px}.ti-cov{position:relative;gap:12px}.ti-cov button{font-size:12px;white-space:nowrap}.ti-cov button:hover{color:var(--t)}
 .comp-panel .ti.ti-doc{flex-direction:row;align-items:center;justify-content:flex-start;gap:12px;width:240px;padding:10px 38px 10px 12px}
 .comp-panel .ti.ti-doc img{position:static;flex:none;width:auto;height:auto;max-width:88px;max-height:90px;border-radius:6px;opacity:1}
 .comp-panel .ti.ti-doc span{flex:1;width:auto;min-width:0;overflow-wrap:anywhere}
@@ -437,6 +438,9 @@ body.sheet-open{overflow:visible}
 /* тонка картка на місці прибраного запису чи дня */
 .w-off{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 6px 0 16px;border-radius:14px;background:rgba(255,255,255,.03);color:rgba(245,245,247,.42);font-size:14px}.w-off span{flex:1;padding:10px 0;line-height:1.35}
 #w-line .w-off button{flex:none;padding:8px 10px;border-radius:9px;color:rgba(245,245,247,.78);font-size:14px;font-weight:550}#w-line .w-off button:hover{color:var(--t);background:var(--s2)}
+/* посилання на відео YouTube (2.27.0): вибір під ним і ряд під словами дня */
+#w-line .yl-s button{padding:0 14px;min-height:28px;border-radius:9px;color:var(--t2);font-size:13px;font-weight:550}#w-line .yl-s button:hover{color:var(--t)}#w-line .yl-s button.on{background:rgba(255,255,255,.12);color:var(--t)}
+#w-line .w-films{max-width:420px;margin:0 auto}#w-line .w-films:not(:empty){margin-bottom:20px}
 .w-out :is(.w-dt,.w-dx,.w-date .w-more){display:none}.w-out .w-date :is(b,span,small){opacity:.42}
 #w-wiz .w-load{padding:18vh 0;text-align:center;color:var(--t2);font-size:15px}
 

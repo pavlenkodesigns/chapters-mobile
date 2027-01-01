@@ -462,7 +462,7 @@ function page() {
       if (e.private || gone[e.id]) continue; let k = 0;
       for (const m of e.media || []) {
         if ((m.kind !== 'image' && m.kind !== 'video') || e.kind === 'video_note' || /circle|video_note/i.test(m.name || '')) continue;
-        const p = isPic(m.thumb) ? m.thumb : isPic(m.view) ? m.view : '', get = p ? () => cloud.getMedia(p, { noCache: true }) : m.kind === 'image' && m.blob ? async () => m.blob : /^data:image\//.test(m.poster || '') ? async () => fromData(m.poster) : null;
+        const own = m.kind === 'video' && cloud.coverOf ? cloud.coverOf(m.id, 't') : '', p = own || isPic(m.thumb) ? own || m.thumb : isPic(m.view) ? m.view : '', get = p ? () => cloud.getMedia(p, { noCache: true }) : m.kind === 'image' && m.blob ? async () => m.blob : /^data:image\//.test(m.poster || '') ? async () => fromData(m.poster) : null;
         if (get) (m.kind === 'image' ? a : b).push({ id: e.id, get, k: k++ });
       }
     }

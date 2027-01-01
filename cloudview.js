@@ -194,9 +194,19 @@ function mount(a) {
   // відео грає легка версія, якщо вона є (2.10.3): коли оригінали в Google Drive, там лежить і оригінал довгого відео — він у кілька разів більший
   const vidPick = pm => pm.lite || pm.full || (isVidPath(pm.view) ? pm.view : '');
   // (2.18.1) фото для розділу, його файлу й посилання. lq — у Drive поки лише маленька копія із самого запису або жодної (keeper.js): беремо
-  // оригінал, як і до впорядкування архіву. vidCover — обкладинка відео: чітка копія, а маленька лише тоді, коли чіткої немає
+  // оригінал, як і до впорядкування архіву. vidFrame — кадр самого відео: чітка копія, а маленька лише тоді, коли чіткої немає
   const bestPic = m => (m.lq && m.full) || m.view || m.thumb || (!hasPc() && m.full) || '';
-  const vidCover = m => (isImgPath(m.view) ? m.view : '') || m.thumb || '';
+  const vidFrame = (m, z) => (z === 't' && m.thumb) || (isImgPath(m.view) ? m.view : '') || m.thumb || '';
+  /* Своя обкладинка відео (2.27.0, covers.js): фото, яке людина поставила замість кадру. Лежить окремо від запису, тож питаємо про неї першою —
+     і в «Хронології», і в розділах, і для посилань. z = 't' — маленька копія. vidCover — те, що видно на відео, поки воно не грає */
+  const ownCover = (m, z) => m && m.kind === 'video' && m.id && cloud.coverOf ? cloud.coverOf(m.id, z) : '';
+  const vidCover = (m, z) => ownCover(m, z) || vidFrame(m, z);
+  // сама картинка. Своя обкладинка не дісталася (немає зв’язку) — показуємо кадр
+  async function filmPic(m, z) {
+    let bad = null; for (const p of [ownCover(m, z), vidFrame(m, z)]) if (p) { try { return await cloud.getMedia(p); } catch (e) { bad = e; } }
+    if (isPoster(m.poster)) return posterBlob(m.poster);
+    throw bad || new Error('none');
+  }
   /* Відео, якого ще немає (2.13.2). Програма на комп’ютері забирає надіслане відео з transit/ і хвилину-дві робить легку копію. У цей час
      узяти його ніде, але це не помилка: показуємо, що відео готується, і самі перевіряємо, чи вже можна його дивитися.
      step — як часто перевіряємо, max — скільки чекаємо, soon — скільки часу після запису вважаємо, що копію ще роблять */
@@ -518,7 +528,9 @@ function mount(a) {
       const vidSrcPath = m.lite || m.full || (isVid(m.view) ? m.view : '') || m.transit || '';
       if (m.blob) {
         // запис ще не відправлено: відео лежить у самому телефоні
-        const v = h('video', { class: 'cv-video' }), cover = isPoster(m.poster) ? h('img', { alt: '', src: m.poster }) : null, p = playerOf();
+        const v = h('video', { class: 'cv-video' }), own = ownCover(m), cover = own || isPoster(m.poster) ? h('img', { alt: '', src: own ? null : m.poster }) : null, p = playerOf();
+        if (own) filmPic(m).then(b => { cover.src = keep(URL.createObjectURL(b)); }, () => cover.remove());
+        wrap._film = { m, e, small: compactMulti, idle: () => v.paused && !(v.currentTime > 0.1), pic: () => cover };
         v.preload = 'metadata';
         v.setAttribute('webkit-playsinline', '');
         v.setAttribute('playsinline', '');
@@ -529,7 +541,7 @@ function mount(a) {
         p.see(v);
         return wrap;
       }
-      const thumbPath = (!compactMulti && isImg(m.view) ? m.view : '') || m.thumb || (isImg(m.view) ? m.view : '');
+      const z = compactMulti ? 't' : '', own = ownCover(m, z), thumbPath = own || (!compactMulti && isImg(m.view) ? m.view : '') || m.thumb || (isImg(m.view) ? m.view : '');
       // обкладинка, яку зробив сам телефон, коли людина додала відео (data:…): поки ПК не зробив свою
       const posterUrl = !thumbPath && isPoster(m.poster) ? m.poster : '';
       const canPlay = !!(vidSrcPath || nearOf(m));
@@ -537,7 +549,7 @@ function mount(a) {
         // обкладинки немає зовсім: просте сіре поле. Порожня картинка без адреси на iPhone може не показатися зовсім
         const ph = thumbPath ? h('img', { alt: m.title || '', class: 'ph', loading: 'lazy' }) : posterUrl ? h('img', { alt: m.title || '', src: posterUrl }) : h('div', { class: 'vph' });
         const loadPoster = thumbPath
-          ? cloud.getMedia(thumbPath).then(b => {
+          ? (own ? filmPic(m, z) : cloud.getMedia(thumbPath)).then(b => {
               const u = keep(URL.createObjectURL(b));
               ph.src = u; ph.classList.remove('ph');
               return u;
@@ -545,7 +557,8 @@ function mount(a) {
           : Promise.resolve(posterUrl);
         // у рамці плеєра: обкладинка, поверх неї ▶; плеєр сам прийме форму обкладинки, щойно та з’явиться
         let p = null, badge = null;
-        const framed = o => { p = playerOf(o); badge = p.badge; badge.setAttribute('aria-label', 'Відтворити відео'); wrap.classList.add('vpost'); p.frame.append(ph); if (ph.tagName === 'IMG') ph.addEventListener('load', () => p.shape(ph.naturalWidth, ph.naturalHeight)); };
+        const pic = () => ph.tagName === 'IMG' ? ph : null; wrap._film = { m, e, small: compactMulti, z, idle: () => true, pic };
+        const framed = o => { p = playerOf(o); badge = p.badge; badge.setAttribute('aria-label', 'Відтворити відео'); wrap.classList.add('vpost'); p.frame.append(ph); if (ph.tagName === 'IMG') ph.addEventListener('load', () => { if (!(m.w > 0 && ownCover(m))) p.shape(ph.naturalWidth, ph.naturalHeight); }); };  // форму задає саме відео, а не обкладинка, яку поставила людина
         const say = (text, cls) => { const n = wrap.querySelector('.cnote'); if (n) n.remove(); if (text) wrap.append(h('div', { class: 'cnote' + (cls || ''), text })); };
         // відео ще готується: замість ▶ крутиться коло, внизу кадру — пояснення
         const waitLook = () => {
@@ -559,6 +572,7 @@ function mount(a) {
           // Вбудовану обкладинку плеєра (poster) не ставимо: на iPhone вона інколи лишається поверх відео, яке вже грає.
           framed({ go: () => go() });
           let v = null, state = 'idle'; // idle → loading → ready (iPhone чекає ще одного дотику) → shown
+          wrap._film.idle = () => state === 'idle' || (state !== 'shown' && !!pic());
           const playIcon = () => { badge.classList.remove('loading', 'wait'); badge.setAttribute('aria-label', 'Відтворити відео'); badge.innerHTML = window.CSParts.PLAY; };
           const reveal = vv => {
             if (v !== vv || state === 'shown') return;
@@ -656,7 +670,7 @@ function mount(a) {
             badge.remove(); say('Відео ще готується. Зазирни сюди трохи пізніше.');
           })();
         } else {
-          wrap.append(ph);
+          wrap.append(ph); wrap._film.pic = () => null;
           loadPoster.then(pUrl => {
             if (!pUrl) { ph.replaceWith(h('div', { class: 'cnote', text: 'Превʼю відео недоступне' })); return; }
             ph.onclick = () => openLightbox(pUrl, capText);
@@ -788,6 +802,7 @@ function mount(a) {
     const act = h('div', { class: 'cact', hidden: true });
     const menu = h('div', { class: 'more-menu', hidden: true },
       h('button', { type: 'button', text: 'Змінити', onclick: () => { menu.hidden = true; editEntryInline(e, body, act, onMutate); } }),
+      filmsOf(e).length ? h('button', { type: 'button', text: COVER_TXT, onclick: () => { menu.hidden = true; filmSheet(e); } }) : null,
       h('button', { class: 'danger', type: 'button', text: 'Видалити', onclick: async () => { menu.hidden = true; if (!await sure(hasPc() ? 'Видалити запис? На ПК він піде в кошик.' : 'Видалити запис?')) return; markDeletedLocal(e.id); await cloud.deleteEntry(e); onMutate(); } })
     );
     const dotsSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -813,6 +828,44 @@ function mount(a) {
     );
     el.append(topRow, body, act);
     return el;
+  }
+
+  /* ---------- своя обкладинка відео (2.27.0, covers.js) ----------
+     «⋯» → «Обкладинка відео». Відео одне й обкладинки в нього ще немає — одразу вибираємо фото. Інакше невелике вікно: біля кожного відео «Вибрати фото»
+     чи «Інше фото» і «Повернути кадр із відео». Фото обрізаємо під форму самого відео (crop.js), тож картка не змінює розміру */
+  const COVER_TXT = 'Обкладинка відео', BAD_PIC = 'Це фото тут не відкривається. Вибери інше.';
+  const filmsOf = e => window.CSCrop && cloud.canCover && cloud.canCover() ? (e.media || []).filter(m => m.id && m.kind === 'video' && !isCircleMedia(m, e)) : [];
+  // форма відео: із запису, а немає її там — з його кадру
+  async function filmShape(m) {
+    if (m.w > 0 && m.h > 0) return m.w / m.h;
+    const p = vidFrame(m, 't'), im = await window.CSCrop.picture(p ? await cloud.getMedia(p) : posterBlob(m.poster)); URL.revokeObjectURL(im._u); return im.naturalWidth / im.naturalHeight;
+  }
+  // вікно вибору фото відкривається лише просто з натискання: до нього нічого не чекаємо
+  async function pickFilm(m) {
+    const b = await window.CSCrop.pick({ ratio: filmShape(m).catch(() => 0), bad: () => toastMsg(BAD_PIC) }); if (!b) return false;
+    try { await cloud.setCover(m.id, b); return true; } catch (x) { toastMsg((x && x.code === 'error' && x.message) || 'Не вдалося зберегти обкладинку. Спробуй ще раз.'); return false; }
+  }
+  function filmSheet(e) {
+    const list = filmsOf(e), prev = document.querySelector('#cov-sheet'); if (prev) prev._shut(); if (!list.length) return;
+    if (list.length === 1 && !ownCover(list[0])) { pickFilm(list[0]); return; }
+    let mine = []; const box = h('div'), free = () => { mine.forEach(u => URL.revokeObjectURL(u)); mine = []; }, shut = () => { free(); wrap.remove(); };
+    const done = ok => { if (!ok) return; if (list.length > 1) draw(); else shut(); };  // відео одне: нова обкладинка вже видна на самій картці
+    const row = m => {
+      const own = !!ownCover(m), im = h('img', { alt: '' }); filmPic(m, 't').then(b => { const u = URL.createObjectURL(b); mine.push(u); im.src = u; }, () => im.remove());
+      return h('div', { class: 'cov' }, h('span', { class: 'cov-p' }, im), h('div', { class: 'cov-b' },
+        h('button', { class: 'chip', type: 'button', text: own ? 'Інше фото' : 'Вибрати фото', onclick: () => pickFilm(m).then(done) }),
+        own ? h('button', { class: 'link', type: 'button', text: 'Повернути кадр із відео', onclick: () => cloud.setCover(m.id, null).then(() => done(true), () => {}) }) : null));
+    };
+    const draw = () => { free(); box.replaceChildren(...list.map(row)); };
+    const wrap = h('div', { id: 'cov-sheet', class: 'sheet', role: 'dialog', 'aria-label': COVER_TXT, onclick: ev => { if (ev.target === wrap) shut(); } },
+      h('div', { class: 'panel' }, h('div', { class: 'sheet-handle' }), h('div', { class: 'ph' }, h('b', { text: COVER_TXT }), h('button', { class: 'link', type: 'button', text: 'Готово', onclick: shut })), box));
+    wrap._shut = shut; draw(); document.body.append(wrap);
+  }
+  // обкладинка змінилася: міняємо саму картинку, картка й стрічка не рухаються. Картинки на картці немає — картка робиться заново. Те, що грає, не чіпаємо
+  function repaintFilm(wrap) {
+    const f = wrap._film, i = f.pic(); if (!f.idle()) return;
+    const anew = () => { if (wrap.isConnected && f.idle()) wrap.replaceWith(mediaEl(f.m, f.e, f.small)); };
+    if (i && i.isConnected) filmPic(f.m, f.z).then(b => { i.src = keep(URL.createObjectURL(b)); i.classList.remove('ph'); }, anew); else anew();
   }
 
   function editEntryInline(e, body, act, onMutate) {
@@ -1036,7 +1089,7 @@ function mount(a) {
   a.archive.textContent = ''; a.archive.append(cal, day);
 
   // дні із записами — папки зі знімком і числом записів (2.24.0, folders.js)
-  const folders = window.CSFolders.create({ cloud, isPoster, isVidPath, isCircleMedia, isDeletedLocal, posterBlob: u => posterBlob(u) });
+  const folders = window.CSFolders.create({ cloud, isPoster, isVidPath, isCircleMedia, isDeletedLocal, ownCover, posterBlob: u => posterBlob(u) });
   let calSig = '', calGen = 0, dayGen = 0;
   async function drawCal(force) {
     const gen = ++calGen, y = V.y, m = V.m, r = await cloud.listMonth(y, m, { force });
@@ -1172,7 +1225,8 @@ function mount(a) {
   };
   // слова з живими адресами й рядки посилань із картинками — спільні з вікном програми на комп’ютері (links.js)
   const LK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="', chLinkifyHtml = window.CSLinks.words, chLinks = window.CSLinks.split;
-  const chUrls = (ch, hidden) => (ch.days || []).flatMap(d => [...(hidden ? [] : [chLinks(String((ch.dayTexts || {})[d.date] || '').trim())]), ...(d.entries || []).filter(e => !!e.private === !!hidden).map(e => chLinks(textOf(e).trim(), e.links))]).flatMap(x => x.urls);
+  const chTubes = ch => new Set(((ch && ch.tubes) || []).filter(x => typeof x === 'string'));  // які відео YouTube автор показав у розділі великою обкладинкою (2.27.0)
+  const chUrls = (ch, hidden) => { const big = chTubes(ch); return (ch.days || []).flatMap(d => [...(hidden ? [] : [chLinks(String((ch.dayTexts || {})[d.date] || '').trim(), null, big)]), ...(d.entries || []).filter(e => !!e.private === !!hidden).map(e => chLinks(textOf(e).trim(), e.links, big))]).flatMap(x => x.urls); };
   // для підпису сторінки за посиланням картинки сайтів не рахуємо: на іншому телефоні та сама картинка стиснеться трохи інакше
   const chNoPics = s => s.replace(/(rel="noopener noreferrer"><img alt="" src=")data:[^"]+/g, '$1');
   // посилання запису в стрічці: текст без адрес, які показують рядки, і самі рядки. grown — картка стала вищою
@@ -1357,7 +1411,7 @@ function mount(a) {
      розмітка теж та сама, тож глава виглядає однаково в кожному стилі. chapterBodyHtml збирає вміст сторінки,
      а R вирішує, звідки беруться фото, відео й голосові: chFileMedia вкладає їх у сам файл,
      chViewMedia (перегляд у застосунку) лише позначає їх, а вантажить, коли до них догортали */
-  const CH_V = '86';  // те саме число, що й ?v= в index.html і chapter-view.html
+  const CH_V = '87';  // те саме число, що й ?v= в index.html і chapter-view.html
   let chAssets = null;
   const chPageAssets = () => chAssets || (chAssets = Promise.all(['chapter-page.css', 'chapter-page.js'].map(f =>
     fetch(`${f}?v=${CH_V}`).then(r => { if (!r.ok) throw new Error('assets'); return r.text(); })))
@@ -1410,6 +1464,7 @@ function mount(a) {
     const [fx, fy, fz] = chFocus(ch.coverFocus);
     const dayTitles = ch.dayTitles || {};
     const dayTexts = ch.dayTexts || {};
+    const tubes = chTubes(ch);
     const title = ch.title || 'Розділ';
     const cov = st.cover !== 'minimal' ? coverOf(ch) : null;
     const cover = cov ? await R.cover(cov) : null;
@@ -1429,7 +1484,7 @@ function mount(a) {
         lastMonth = ym;
       }
       const dtitle = String(dayTitles[ds] || '').trim();
-      const dtext = chLinks(String(dayTexts[ds] || '').trim());
+      const dtext = chLinks(String(dayTexts[ds] || '').trim(), null, tubes);
       parts.push(
         `<section class="day" id="d-${escHtml(ds)}"><header class="dh">`
         + `<div class="dnum">${dt.getDate()}</div>`
@@ -1462,7 +1517,7 @@ function mount(a) {
       // під ним короткий підпис; публікація — одним цілим: фото й відео (кілька гортаються вбік), під ними текст, під ним голосове.
       // Окремий текст — абзац (два тексти поспіль розділяє коротка риска), окреме голосове — у власній картці
       for (const e of d.entries) {
-        const ms = e.media || [], look = lookOf(e), { txt, rows } = chLinks(textOf(e).trim(), e.links);
+        const ms = e.media || [], look = lookOf(e), { txt, rows } = chLinks(textOf(e).trim(), e.links, tubes);
         if (look === 'text' || (!ms.length && look !== 'pub')) {
           flushGal();
           parts.push(txt ? `<div class="note">${chLinkifyHtml(escHtml(txt))}${rows}</div>` : rows);  // слова й посилання одного запису — на одній плашці (2.26.0)
@@ -1626,7 +1681,7 @@ function mount(a) {
             }
             if (blob && blob.size > room) { big = true; blob = null; }  // не вмістилося: у файлі буде обкладинка з підписом
             if (!blob && allowThumbFallback && vidCover(m)) {
-              blob = await cloud.getMedia(vidCover(m)).catch(() => null);
+              blob = await filmPic(m).catch(() => null);
               if (blob) usedThumbOnly = true;
             }
             if (!blob && allowThumbFallback && isPoster(m.poster)) {
@@ -1676,7 +1731,7 @@ function mount(a) {
         let posterAttr = '';
         if (vidCover(m)) {
           try {
-            const pb = await cloud.getMedia(vidCover(m));
+            const pb = await filmPic(m);
             if (pb && pb.size <= 3 * 1024 * 1024 && totalBytes + pb.size <= MAX_EMBED_TOTAL) {
               const pUrl = await blobToDataUrl(pb); totalBytes += pb.size; posterAttr = ` poster="${pUrl}"`;
             }
@@ -1815,16 +1870,11 @@ function mount(a) {
     };
     const later = (fn, urgent) => new Promise((res, rej) => { queue[urgent ? 'unshift' : 'push']([fn, res, rej]); pump(); });
     // poster — обкладинка відео, src — сам файл, bg — обкладинка глави
-    const roleOf = (it, want) => it.k === 'cover' ? 'bg' : it.k === 'vid' && want !== 'full' && !it.m.blob ? 'poster' : 'src';
+    const roleOf = (it, want) => it.k === 'cover' ? 'bg' : it.k === 'vid' && want !== 'full' && (!it.m.blob || ownCover(it.m)) ? 'poster' : 'src';
     async function blobOf(it, role) {
       const { k, m, e } = it;
       if (role === 'bg') return coverBlob(m);
-      if (role === 'poster' || k === 'vthumb') {
-        const p = vidCover(m);
-        if (p) return cloud.getMedia(p);
-        if (isPoster(m.poster)) return posterBlob(m.poster);
-        throw new Error('none');
-      }
+      if (role === 'poster' || k === 'vthumb') return filmPic(m);
       if (k === 'pos') return posterBlob(m.poster);
       if (k === 'dcov') { const c = await docs.cover(m, e); if (!c.blob) throw Object.assign(new Error('none'), { bare: true }); it.c = c; return c.blob; }
       if (m.blob) return m.blob;
@@ -1858,7 +1908,7 @@ function mount(a) {
       if (c.w > 0 && c.h > 0) { p.classList.toggle('flat', c.w > c.h); p.classList.toggle('tall', c.w <= c.h); el.parentNode.style.aspectRatio = '1/' + chShape(c.w, c.h); }
       if (c.pages && !/\d/.test(t.textContent)) t.textContent = t.textContent.replace('PDF', 'PDF · ' + window.CSDocs.pagesOf(c.pages));
     };
-    const nameOf = (it, role) => { const n = it.k === 'cover' ? it.m.path : it.m.id; return urls && n ? role + ':' + n : ''; };
+    const nameOf = (it, role) => { const n = it.k === 'cover' ? it.m.path : it.m.id; return urls && n ? role + ':' + n + (role === 'poster' || it.k === 'vthumb' ? ownCover(it.m) : '') : ''; };
     const old = (el, it, role) => { const x = urls && urls.get(nameOf(it, role)); if (!x) return false; const ap = x.d && el.closest('.ap'); if (ap && !ap.dataset.d) ap.dataset.d = x.d; put(el, role, x.u); fitDoc(el, x.c); return true; };
     function load(el, want) {
       const i = Number(el.dataset.mk), it = items[i];
@@ -2012,8 +2062,8 @@ function mount(a) {
     if (k === 'doc') return {};  // його копія вже відома (linkDocs)
     if (k === 'bg') return { src: m.m ? bestPic(m.m) || m.m.transit || m.m.sent || m.path : m.path };
     if (k === 'img') return { src: bestPic(m) || m.transit };
-    if (k === 'vthumb') return { src: vidCover(m) };
-    if (k === 'vid') return { src: m.lite || m.full || (isVidPath(m.view) ? m.view : '') || m.transit, poster: vidCover(m) };
+    if (k === 'vthumb') return { src: vidCover(m), src2: vidFrame(m) };
+    if (k === 'vid') return { src: m.lite || m.full || (isVidPath(m.view) ? m.view : '') || m.transit, poster: vidCover(m), poster2: vidFrame(m) };  // своєї обкладинки ще немає в Google Drive — поки кадр
     return { src: m.voice || m.full || m.view || m.transit };
   };
   const vidType = name => extOf(name) === 'mov' ? 'video/quicktime' : extOf(name) === 'webm' ? 'video/webm' : 'video/mp4';
@@ -2148,10 +2198,10 @@ function mount(a) {
     const fresh = await chFresh(ch), got = await linkDocs(fresh, cur, say), R = chLinkMedia(got), pg = await chapterBodyHtml(fresh, R);
     const want = R.items.map(linkPaths);
     say('Шукаю файли розділу…', 0, 0);
-    const found = await cloud.linkFiles(want.flatMap(w => [w.src, w.poster]));
+    const found = await cloud.linkFiles(want.flatMap(w => [w.src, w.src2, w.poster, w.poster2])), file = (...p) => p.reduce((f, x) => f || (x && found.get(x)) || null, null);
     const media = R.items.map((it, i) => {
       if (it.k === 'doc') return { k: 'doc', id: it.d.id, n: it.d.n };  // n — розмір: сторінка одразу знає, брати документ цілим чи частинами
-      const w = want[i], s = w.src && found.get(w.src), q = w.poster && found.get(w.poster), o = { k: it.k };
+      const w = want[i], s = file(w.src, w.src2), q = file(w.poster, w.poster2), o = { k: it.k };
       if (s) o.id = s.id;
       if (q) o.p = q.id;
       if (s && it.k === 'aud' && AUD_T[extOf(s.name)]) o.t = AUD_T[extOf(s.name)];  // тип звуку за назвою: старі голосові Drive віддає як «невідомий файл»
@@ -2237,6 +2287,25 @@ function mount(a) {
   function relinkQuiet(ch) {
     if (!linkBase() || !ch || !cloud.isSignedIn()) return Promise.resolve(null);
     return publishLink(ch, { onlyIfOpen: true }).then(r => { if (r) markLinkSeen(ch.id); return r; }).catch(() => null);
+  }
+  // (2.27.0) відео отримало іншу обкладинку: її одразу видно на екрані. А щойно вона в Google Drive — оновлюємо посилання на розділи з цим відео,
+  // не чекаючи звичайної перевірки; попередню обкладинку, яку вони показували, після цього прибираємо. Обкладинку могли змінити й на іншому
+  // пристрої: посилання, яке той уже оновив, не чіпаємо
+  if (cloud.onCover) {
+    const ids = new Set(); let t = 0;
+    const late = (link, mid) => { const c = cloud.coverFiles(mid), f = link.files || []; return !!c.now && !f.includes(c.now) || c.old.some(id => f.includes(id)); };
+    const again = async () => {
+      const now = [...ids]; ids.clear();
+      if (linkBase() && cloud.isSignedIn()) try {
+        const links = await cloud.getLinks(), all = Object.values(links).some(l => l && l.id) ? (await cloud.listChapters()).concat(await cloud.listLocalChapters()) : [];
+        for (const ch of new Map(all.map(c => [c.id, c])).values()) if (links[ch.id] && links[ch.id].id && (ch.days || []).some(d => (d.entries || []).some(e => (e.media || []).some(m => now.includes(m.id) && late(links[ch.id], m.id))))) await relinkQuiet(ch);
+      } catch (_) {}
+      await cloud.tidyCovers();
+    };
+    cloud.onCover(({ mids, sent }) => {
+      if (mids) { document.querySelectorAll('.cm').forEach(n => { if (n._film && mids.includes(n._film.m.id)) repaintFilm(n); }); folders.redo(mids); if (W && W.refilm) W.refilm(mids); }
+      if (sent) { ids.add(sent); clearTimeout(t); t = setTimeout(() => again().catch(() => {}), 1500); }
+    });
   }
   // коли відкрили «Розділи»: закрити доступ до видалених розділів (і недозакритих), оновити ті, де бракувало файлів
   // (ще йшли з телефона чи їх обробляв комп’ютер), додати картинку превʼю до посилань, створених до 2.11.0, і код до створених
@@ -2549,7 +2618,7 @@ function mount(a) {
      makingOf — заготовка (маленькі картинки наперед); null — сцени не буде, розділ просто плавно відкриється */
   async function smallPic(m, e) {
     if (isPdf(m)) return docs.cover(m, e).then(c => c.blob || null);
-    for (const p of [m.thumb, isImgPath(m.view) ? m.view : '']) if (p) { try { return await cloud.getMedia(p); } catch (_) {} }
+    for (const p of [ownCover(m, 't'), m.thumb, isImgPath(m.view) ? m.view : '']) if (p) { try { return await cloud.getMedia(p); } catch (_) {} }
     if (isPoster(m.poster)) return posterBlob(m.poster);
     return m.kind === 'image' ? coverBlob({ path: '', m, e: { id: e.id, date: e.date } }, true) : null;
   }
@@ -2581,6 +2650,7 @@ function mount(a) {
       style: { theme: st.theme, cover: st.cover, layout: st.layout, intro: st.intro },
       dayTitles: existing && existing.dayTitles ? Object.assign({}, existing.dayTitles) : {},
       dayTexts: existing && existing.dayTexts ? Object.assign({}, existing.dayTexts) : {},
+      tubes: chTubes(existing),
       coverPath: existing ? (existing.coverPath || null) : null,
       coverFocus: focusOf(existing && existing.coverFocus),
       allDates: [],
@@ -2704,7 +2774,7 @@ function mount(a) {
       keepCover();
     }
 
-    const look = (title, days, count) => ({
+    const look = (title, days, count) => Object.assign({
       title,
       subtitle: state.subtitle.trim(),
       start: state.start,
@@ -2718,7 +2788,7 @@ function mount(a) {
       coverFocus: Object.assign({}, state.coverFocus),
       count,
       days
-    });
+    }, state.tubes.size ? { tubes: [...state.tubes] } : null);
     const preview = () => { const f = filtered(); return look(state.title.trim() || 'Без назви', f.days, f.count); };
     const build = () => {
       const f = filtered(), nv = hasPc() && !pcDrive() ? chPcOnlyVideos(f.days) : 0;  // без програми на ПК (чи з оригіналами в Drive) повну версію ніхто не збирає
@@ -2745,6 +2815,13 @@ function mount(a) {
   const kindOf = e => { const m = (e.media || [])[0], look = lookOf(e); return look === 'text' || !m ? 'текст' : look === 'pub' ? KIND.pub : isCircleMedia(m, e) ? KIND.circle : KIND[m.kind] || (isPdf(m) ? 'PDF' : 'файл'); };
   // поле без рамки, яке росте разом із текстом
   const growing = (t, on) => { const fit = () => { t.style.height = 'auto'; if (t.scrollHeight) t.style.height = t.scrollHeight + 'px'; }; t.oninput = () => { fit(); on(t.value); }; t._fit = fit; return t; };
+  /* (2.27.0) Посилання на відео YouTube: під ним вибір, як показати його в розділі, — рядком чи великою обкладинкою, на місці якої відео й грає.
+     tubeLooks — для картки запису (root), dayFilms — для слів про день: там посилання стоїть у самому тексті, тож показуємо його під полем */
+  const tubeLooks = (root, dr, changed, grown) => window.CSLinks.looks(root, { on: id => dr.state.tubes.has(id), set(id, yes) { if (yes) dr.state.tubes.add(id); else dr.state.tubes.delete(id); changed(); }, tap: () => toastMsg('Відео заграє вже в розділі'), grown });
+  function dayFilms(box, text, dr, changed, grown) {
+    const list = chLinks(String(text || '')).urls.filter(u => window.CSLinks.tube(u)), key = list.join(' '); if (box._key === key) return; const was = box._key; box._key = key;
+    box.replaceChildren(...(list.length ? [tubeLooks(window.CSLinks.box(chLinks(list.join('\n')).rows), dr, changed, grown)] : [])); if (was !== undefined && grown) grown(box);
+  }
   function chapterDays(dr, view, changed) {
     const S = dr.state, box = h('div', { class: 'ch-tl' }), end = h('i', { class: 'ch-tl-end' }), calm = matchMedia('(prefers-reduced-motion: reduce)'); let at = 0, year = '', month = '';
     // картка й тонкий рядок на її місці змінюють одне одного плавно
@@ -2761,16 +2838,20 @@ function mount(a) {
       const c = entryCard(k), act = h('div', { class: 'cact', hidden: true }), fresh = async () => { tlDirty = true; await dr.renew(d); if (left(d)) day.paint(); else day.turn(); changed(); }; el = c.el;
       const items = [['Прибрати з розділу', () => { if (left(d) < 2) { dr.takeDay(d, false); day.turn(); } else { dr.take(d, e, i, false); put(); } changed(); }]];
       if (dr.partial(d, e, i)) items.unshift(['Повернути прибране', () => { dr.whole(d, e, i); put(); changed(); }]);
+      if (filmsOf(k).length) items.unshift([COVER_TXT, () => filmSheet(k)]);
       if (!d.kept) items.unshift(['Змінити', () => editEntryInline(e, c.body, act, fresh)]);  // день не завантажився, і видно лише те, що вже було в розділі: правити тут нічого
       el.append(h('div', { class: 'cen-top' }, h('div', { class: 'cmeta', text: [time, e.private ? '🔒' : ''].filter(Boolean).join(' · ') }), moreMenu('Дії із записом', items)), c.body, act);
+      tubeLooks(c.body, dr, changed);
       return el;
     }
     function dayOf(d) {
       const date = new Date(d.date + 'T12:00').toLocaleDateString('uk-UA', { day: 'numeric', month: 'long', weekday: 'short' }).replace(/^./, c => c.toUpperCase());
       const ti = growing(h('textarea', { class: 'ch-d-t', rows: '1', placeholder: 'Заголовок дня', 'aria-label': 'Заголовок дня, ' + date, enterkeyhint: 'done' }), v => { S.dayTitles[d.date] = v.replace(/\s*\n\s*/g, ' '); });
-      const tx = growing(h('textarea', { class: 'ch-d-x', rows: '1', placeholder: 'Кілька слів про день', 'aria-label': 'Підзаголовок дня, ' + date }), v => { S.dayTexts[d.date] = v; });
+      const films = h('div', { class: 'ch-d-yt' }); let late = 0;
+      const tx = growing(h('textarea', { class: 'ch-d-x', rows: '1', placeholder: 'Кілька слів про день', 'aria-label': 'Підзаголовок дня, ' + date }), v => { S.dayTexts[d.date] = v; clearTimeout(late); late = setTimeout(() => dayFilms(films, v, dr, changed), 350); });
       ti.value = S.dayTitles[d.date] || ''; tx.value = S.dayTexts[d.date] || ''; ti.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); ti.blur(); } };  // заголовок — один рядок, хай і довгий
-      const list = h('div'), full = h('div', { class: 'ch-d-in' }, ti, tx, list), dots = moreMenu('Дії з днем', [['Прибрати день', () => { dr.takeDay(d, false); me.turn(); changed(); }]]);
+      dayFilms(films, tx.value, dr, changed);
+      const list = h('div'), full = h('div', { class: 'ch-d-in' }, ti, tx, films, list), dots = moreMenu('Дії з днем', [['Прибрати день', () => { dr.takeDay(d, false); me.turn(); changed(); }]]);
       full._fits = () => { ti._fit(); tx._fit(); };
       const me = {
         paint() { list.replaceChildren(...d.entries.map((e, i) => row(d, i, me))); },
@@ -3155,8 +3236,8 @@ function mount(a) {
   const signedOut = () => { const c = cloud.state ? cloud.state() : {}; return c.status === 'signed_out' || (c.status === 'signing_in' && !(cloud.hasSession && cloud.hasSession())); };
   if (window.CSWide) W = window.CSWide.mount({
     cloud, app: a.app, onTimeline: a.onTimeline, isoDay, pad, CH_MONTHS, CH_MONTHS_N, CH_WEEKDAYS, CH_THEMES, CH_V, chPlural, fmtSec, isDeletedLocal, markDeletedLocal, hasPc, pcDrive,
-    docs, isPoster, posterBlob, isVidPath, isVisual, isCircleMedia, textOf, lookOf, sentText, mediaEl, voicePlayerEl, transitMedia, readTlSnap, saveTlSnap, startBlock,
-    linksOf, chLinkifyHtml, escHtml, chUrls, chapterBodyHtml, chViewMedia, chViewLoader, chWhole, coverOf, coverBlob, chBig, chRange, chNormStyle, chFocus, chPcOnlyVideos, chOrigText, entryKey, kindOf, draftOf, chFace, chBox, chOpen, heroFirst, makingOf, birth, shareSheet, askDeleteChapter, drawChapters, signedOut,
+    docs, isPoster, posterBlob, ownCover, filmItem: e => filmsOf(e).length ? [COVER_TXT, () => filmSheet(e)] : null, isVidPath, isVisual, isCircleMedia, textOf, lookOf, sentText, mediaEl, voicePlayerEl, transitMedia, readTlSnap, saveTlSnap, startBlock,
+    linksOf, tubeLooks, dayFilms, chLinkifyHtml, escHtml, chUrls, chapterBodyHtml, chViewMedia, chViewLoader, chWhole, coverOf, coverBlob, chBig, chRange, chNormStyle, chFocus, chPcOnlyVideos, chOrigText, entryKey, kindOf, draftOf, chFace, chBox, chOpen, heroFirst, makingOf, birth, shareSheet, askDeleteChapter, drawChapters, signedOut,
     newChapter: () => newChapter(),
     hush: () => pauseOtherVideos(null), playing: () => voices.size > 0 || [...document.querySelectorAll('video,audio')].some(v => !v.paused),
     live: () => live,

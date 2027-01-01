@@ -14,6 +14,12 @@
 .vw.vmove .vl,.vw.vmove .vb{opacity:0;transition:opacity .12s}
 .vw.vreal{background:#000!important;overflow:hidden}.vreal .vf{inset:0}.vw.vw.vreal>.vf>*{object-fit:contain}.vreal.on.vrest{cursor:none}.vreal::backdrop{background:#000}
 
+/* відео YouTube великою обкладинкою (2.27.0): лише картинка й ▶ посередині. --yr — ширина, поділена на висоту */
+.yb{--yr:1.7778}.yb.tall{--yr:.5625}
+.yt{position:relative;display:block;width:min(100%,calc(var(--vmax,85vh)*var(--yr)));aspect-ratio:var(--yr);margin:0 auto;overflow:hidden;border-radius:var(--ir,16px);background:#1b1b1e;cursor:pointer;-webkit-touch-callout:none}
+.yt.yt>img{position:absolute;inset:0;display:block;width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;border-radius:0;object-fit:cover;background:none}
+.yt .vb{width:60px;height:60px;margin:-30px 0 0 -30px}.yt .vb svg{width:26px;height:26px}
+
 /* довгий текст тане, під ним неяскраве «Читати далі». Тане сам текст (маска), а не колір поверх нього: під плашкою видно світло. --pk — висота туману, --m — 1, коли розгорнуто */
 .fold{position:relative}.fold .ftx{overflow:hidden;cursor:pointer}
 .ftx.dim{--f:#000 calc(100% - var(--pk)),rgba(0,0,0,calc(.44 + .56*var(--m))) calc(100% - .66*var(--pk)),rgba(0,0,0,calc(.08 + .92*var(--m))) calc(100% - .42*var(--pk)),rgba(0,0,0,var(--m)) calc(100% - .3*var(--pk));-webkit-mask-image:linear-gradient(var(--f));mask-image:linear-gradient(var(--f))}

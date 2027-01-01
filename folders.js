@@ -1,6 +1,6 @@
 /* Rozdily: папки в календарі «День» (2.24.0). День, у якому є записи, — папка: на її язичку число, у правому нижньому куті — скільки в дні
    записів, а зсередини визирає знімок цього дня. Знімка немає (лише текст чи голосове) — папка порожня.
-   Знімок: перше фото дня; фото немає — кадр відео, далі кружечок, далі обкладинка документа. Приватні записи сюди не потрапляють.
+   Знімок: перше фото дня; фото немає — обкладинка відео (своя або його кадр), далі кружечок, далі обкладинка документа. Приватні записи сюди не потрапляють.
    Маленькі знімки робимо лише для місяця, який на екрані, по три дні одразу; готові лежать у пам’яті телефона (та сама коробка, що й у
    календаря на комп’ютері, wide.js, з назвою «f:день»), тож удруге місяць малюється одразу й без інтернету */
 (() => {
@@ -50,7 +50,7 @@ function create(K) {
   }
 
   // якість знімка: фото краще за кадр відео, той — за кружечок, той — за обкладинку документа
-  const usable = m => !!(m.view || m.thumb || K.isPoster(m.poster) || (m.kind === 'image' && (m.blob || m.full)));
+  const usable = m => !!(K.ownCover(m) || m.view || m.thumb || K.isPoster(m.poster) || (m.kind === 'image' && (m.blob || m.full)));
   const rank = (m, e) => m.kind === 'image' ? 0 : m.kind === 'video' ? (K.isCircleMedia(m, e) ? 2 : 1) : 3;
   function best(list) {
     let win = null, r = 9; for (const e of list) if (!e.private) for (const m of e.media || []) { const k = rank(m, e); if (k < r && usable(m)) { win = m; r = k; } }
@@ -58,7 +58,7 @@ function create(K) {
   }
   async function source(m) {
     if (m.blob && m.kind === 'image') return m.blob;
-    for (const p of [m.thumb, m.view, m.kind === 'image' && !m.thumb && !m.view && (m.size || 0) < 2e7 ? m.full : '']) if (p && !K.isVidPath(p)) { try { return await cloud.getMedia(p, { noCache: true }); } catch (e) { if (e && e.code === 'offline' && !K.isPoster(m.poster)) throw e; } }
+    for (const p of [K.ownCover(m, 't'), m.thumb, m.view, m.kind === 'image' && !m.thumb && !m.view && (m.size || 0) < 2e7 ? m.full : '']) if (p && !K.isVidPath(p)) { try { return await cloud.getMedia(p, { noCache: true }); } catch (e) { if (e && e.code === 'offline' && !K.isPoster(m.poster)) throw e; } }
     return K.isPoster(m.poster) ? K.posterBlob(m.poster) : null;
   }
   async function small(b) {
@@ -80,7 +80,7 @@ function create(K) {
     return r.entries || [];
   }
   async function make(d, got) {
-    const my = run, list = (got || await read(d)).filter(e => !K.isDeletedLocal(e.id)), m = best(list), id = m ? m.id : '', old = tiles.get(d), n = list.length, at = Date.now();
+    const my = run, list = (got || await read(d)).filter(e => !K.isDeletedLocal(e.id)), m = best(list), id = m ? m.id + K.ownCover(m, 't') : '', old = tiles.get(d), n = list.length, at = Date.now();
     if (gone(my)) return; count(d, n);
     if (old && old.id === id && (old.b || !m)) { if (old.n !== n || at - (old.at || 0) > 36e5) { old.n = n; old.at = at; tx('readwrite', x => x.put(old)).catch(() => {}); } return; }
     const src = m ? await source(m) : null, t = { d: KEY + d, n, id, at, b: src ? await small(src).catch(() => null) : null };
@@ -106,8 +106,10 @@ function create(K) {
   }
   // день відкрили, і його записи вже є: знімок і число звіряємо без зайвого читання (нове фото, видалений запис)
   function seen(d, list) { if (need[d]) make(d, list).catch(() => {}); }
+  // у цих відео інша обкладинка (2.27.0): дні, на папках яких вони видні, — і ті, де досі не було чого показати
+  function redo(mids) { for (const d of Object.keys(need)) { const t = tiles.get(d); if (t && (!t.id || mids.some(x => t.id.startsWith(x)))) { tried.delete(d); ask(d); } } work(); }
   function clear() { era = ++run; need = {}; root = null; jobs.length = 0; tried.clear(); forced.clear(); tiles.clear(); urls.forEach(u => URL.revokeObjectURL(u)); urls.clear(); }
-  return { face, fill, seen, clear, best };
+  return { face, fill, seen, redo, clear, best };
 }
 window.CSFolders = { create, front };
 })();

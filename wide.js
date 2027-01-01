@@ -87,12 +87,12 @@ function mount(K) {
   function pump() { while (going < 6 && queue.length) { const [fn, res, rej] = queue.pop(); going++; Promise.resolve().then(fn).then(res, rej).finally(() => { going--; pump(); }); } }
   const later = fn => new Promise((res, rej) => { queue.push([fn, res, rej]); pump(); });
   const onlyFull = m => m.kind === 'image' && !m.view && !m.thumb && m.full && (m.size || 0) < 2e7 ? m.full : '';  // копій немає, лежить самий оригінал
-  const hasPic = m => !!(m.blob || m.view || m.thumb || K.isPoster(m.poster) || onlyFull(m));
+  const hasPic = m => !!(m.blob || K.ownCover(m) || m.view || m.thumb || K.isPoster(m.poster) || onlyFull(m));
   const tiny = m => m.kind === 'image' && m.w > 0 && m.w < 420;  // іконки й старі картинки з месенджерів на всю стрічку не розтягуємо: були б мутні
   // показова копія фото: з цього комп’ютера, з Google Drive (view, далі thumb), на крайній випадок — маленька копія, яку зробив телефон
   async function picture(m, small) {
     if (m.blob && m.kind === 'image') return m.blob;
-    for (const p of small ? [m.thumb, m.view, onlyFull(m)] : [m.view, m.thumb, onlyFull(m)]) if (p && !K.isVidPath(p)) { try { return await cloud.getMedia(p); } catch (e) { if (e && e.code === 'offline' && !K.isPoster(m.poster)) throw e; } }
+    for (const p of [K.ownCover(m, small ? 't' : ''), ...(small ? [m.thumb, m.view, onlyFull(m)] : [m.view, m.thumb, onlyFull(m)])]) if (p && !K.isVidPath(p)) { try { return await cloud.getMedia(p); } catch (e) { if (e && e.code === 'offline' && !K.isPoster(m.poster)) throw e; } }
     return K.isPoster(m.poster) ? K.posterBlob(m.poster) : null;
   }
   const watcher = root => 'IntersectionObserver' in window ? new IntersectionObserver((es, o) => es.forEach(x => { if (x.isIntersecting) { o.unobserve(x.target); const f = x.target._near; x.target._near = null; if (f) f(); } }), { root: root || null, rootMargin: '1100px 0px' }) : null;
@@ -232,7 +232,7 @@ function mount(K) {
   /* знімок для клітинки: перше фото дня, а якщо фото немає — обкладинка відео. Приватні записи в календар не потрапляють.
      Робимо лише для місяця, який на екрані, по три дні одразу; готове лежить у браузері */
   const firstPic = list => { const a = list.filter(e => !e.private).flatMap(e => visual(e).filter(hasPic).map(m => ({ m, e }))); return a.find(x => x.m.kind === 'image') || a[0] || null; };
-  const jobs = []; let making = 0; const tried = new Map();
+  const jobs = []; let making = 0; const tried = new Map(), tileId = p => p ? p.m.id + K.ownCover(p.m, 't') : '';  // інша обкладинка відео (2.27.0) — інший знімок
   async function mini(b) {
     const u = URL.createObjectURL(b);
     try {
@@ -244,10 +244,10 @@ function mount(K) {
   }
   async function makeTile(d) {
     let r = doc.get(d); if (!r || r.error) { r = await cloud.getDay(d, { ttl: 600000 }); if (r.error && !(r.entries || []).length) return; }
-    const list = (r.entries || []).filter(e => !K.isDeletedLocal(e.id)), p = firstPic(list), id = p ? p.m.id : '';
+    const list = (r.entries || []).filter(e => !K.isDeletedLocal(e.id)), p = firstPic(list), id = tileId(p);
     const old = tiles.get(d); if (old && old.id === id && (old.b || !p)) { if (old.n !== count(d)) { old.n = count(d); tx('readwrite', s => s.put(old)).catch(() => {}); } return; }
     let b = null;
-    if (p) { let src = null; if (p.m.thumb && !p.m.blob) src = await cloud.getMedia(p.m.thumb, { noCache: true }).catch(() => null); src = src || await picture(p.m, true).catch(() => null); b = src ? await mini(src).catch(() => null) : null; if (!b && !src) return; }
+    if (p) { let src = null; const t_ = K.ownCover(p.m, 't') || (!p.m.blob && p.m.thumb); if (t_) src = await cloud.getMedia(t_, { noCache: true }).catch(() => null); src = src || await picture(p.m, true).catch(() => null); b = src ? await mini(src).catch(() => null) : null; if (!b && !src) return; }
     const t = { d, n: count(d), id, b }; tiles.set(d, t); if (URLS.has(d)) { URL.revokeObjectURL(URLS.get(d)); URLS.delete(d); }
     tx('readwrite', s => s.put(t)).catch(() => {});
     if (!on) return;
@@ -258,7 +258,8 @@ function mount(K) {
   function tileJob(d) { if (jobs.includes(d) || (tried.get(d) || 0) > 2) return; tried.set(d, (tried.get(d) || 0) + 1); jobs.push(d); runJobs(); }
   function runJobs() { while (making < 3 && jobs.length) { const d = jobs.shift(); making++; makeTile(d).then(() => tried.delete(d), () => {}).finally(() => { making--; runJobs(); }); } }
   // день прочитали заново: перше фото могло змінитися
-  function tileCheck(d) { const t = tiles.get(d); if (!t || !on) return; const p = firstPic(seen(d)); if ((p ? p.m.id : '') !== t.id) { tried.delete(d); tileJob(d); } }
+  function tileCheck(d) { const t = tiles.get(d); if (!t || !on) return; const p = firstPic(seen(d)); if (tileId(p) !== t.id) { tried.delete(d); tileJob(d); } }
+  const refilm = mids => { for (const d of new Set([...byId.values()].filter(x => (x.e.media || []).some(m => mids.includes(m.id))).map(x => x.d))) tileCheck(d); };  // у цих відео інша обкладинка
   let tileRun = 0;
   async function tileMonth() {
     const run = ++tileRun, k = pick ? String(pick) : shown;
@@ -313,7 +314,7 @@ function mount(K) {
     };
     return box;
   }
-  const acts = e => env ? env.acts(e) : dots('Дії з записом', () => [['Змінити', () => edit(e.id)], ['Видалити', () => remove(e.id), 'w-bad']]);
+  const acts = e => env ? env.acts(e) : dots('Дії з записом', () => [['Змінити', () => edit(e.id)], K.filmItem(entry(e.id) || e), ['Видалити', () => remove(e.id), 'w-bad']].filter(Boolean));
 
   // фото: рамка потрібної форми стоїть одразу, саме фото приходить, коли до нього догортали
   function shot(e, m) {
@@ -857,7 +858,7 @@ function mount(K) {
 
   /* перетягнути файли у вікно або вставити скопійоване фото */
   let deep = 0, dropBox;
-  const canBring = () => on && live && !K.signedOut() && !reader && !wiz && !editing && !asking && !$('.ch-share') && document.visibilityState === 'visible';
+  const canBring = () => on && live && !K.signedOut() && !reader && !wiz && !editing && !asking && !$('.ch-share,#cov-sheet,.cr') && document.visibilityState === 'visible';
   function buildDrop() {
     const files = e => [...((e.dataTransfer && e.dataTransfer.types) || [])].includes('Files'), hide = () => { deep = 0; if (dropBox) { dropBox.remove(); dropBox = null; } };
     addEventListener('dragenter', e => { if (!on || !files(e)) return; e.preventDefault(); deep++; if (!dropBox && canBring()) { dropBox = el('div', '', el('div', '', ic('photo'), el('b', '', 'Відпусти, щоб додати'), el('small', '', 'Фото, відео, голосові'))); dropBox.id = 'w-drop'; document.body.append(dropBox); } });
@@ -1108,7 +1109,7 @@ function mount(K) {
     }
 
     let fixed = 0;  // скільки разів правили самі записи: у готовий розділ ці зміни підуть лише після «Зберегти зміни»
-    const print = () => JSON.stringify([S.title.trim(), S.subtitle.trim(), S.style, S.start, S.end, Object.entries(S.dayTitles).filter(x => x[1].trim()), Object.entries(S.dayTexts).filter(x => x[1].trim()), S.style.cover === 'minimal' ? 0 : [S.coverPath, S.coverFocus], ...[S.excludedEntries, S.excludedMedia, S.excludedText].map(x => [...x].sort()), existing ? fixed : 0]);
+    const print = () => JSON.stringify([S.title.trim(), S.subtitle.trim(), S.style, S.start, S.end, Object.entries(S.dayTitles).filter(x => x[1].trim()), Object.entries(S.dayTexts).filter(x => x[1].trim()), [...S.tubes].sort(), S.style.cover === 'minimal' ? 0 : [S.coverPath, S.coverFocus], ...[S.excludedEntries, S.excludedMedia, S.excludedText].map(x => [...x].sort()), existing ? fixed : 0]);
     let clean = '';
     wiz = {
       close() { dead = true; unmake(); clearTimeout(timer); K.hush(); wipe(); near_.disconnect(); next_.disconnect(); if (wide_) wide_.disconnect(); pg.end(); thumbs.forEach(p => p.then(u => u && URL.revokeObjectURL(u))); box.remove(); wiz = null; lock(); ret(); },
@@ -1149,9 +1150,10 @@ function mount(K) {
     function dayBlock(d, mon) {
       const t = at(d.date), w = long(d.date), a = field(el('textarea'), 'Заголовок дня, ' + w, 'Заголовок дня'), b = field(el('textarea'), 'Підзаголовок дня, ' + w, 'Кілька слів про день'), stuff = el('div', 'w-stuff'); a.className = 'w-dt'; b.className = 'w-dx';
       a.rows = b.rows = 1; a.value = S.dayTitles[d.date] || ''; b.value = S.dayTexts[d.date] || ''; const fits = [grow(a), grow(b)];
-      a.addEventListener('input', () => { S.dayTitles[d.date] = a.value.replace(/\s*\n\s*/g, ' '); spoken(); }); b.addEventListener('input', () => { S.dayTexts[d.date] = b.value; spoken(); });
+      const films = el('div', 'w-films'), filmed = () => K.dayFilms(films, b.value, dr, () => soon()); let late = 0; filmed();
+      a.addEventListener('input', () => { S.dayTitles[d.date] = a.value.replace(/\s*\n\s*/g, ' '); spoken(); }); b.addEventListener('input', () => { S.dayTexts[d.date] = b.value; spoken(); clearTimeout(late); late = setTimeout(filmed, 350); });
       a.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); b.focus(); } };  // заголовок — один рядок, хай і довгий
-      const day = el('section', 'w-day', el('header', 'w-date', el('b', '', String(t.getDate())), el('span', '', MON[t.getMonth()]), el('small', '', WEEK[t.getDay()]), dots('Дії з днем', () => [['Прибрати день', () => move(() => dr.takeDay(d, false))]])), el('div', '', a, b, stuff));
+      const day = el('section', 'w-day', el('header', 'w-date', el('b', '', String(t.getDate())), el('span', '', MON[t.getMonth()]), el('small', '', WEEK[t.getDay()]), dots('Дії з днем', () => [['Прибрати день', () => move(() => dr.takeDay(d, false))]])), el('div', '', a, b, films, stuff));
       const n = el('div', 'w-b', mon && el('h2', 'w-mon', mon), day); n.dataset.d = d.date;
       const find = ek => d.entries.findIndex((x, i) => K.entryKey(d.date, x, i) === ek);
       const list = () => {
@@ -1161,8 +1163,8 @@ function mount(K) {
           const ek = K.entryKey(d.date, e, i), k = dr.kept(d, e, i), set = v => { const j = find(ek); if (j >= 0) dr.take(d, d.entries[j], j, v); };
           if (!k) return stub(ek, (e.private ? 'Приватний запис' : 'Прибрано: ' + K.kindOf(e)) + hour(e), e.private ? 'Додати' : 'Повернути', () => move(() => set(true), ek));
           const out = () => move(() => { if (left(d) < 2) dr.takeDay(d, false); else set(false); }, ek), part = dr.partial(d, e, i), [g] = groups([k]);
-          const menu = () => dots('Дії з записом', () => [!d.kept && ['Змінити', () => edit(e.id, { e, out, after: async () => { fixed++; await dr.renew(d); await Promise.all(d.entries.flatMap(visual).map(shape)); if (!dead) { move(); } } })], part && ['Повернути прибране', () => move(() => { const j = find(ek); if (j >= 0) dr.whole(d, d.entries[j], j); })], ['Прибрати з розділу', out]].filter(Boolean));
-          return { k: ek + g.k + (part ? '|part' : ''), make: () => { env = { eyes: near_, acts: menu }; try { const c = g.make(); c.dataset.e = e.id; c._ek = ek; return c; } finally { env = null; } } };
+          const menu = () => dots('Дії з записом', () => [!d.kept && ['Змінити', () => edit(e.id, { e, out, after: async () => { fixed++; await dr.renew(d); await Promise.all(d.entries.flatMap(visual).map(shape)); if (!dead) { move(); } } })], K.filmItem(k), part && ['Повернути прибране', () => move(() => { const j = find(ek); if (j >= 0) dr.whole(d, d.entries[j], j); })], ['Прибрати з розділу', out]].filter(Boolean));
+          return { k: ek + g.k + (part ? '|part' : ''), make: () => { env = { eyes: near_, acts: menu }; try { const c = g.make(); c.dataset.e = e.id; c._ek = ek; return K.tubeLooks(c, dr, () => soon(), x => reflow(x)); } finally { env = null; } } };
         });
       };
       const paint = () => { fill(stuff, list()); };
@@ -1270,7 +1272,7 @@ function mount(K) {
   /* ---------- клавіші ---------- */
   // Esc закриває те, що зверху; true — щось закрили
   function escape_() {
-    const m = menuOpen(), share = $('#ch-share'), h_ = $('#help-sheet');
+    const m = menuOpen(), share = $('#ch-share') || $('#cov-sheet'), h_ = $('#help-sheet');
     if (asking) asking(false);
     else if (window.PdfView.on()) window.PdfView.close();
     else if (m) { shut(); m.focus({ preventScroll: true }); }
@@ -1339,7 +1341,7 @@ function mount(K) {
     syncQuiet: () => syncQuiet(), refresh: () => syncQuiet(true), openDay: (d, id) => show('day', d, id),
     // сторінку можна оновити: стрічка стоїть угорі, нічого не відкрито, не набрано, не надсилається і не грає
     rested: () => inFeed() && live && scrollY < 200 && !root.classList.contains('w-lock') && !unsaved() && !K.playing() && document.activeElement !== txt,
-    shelf: () => shelf, zoom
+    shelf: () => shelf, zoom, refilm
   };
   if (on) { build(); nav('arch'); }
   return W;

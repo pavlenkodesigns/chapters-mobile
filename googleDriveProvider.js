@@ -107,7 +107,7 @@ function create(opts) {
     // rootName — інша назва папки архіву (лише для перевірок); liteWait — скільки чекати на легку копію відео, коли оригінал уже надіслано (2.19.0)
     // makeGood і disk — хороша копія завеликого відео і місце на диску телефона, де вона лежить до відправки (2.25.0; у перевірках — підставні);
     // diskKeep — скільки вона лежить там ще й після: її саме можуть дивитися чи складати з неї розділ
-    Keeper: root.ArchiveKeeper, keeper: false, strong: () => false, sharpDelay: 1500, liteWait: 120000, diskKeep: 600000, locks: root.navigator && root.navigator.locks, rootName: '' }, opts || {});
+    Covers: root.VideoCovers, Keeper: root.ArchiveKeeper, keeper: false, strong: () => false, sharpDelay: 1500, liteWait: 120000, diskKeep: 600000, locks: root.navigator && root.navigator.locks, rootName: '' }, opts || {});
 
   /* --- IndexedDB: kv, docs (кеш JSON), blobs (кеш превʼю), ops (черга й надіслане) --- */
   let dbp;
@@ -350,10 +350,10 @@ function create(opts) {
     refresh().catch(() => {}); flush().catch(() => {});
   }
   async function signOut(a) {
-    a = a || {};
+    a = a || {}; const films = covers && await covers.spare(new Set((await allOps().catch(() => [])).filter(x => x.op.op === 'add').flatMap(x => (x.files || []).map(f => f.mid)))).catch(() => null);
     if (a.revoke && sess.token) { try { await o.fetch('https://oauth2.googleapis.com/revoke?' + qs({ token: sess.token }), { method: 'POST' }); } catch (e) {} }
     sess = {}; saveSess(); lsDel('cs_gd_state'); lsDel(PCKEY); lsDel(PDKEY); lsDel(PMKEY); dirs = {}; rootP = null; rIdxP = null; rGen++; near.clear(); idOf.clear(); blurs.clear(); freshDirs.clear(); dropLites(); if (keeper) keeper.stop();
-    await Promise.all([tx('docs', 'readwrite', s => s.clear()), tx('blobs', 'readwrite', s => s.clear()), tx('kv', 'readwrite', s => s.clear())]).catch(() => {});
+    await Promise.all([tx('docs', 'readwrite', s => s.clear()), tx('blobs', 'readwrite', s => s.clear()), tx('kv', 'readwrite', s => s.clear())]).catch(() => {}); if (covers) await covers.clear(films);
     rIdxP = null;  // ще раз: поки чистили базу, хтось міг прочитати старий список
     set({ status: 'signed_out', email: '', error: null, folder: 'unknown', syncedAt: 0, quota: null, pc: null, pcDrive: false, pcMax: MAX_FILE, cleaning: 0, sending: null, tidy: null });
   }
@@ -495,7 +495,7 @@ function create(opts) {
   const idOf = new Map();  // шлях → номер файлу (2.18.0): номер відомий — беремо файл одним запитом, без пошуку за назвою
   const learn = m => { for (const [z, p] of [['v', m.view], ['t', m.thumb], ['l', m.lite], ['f', m.full], ['f', m.transit]]) if (p && m.ids && m.ids[z]) idOf.set(p, m.ids[z]); };
   async function getMedia(path, opt) {
-    opt = opt || {};
+    opt = opt || {}; if (covers && /^covers\//.test(path)) { const own = await covers.mine(path); if (own) return own; }  // своя обкладинка, яка ще чекає відправки (covers.js)
     const c = opt.noCache ? null : await tx('blobs', 'readonly', s => s.get(path));
     if (c) { const idx = (await kvGet('blobidx')) || {}; idx[path] = { t: o.now(), s: c.size }; kvSet('blobidx', idx); return c.blob; }
     let r = null, f = null; const id = opt.maxSize == null && idOf.get(path);
@@ -1313,6 +1313,7 @@ function create(opts) {
       set({ busy: true });
       try { const was = await tx('docs', 'readonly', s => s.get('calendar.json')), r = await readJson('calendar.json', { force: true }); await agedDays(was && was.data, r.data); await refreshAcks();
         const rinfo = await refreshRemote().catch(() => null); if (rinfo) await ackProcessed(rinfo).catch(() => {});
+        if (covers) covers.refresh().catch(() => {});
         pcSince().then(tidy).catch(() => {}); refreshQuota().catch(() => {}); syncChaptersToDrive().catch(() => {}); slimSent(); cleanSent(); set({ syncedAt: o.now(), error: null, folder: 'ok' }); return r.data; }
       catch (e) { setErr(e); throw e; } finally { set({ busy: false }); refreshing = null; }
     })();
@@ -1364,6 +1365,7 @@ function create(opts) {
      covers — Map(File → Blob): той самий кадр відео, але чіткий, на весь екран; lengths — Map(File → секунди): довжина голосового (2.18.0).
      docs — Map(File → { pages, w, h, blob }): документ PDF: скільки сторінок і обкладинка, тобто перша сторінка (2.23.0). У posters і covers — вона ж.
      ways — Map(File → 'orig'): завелике відео, яке людина хоче надіслати саме оригіналом, а не хорошою копією (2.25.0).
+     own — Map(File → Blob): своя обкладинка відео (2.27.0, covers.js); у сам запис вона не йде.
      Файли йдуть уже без службових даних (prep), а місце зйомки — полем geo в самому записі: його бачить лише власник архіву (2.13.0).
      Дата з файлу (useFileDate) прибрана в 2.6.0: запис іде в день, обраний у вікні */
   async function saveEntry(a) {
@@ -1394,6 +1396,8 @@ function create(opts) {
     for (const f of files) if (f.kind !== 'image') keepNear(f.mid, f.blob);
     // програма на ПК обкладинки з запису не бере: пам’ятаємо її тут, щоб картка документа на цьому телефоні лишилася з обкладинкою
     prepared.forEach((p, n) => { if (p.doc && p.doc.blob) keepDoc(files[n].mid, p.doc.blob, { pages: p.doc.pages, w: p.doc.w, h: p.doc.h }); });
+    // своя обкладинка стає на місце ще до запису: тоді на екрані він одразу з нею. Не вийшла — запис важливіший
+    if (covers && a.own) for (const [n, f] of list.entries()) { const b = prepared[n].kind === 'video' && a.own.get(f); if (b) await covers.put(files[n].mid, b).catch(() => {}); }
     const x = await enqueue(op, files);
     return [x.op.id];
   }
@@ -1404,7 +1408,9 @@ function create(opts) {
     if ('private' in patch) op.private = !!patch.private;
     return enqueue(op, []);
   }
-  async function deleteEntry(entry) { (entry.media || []).forEach(m => near.delete(m.id)); return enqueue(base(entry, { op: 'delete', device: await dev() }), []); }
+  // своя обкладинка видаленого відео: там, де архів веде комп’ютер, про неї дбає він. Стоїть відео в розділі — лишається і вона
+  const bareCovers = async ids => { if (covers && st.pc === false) for (const id of ids) if (covers.of(id) && !(await inChapters(id))) await covers.drop(id); };
+  async function deleteEntry(entry) { bareCovers((entry.media || []).map(m => m.id)).catch(() => {}); (entry.media || []).forEach(m => near.delete(m.id)); return enqueue(base(entry, { op: 'delete', device: await dev() }), []); }
   async function moveEntry(entry, to) { return enqueue(base(entry, { op: 'move', to, device: await dev() }), [], { snap: Object.assign({}, entry, { media: (entry.media || []).map(m => Object.assign({}, m, { blob: null })) }) }); }
 
   // запис, який чекав відправки ще зі старої версії (до 2.13.0): чистимо файл перед самою відправкою
@@ -1494,7 +1500,7 @@ function create(opts) {
         if (stop) break;
       }
       await countOps();
-    })().finally(() => { flushing = null; slimSent(); cleanSent(); tidy(); });
+    })().finally(() => { flushing = null; slimSent(); cleanSent(); tidy(); if (covers) covers.run().catch(() => {}); });
     return flushing;
   }
 
@@ -1831,6 +1837,17 @@ function create(opts) {
     progress: (v, news) => { if (v || st.tidy || news) set(news ? { tidy: v, trev: st.trev + 1 } : { tidy: v }); }, changed: () => set({ rrev: st.rrev + 1 }), pcCame: () => { pcSince(true).catch(() => {}); }
   }) : null;
   const selfKept = () => !!keeper && st.pc === false;
+  /* --- свої обкладинки відео (2.27.0, covers.js) --- onCover(f): f({ mids }) — у цих відео інша обкладинка, екрани перемальовують їх;
+     f({ sent }) — зміна вже в Google Drive: посилання на розділи з цим відео час оновити */
+  const coverFans = new Set(), coverSay = x => coverFans.forEach(f => { try { f(x); } catch (e) {} });
+  const covers = o.Covers ? o.Covers.create({
+    CloudError, now: o.now, tx, kvGet, lsGet, lsSet, lsDel, keepBlob, signedIn: () => sessionStatus() === 'ok', copies: b => copiesOf ? copiesOne(b) : null,
+    files: () => viaDirs(async () => { const d = await dirId(['covers'], false); return d ? list(d) : []; }),
+    send: async (name, blob) => idIn(await upload(['covers'], name, blob, blob.type || 'image/jpeg')), learn: (path, id) => idOf.set(path, id),
+    bin: async id => { try { await gfetch(`${API}/files/${id}?fields=id`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{"trashed":true}' }); } catch (e) { if (e.code !== 'notfound') throw e; } },
+    used: async () => { const ids = await pcLinkFiles(); Object.values(await getLinks(true)).forEach(l => ((l && l.files) || []).forEach(id => ids.add(id))); return ids; },
+    changed: mids => coverSay({ mids }), sent: mid => coverSay({ sent: mid })
+  }) : null;
   /* (2.18.0) фото, у якого в архіві лише маленька копія (lq): коли оригінал уже завантажено (фото відкрили на весь екран) або це комп’ютер,
      робимо з оригіналу чітку. blurs: шлях оригіналу → що це за фото */
   const blurs = new Map(); let sharpT = 0;
@@ -1852,7 +1869,8 @@ function create(opts) {
     await again(x); await countOps(); return flush();
   }
   async function dropOp(id) {
-    dropped.add(id); dropLites(id); const x = (await allOps()).find(z => z.opid === id), tries = (await kvGet('ltry').catch(() => null)) || {};
+    dropped.add(id); dropLites(id); const x = (await allOps()).find(z => z.opid === id); if (x && covers && x.op.op === 'add') for (const f of x.files || []) covers.drop(f.mid).catch(() => {});
+    const tries = (await kvGet('ltry').catch(() => null)) || {};
     const began = x && !x.sentAt && x.op.op === 'add' && (x.files || []).some(f => f.done || f.uploadUrl || tries[f.mid] != null);
     if (x) (x.files || []).forEach(dropGood);
     await delOp(id); await setUp(id, began ? { gone: { opid: id, op: { id: x.op.id, date: x.op.date }, files: x.files.map(f => ({ mid: f.mid, transitName: f.transitName })) } } : null);
@@ -1883,6 +1901,8 @@ function create(opts) {
   return {
     init, signIn, resume, signOut, keep, refresh, flush, retryFailed, retryOp, dropOp, getQuota: () => st.quota, refreshQuota, MAX_FILE, maxOf,
     getDay, listMonth, listDates, search, searchArchive, listChapters, listLocalChapters, getChapterBuilds, saveLocalChapter, deleteLocalChapter, syncChapters: syncChaptersToDrive, getMedia, fileAt, docSeen, keepDoc, processedMedia, nearFile: id => near.get(id) || null, dropNear: id => { near.delete(id); }, saveEntry, editEntry, deleteEntry, moveEntry, listOps: allOps, slimSent, cleanSent, tidy,
+    coverOf: (mid, z) => covers ? covers.of(mid, z) : '', coverFiles: mid => covers ? covers.filesOf(mid) : { now: '', old: [] }, canCover: () => !!covers, setCover: (mid, blob) => blob ? covers.put(mid, blob) : covers.drop(mid), tidyCovers: () => covers ? covers.run() : Promise.resolve(),
+    onCover: f => { coverFans.add(f); return () => coverFans.delete(f); },
     linkFiles, linkAccess, putLink, putCard, dropCards, dropLink, docPath, putLinkDoc, getLinks, setLink, pcLinkFiles,
     // розділи, видалені на ПК чи на цьому телефоні (посилання на них треба закрити)
     deletedChapters: async () => { const gone = await deletedChapterIds(); Object.keys(myDeleted()).forEach(id => gone.add(id)); return gone; },

@@ -122,6 +122,18 @@ function video(box,o={}){
  return me;
 }
 
+/* ---------- обкладинка відео YouTube (2.27.0) ----------
+   У розмітці стоїть hqdefault: вона є в кожного відео, але невелика. Чіткішу ставимо, коли вона справді існує: замість відсутньої YouTube дає сірий
+   квадратик завширшки 120 точок. У вертикального відео (Shorts) своя, oar2. Саму картинку ніде не зберігаємо */
+async function cover(a){
+ const img=a.querySelector('img');if(!img||a._sharp)return;a._sharp=true;
+ const bare=()=>{img.style.opacity=img.naturalWidth?'':0};img.addEventListener('load',bare);img.addEventListener('error',bare);if(img.complete)bare();  // без інтернету — просто темна плашка з ▶
+ for(const n of a.closest('.tall')?['oar2','maxresdefault']:['maxresdefault','hq720','sddefault']){
+  const m=new Image();m.crossOrigin='anonymous';m.src='https://i.ytimg.com/vi/'+a.dataset.yt+'/'+n+'.jpg';try{await m.decode()}catch(_){continue}
+  if(m.naturalWidth>120&&(n!=='oar2'||m.naturalHeight>m.naturalWidth)){img.src=m.src;return}
+ }
+}
+
 /* ---------- довгий текст ----------
    Видно кілька рядків, далі текст тане. Обривається в кінці речення поруч із цим місцем, найкраще — в кінці абзацу. cut — де саме (null — текст короткий),
    fold — згорнути. o: { seen — скільки символів видно, long — коротші тексти не згортаємо (хіба що вони вищі за tall рядків), rows — найбільше рядків;
@@ -168,5 +180,5 @@ function tuck(box,o={}){
  const txt=el('div');txt.append(...box.childNodes);box.append(txt);const m={box,txt,o:Object.assign({},FEED,o),w:0,f:null,was:false};waits.set(box,m);if(waits.size>400)for(const[b]of waits)if(!b.isConnected&&b!==box&&waits.size>200){waits.delete(b);if(eye)eye.unobserve(b)}if(eye)eye.observe(box);else requestAnimationFrame(()=>measure([m]));
  return m;
 }
-return{video,slide,cut,fold,tuck,measure,PLAY,full:()=>!!one,quit(){if(one)one.quit()},shut(){if(one)one.shut()},idle:()=>one?new Promise(r=>wake.push(r)):Promise.resolve()};
+return{video,slide,cover,cut,fold,tuck,measure,PLAY,full:()=>!!one,quit(){if(one)one.quit()},shut(){if(one)one.shut()},idle:()=>one?new Promise(r=>wake.push(r)):Promise.resolve()};
 })();

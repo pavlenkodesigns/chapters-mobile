@@ -1,6 +1,6 @@
 'use strict';
 /* Rozdily (мобільний; до 24.12.2026 — Chapters): повноцінний клієнт архіву + надійна черга відправки (Google Drive та Telegram). */
-const VERSION = '2.26.0';
+const VERSION = '2.27.0';
 const CFG = window.CHAPTERS_CONFIG || {};
 const GW = String(CFG.gateway || '').replace(/\/+$/, '');
 const TG_MAX_FILE = 50 * 1024 * 1024;
@@ -234,7 +234,7 @@ async function videoPoster(file, max = 640, sharp = CFG.keeper === true ? 1280 :
     if (window.VideoFrame) {
       try { const f = new VideoFrame(v), r = shoot(f); f.close(); log.push('F' + r); if (r === 'ok') return done(); } catch (e) { log.push('F!'); }
     }
-    return out();
+    return out('', w, h);  // кадру немає, але форма відео відома
   } catch (e) { log.push('!' + String((e && e.name) || '')); return out(); }
 }
 let posterQ = Promise.resolve(null);
@@ -328,6 +328,15 @@ function contextDay() {
   return currentNav === 'arch' && c && c.mode === 'day' && /^\d{4}-\d{2}-\d{2}$/.test(c.day || '') && c.day <= t ? c.day : t;
 }
 const FUTURE_MSG = 'У майбутні дні додавати записи не можна.';
+/* Своя обкладинка відео (2.27.0, covers.js): фото з галереї замість кадру, обрізане під форму самого відео (crop.js). Кружечку вона не потрібна.
+   it.own — { blob, url }; у сам запис вона не йде, лежить у Google Drive окремо */
+const canOwn = it => it.kind === 'video' && !isCircleFile(it.file) && dest() === 'drive' && !!(window.CSCrop && CLOUD && CLOUD.canCover && CLOUD.canCover());
+const noOwn = it => { if (it.own) URL.revokeObjectURL(it.own.url); it.own = null; };
+async function pickOwn(it) {
+  const b = await window.CSCrop.pick({ ratio: (it.posterP || Promise.resolve()).then(() => it.dim || 0), bad: () => toast('Це фото тут не відкривається. Вибери інше.') });
+  if (!b || !tray.includes(it)) return;
+  noOwn(it); it.own = { blob: b, url: URL.createObjectURL(b) }; drawTray();
+}
 function drawTray() {
   const t = $('#tray'); t.textContent = '';
   tray.forEach((it, i) => {
@@ -348,15 +357,20 @@ function drawTray() {
       x.onclick = () => { drop(it); drawTray(); };
       row.append(it.play, x); t.append(row);
     } else {
-      row.className = 'ti' + (it.doc && it.poster ? ' ti-doc' : '') + (warn ? ' warn' : '');
-      if (it.poster) { const im = document.createElement('img'); im.src = it.poster.url; im.alt = ''; if (it.doc) im.className = 'doc'; row.append(im); }
+      const can = !warn && canOwn(it), own = can && it.own;
+      row.className = 'ti' + (it.doc && it.poster ? ' ti-doc' : '') + (own ? ' own' : '') + (warn ? ' warn' : '');
+      if (own || it.poster) { const im = document.createElement('img'); im.src = own ? own.url : it.poster.url; im.alt = ''; if (it.doc) im.className = 'doc'; row.append(im); }
       else { const ic = document.createElement('div'); ic.className = 'ic'; ic.textContent = it.kind === 'video' ? (/^circle_/i.test(it.file.name || '') ? 'Кружок' : 'Відео') : it.kind === 'audio' ? 'Аудіо' : isPdfFile(it.file) ? 'PDF' : 'Файл'; row.append(ic); }
       const sp = document.createElement('span'); sp.textContent = it.file.name || 'файл';
       const sm = document.createElement('small'); sm.textContent = ' · ' + (it.doc ? window.CSDocs.pagesOf(it.doc.pages) + ', ' : '') + sz(it.file.size); sp.append(sm);
       if (warn) { const tw = document.createElement('small'); tw.className = 'tw'; tw.textContent = warn; sp.append(tw); }
-      row.append(sp);
+      if (can) {
+        const w = document.createElement('div'), c = document.createElement('div'), b = (text, fn) => { const n = document.createElement('button'); n.type = 'button'; n.textContent = text; n.onclick = fn; c.append(n); }; w.className = 'ti-w'; c.className = 'ti-cov';
+        b(own ? 'Інша обкладинка' : 'Своя обкладинка', () => pickOwn(it)); if (own) b('Прибрати', () => { noOwn(it); drawTray(); });
+        w.append(sp, c); row.append(w);
+      } else row.append(sp);
       const x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.setAttribute('aria-label', 'Прибрати');
-      x.onclick = () => { if (it.url) URL.revokeObjectURL(it.url); tray.splice(i, 1); drawTray(); };
+      x.onclick = () => { drop(it); drawTray(); };
       row.append(x); t.append(row);
     }
   });
@@ -365,7 +379,7 @@ function drawTray() {
   updCompReady();
 }
 const isPdfFile = f => window.PdfDoc.is(f.name, f.type);
-const hushItem = it => { if (it.url) URL.revokeObjectURL(it.url); if (it.play) it.play._off(); };
+const hushItem = it => { if (it.url) URL.revokeObjectURL(it.url); if (it.play) it.play._off(); noOwn(it); };
 function drop(it) { const i = tray.indexOf(it); if (i < 0) return false; hushItem(it); tray.splice(i, 1); return true; }
 function addFiles(files, openAfter) {
   let firstErr = '';
@@ -373,7 +387,7 @@ function addFiles(files, openAfter) {
     const kind = classify(f);
     const it = { file: f, kind, url: kind === 'image' || kind === 'audio' ? URL.createObjectURL(f) : '' };
     if (kind === 'video') it.posterP = queuePoster(f).then(p => {
-      it.poster = p && p.url ? p : null;
+      it.poster = p && p.url ? p : null; it.dim = p && p.w > 0 && p.h > 0 ? p.w / p.h : 0;
       if (tray.includes(it)) drawTray();
       return it.poster;
     }).catch(() => null);
@@ -1119,7 +1133,7 @@ async function saveDrive(text, files) {
         }
       }
     }
-    const made = await CLOUD.saveEntry({ date: day, text, files: files.map(x => x.file), type, posters, covers, lengths: voiceLen, docs, ways: new Map(big.map(it => [it.file, wayOf(it)])) });
+    const made = await CLOUD.saveEntry({ date: day, text, files: files.map(x => x.file), type, posters, covers, lengths: voiceLen, docs, ways: new Map(big.map(it => [it.file, wayOf(it)])), own: new Map(files.filter(it => it.own && canOwn(it)).map(it => [it.file, it.own.blob])) });
     resetComposerState(files);
     const cs = CLOUD.state();
     if (cs.status === 'signed_out') dayToast(day, 'Поки на пристрої: увійди в Google, щоб надіслати.', 'Збережено на пристрої. Увійди в Google, щоб надіслати.');
@@ -1400,7 +1414,7 @@ function drawTip(any) {
   box.hidden = !show;
   if (!show || box.firstChild) return;
   box.append(
-    el('img', { src: 'icons/icon-192.png?v=86', width: '46', height: '46', alt: '' }),
+    el('img', { src: 'icons/icon-192.png?v=87', width: '46', height: '46', alt: '' }),
     el('div', {}, el('b', { text: 'Rozdily завжди під рукою' }), el('p', { text: 'Додай значок на початковий екран, щоб відкривати одним дотиком.' }),
       el('button', { class: 'chip', type: 'button', text: 'Показати як', onclick: addIcon })),
     el('button', { class: 'tip-x', type: 'button', 'aria-label': 'Закрити підказку', text: '✕', onclick: () => { ls.set('lf_tip_icon', 1); drawTip(tipFor); } }));

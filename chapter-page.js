@@ -128,6 +128,18 @@ function video(box,o={}){
  return me;
 }
 
+/* ---------- обкладинка відео YouTube (2.27.0) ----------
+   У розмітці стоїть hqdefault: вона є в кожного відео, але невелика. Чіткішу ставимо, коли вона справді існує: замість відсутньої YouTube дає сірий
+   квадратик завширшки 120 точок. У вертикального відео (Shorts) своя, oar2. Саму картинку ніде не зберігаємо */
+async function cover(a){
+ const img=a.querySelector('img');if(!img||a._sharp)return;a._sharp=true;
+ const bare=()=>{img.style.opacity=img.naturalWidth?'':0};img.addEventListener('load',bare);img.addEventListener('error',bare);if(img.complete)bare();  // без інтернету — просто темна плашка з ▶
+ for(const n of a.closest('.tall')?['oar2','maxresdefault']:['maxresdefault','hq720','sddefault']){
+  const m=new Image();m.crossOrigin='anonymous';m.src='https://i.ytimg.com/vi/'+a.dataset.yt+'/'+n+'.jpg';try{await m.decode()}catch(_){continue}
+  if(m.naturalWidth>120&&(n!=='oar2'||m.naturalHeight>m.naturalWidth)){img.src=m.src;return}
+ }
+}
+
 /* ---------- довгий текст ----------
    Видно кілька рядків, далі текст тане. Обривається в кінці речення поруч із цим місцем, найкраще — в кінці абзацу. cut — де саме (null — текст короткий),
    fold — згорнути. o: { seen — скільки символів видно, long — коротші тексти не згортаємо (хіба що вони вищі за tall рядків), rows — найбільше рядків;
@@ -174,7 +186,7 @@ function tuck(box,o={}){
  const txt=el('div');txt.append(...box.childNodes);box.append(txt);const m={box,txt,o:Object.assign({},FEED,o),w:0,f:null,was:false};waits.set(box,m);if(waits.size>400)for(const[b]of waits)if(!b.isConnected&&b!==box&&waits.size>200){waits.delete(b);if(eye)eye.unobserve(b)}if(eye)eye.observe(box);else requestAnimationFrame(()=>measure([m]));
  return m;
 }
-return{video,slide,cut,fold,tuck,measure,PLAY,full:()=>!!one,quit(){if(one)one.quit()},shut(){if(one)one.shut()},idle:()=>one?new Promise(r=>wake.push(r)):Promise.resolve()};
+return{video,slide,cover,cut,fold,tuck,measure,PLAY,full:()=>!!one,quit(){if(one)one.quit()},shut(){if(one)one.shut()},idle:()=>one?new Promise(r=>wake.push(r)):Promise.resolve()};
 })();
 /*<parts*/
 function chapterInit(){
@@ -188,7 +200,8 @@ const place=e=>{const a=e.getBoundingClientRect();return{x:a.left,y:a.top,w:a.wi
 const ICON={x:'<path d="M6 6l12 12M18 6 6 18"/>',share:'<path d="M12 15V3.500M7.500 7.500 12 3l4.500 4.500M6 11.500H5A1.500 1.500 0 0 0 3.500 13v6.500A1.500 1.500 0 0 0 5 21h14a1.500 1.500 0 0 0 1.500-1.500V13a1.500 1.500 0 0 0-1.500-1.500h-1"/>',
 dots:'<circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/>',down:'<path d="m5 9 7 7 7-7"/>',up:'<path d="M12 20V4.500M5 11.500l7-7 7 7"/>',go:'<path d="M7 17 17 7M8.500 7H17v8.500"/>',
 link:'<path d="M10 13.500a4.200 4.200 0 0 0 6.100.300l3-3a4.200 4.200 0 0 0-6-6l-1.400 1.400M14 10.500a4.200 4.200 0 0 0-6.100-.300l-3 3a4.200 4.200 0 0 0 6 6l1.400-1.400"/>',left:'<path d="m15 5-7 7 7 7"/>',right:'<path d="m9 5 7 7-7 7"/>',
-play:'<path d="M8 5.140v14l11-7-11-7z"/>',doc:'<path d="M13.500 3H7.500A1.500 1.500 0 0 0 6 4.500v15A1.500 1.500 0 0 0 7.500 21h9a1.500 1.500 0 0 0 1.500-1.500V7.500zM13.500 3v4.500H18"/>',pause:'<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>'};
+play:'<path d="M8 5.140v14l11-7-11-7z"/>',doc:'<path d="M13.500 3H7.500A1.500 1.500 0 0 0 6 4.500v15A1.500 1.500 0 0 0 7.500 21h9a1.500 1.500 0 0 0 1.500-1.500V7.500zM13.500 3v4.500H18"/>',pause:'<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>',grow:'<path d="M14.500 4H20v5.500M20 4l-6.500 6.500M9.500 20H4v-5.500M4 20l6.500-6.500"/>',
+tube:'<path d="M21.600 7.200a2.500 2.500 0 0 0-1.760-1.770C18.250 5 12 5 12 5s-6.250 0-7.840.430A2.500 2.500 0 0 0 2.400 7.200 26 26 0 0 0 2 12a26 26 0 0 0 .400 4.800 2.500 2.500 0 0 0 1.760 1.770C5.750 19 12 19 12 19s6.250 0 7.840-.430a2.500 2.500 0 0 0 1.760-1.770A26 26 0 0 0 22 12a26 26 0 0 0-.400-4.800zM10 15V9l5.200 3z"/>'};
 const svg=k=>'<svg viewBox="0 0 24 24" aria-hidden="true">'+ICON[k]+'</svg>',btn=(cls,label,k)=>'<button type="button" class="'+cls+'" aria-label="'+label+'">'+svg(k)+'</button>';
 R.classList.add('js');
 
@@ -265,7 +278,7 @@ $$('.fileitem').forEach(f=>{
 });
 // один запис — одна плашка (2.26.0). У розділах, складених раніше, посилання й документи лежали поряд зі своїми словами, кожне на власній
 if(!$('main.one'))$$('main .docs.in,main .lks').forEach(n=>{const p=n.previousElementSibling;if(p&&p.matches('.post,.note,.zam,.vid,.vid-c,.audio,.docs'))p.append(n)});
-$$('main .docs:not(.in)').forEach(d=>{if($('figcaption,.lks',d))d.classList.add('pl')});
+$$('main .docs:not(.in)').forEach(d=>{if($('figcaption,.lks,.yb',d))d.classList.add('pl')});
 $$('.pdf').forEach(c=>c.onclick=e=>{
  const s=$('.sheet',c),m=$('img[src]',s),u=c.getAttribute('href')||'';
  if(c.dataset.doc&&window.chapterDoc){e.preventDefault();window.chapterDoc(c,{rect:()=>Object.assign(place(s),{r:11*U}),lift:on=>{s.style.visibility=on?'hidden':''},back:()=>c.focus({preventScroll:true}),pic:m?m.src:'',ratio:m&&m.naturalWidth?m.naturalHeight/m.naturalWidth:0,pages:parseInt(($('small',c)||c).textContent.replace(/^\D+/,''))||0})}
@@ -346,7 +359,7 @@ let folds=[];
 function foldAll(){
  const was=new Set(folds.filter(f=>f.box.classList.contains('open')).map(f=>f.box));folds.forEach(f=>{f.off();f.txt.replaceWith(...f.txt.childNodes)});folds=[];
  // спершу обгортаємо всі довгі тексти, тоді міряємо, тоді згортаємо: сторінка перераховується тричі, а не для кожного тексту
- const list=$$('main .note,main figcaption,main .acap'+(R.classList.contains('edit')?'':',main .dtx')).filter(b=>{const s=b.textContent;return s.length>=640||s.split('\n').length>16}).map(b=>{const t=make('div');t.append(...[...b.childNodes].filter(n=>n.tagName!=='BUTTON'&&!(n.classList&&n.classList.contains('lks'))));b.prepend(t);return[b,t]});
+ const list=$$('main .note,main figcaption,main .acap'+(R.classList.contains('edit')?'':',main .dtx')).filter(b=>{const s=b.textContent;return s.length>=640||s.split('\n').length>16}).map(b=>{const t=make('div');t.append(...[...b.childNodes].filter(n=>n.tagName!=='BUTTON'&&!(n.classList&&(n.classList.contains('lks')||n.classList.contains('yb')))));b.prepend(t);return[b,t]});
  const cuts=list.map(([,t])=>P.cut(t));list.forEach(([b,t],i)=>{if(cuts[i])folds.push(P.fold(b,t,cuts[i],{u:U,floor:()=>SAT+63*U,stop:stopRide,open:was.has(b)}));else t.replaceWith(...t.childNodes)});
 }
 
@@ -417,7 +430,7 @@ if(window.IntersectionObserver){const io=new IntersectionObserver(es=>es.forEach
 const aps=$$('.ap'),inDeck=new Set(decks.flatMap(d=>d.items)),vids=$$('main video').filter(v=>!inDeck.has(v)),PLAY=svg('play'),PAUSE=svg('pause');
 const fmt=v=>{v=Math.max(0,Math.floor(v||0));return Math.floor(v/60)+':'+String(v%60).padStart(2,'0')};
 const start=m=>{try{const u=m.play();if(u&&u.catch)u.catch(()=>{})}catch(_){}};
-const hush=me=>{aps.forEach(q=>{const o=$('audio',q);if(o!==me&&!o.paused)o.pause()});vids.forEach(v=>{if(v!==me&&!v.paused)v.pause()})};
+let tubes=[];const hush=me=>{aps.forEach(q=>{const o=$('audio',q);if(o!==me&&!o.paused)o.pause()});vids.forEach(v=>{if(v!==me&&!v.paused)v.pause()});tubes.forEach(t=>{if(t!==me)t.pause()})};
 const has=m=>!!m.getAttribute('src');  // не currentSrc: у ньому браузер пам’ятає адресу файлу, який не відкрився, і наступне натискання нічого б не робило
 // голосове — хвиля, як у стрічці застосунку: 44 риски, висота від номера файлу (data-s, та сама формула), тож хвиля в розділі та сама, що й у стрічці
 aps.forEach(p=>{const a=$('audio',p),b=$('.ap-p',p),t=$('.ap-t',p),w=$('.ap-w',p),sp=$('.ap-s',p),S=[1,1.2,1.5,2],bs=[],id=String(p.dataset.s||'voice');let r=0,drag=false,q=0;
@@ -445,6 +458,131 @@ vids.forEach(v=>{const w=make('div'),c=!!v.closest('.vid-c'),r0=v.style.getPrope
  const p=P.video(w,{line:!c,full:!c,play:hush,paint:k=>{if(ring)ring.style.strokeDashoffset=(684.9*(1-k)).toFixed(1)},go(){hush(v);if(has(v)||!need){start(v);return}
   w.classList.add('wait');start(v);need(v).then(()=>{w.classList.remove('wait');start(v)},()=>{w.classList.remove('wait');v.pause()})}});
  p.frame.append(v);if(c){w.insertAdjacentHTML('beforeend','<svg class="vr" viewBox="0 0 224 224"><circle cx="112" cy="112" r="109"/><circle cx="112" cy="112" r="109"/></svg>');ring=$('.vr circle+circle',w)}p.see(v)});
+
+/* ---------- відео YouTube (2.27.0) ----------
+   Автор показав посилання великою обкладинкою: дотик до ▶ — і відео грає тут-таки, у самому розділі. Грає воно у програвачі самого YouTube. Накривати його
+   своїми кнопками чи перехоплювати дотики до нього YouTube забороняє, тому все наше стоїть поруч:
+   — на телефоні під відео, що грає, є значок «на весь екран»; повернули телефон боком — воно розгортається саме, повернули назад — згортається;
+   — на весь екран збоку, на чорному полі, — ✕ і значок YouTube: він відкриває це саме відео з того самого місця в застосунку YouTube. За три секунди
+     значок ховається, дотик до чорного поля його повертає. Змах по чорному полю закриває повний екран;
+   — на комп’ютері на весь екран розгортає кнопка самого YouTube.
+   iPhone вмикає звук з одного дотику, лише коли програвач уже завантажений: там готуємо його наперед, коли до відео догортали (не більше трьох водночас).
+   Де YouTube грати не може (розділ у файлі на комп’ютері, заборона автора відео), дотик відкриває YouTube. У вікні програми на комп’ютері відео грає
+   над розділом: window.chapterTube(обкладинка, { id, t, tall, rect, lift, back }) */
+const YT='https://www.youtube-nocookie.com',finger=matchMedia('(pointer:coarse)').matches,WK=/AppleWebKit/.test(navigator.userAgent)&&!/Chrom|Android|Edg\//.test(navigator.userAgent);
+const Tubes=(()=>{
+ const list=$$('a.yt[data-yt]').filter(a=>/^[\w-]{11}$/.test(a.dataset.yt)).map(Tube),here=/^https?:$/.test(location.protocol)&&self.origin!=='null';let F=null;
+ if(!list.length)return{list,on:()=>false,shut(){}};
+ function Tube(a){
+  const id=a.dataset.yt,from=Math.min(parseInt(a.dataset.t)||0,86400),block=a.parentNode,tall=block.classList.contains('tall'),box=make('div','yw'),st=make('div','ys');
+  let f=null,ping=0,ready=false,asked=false,on=false,now=from,play_=-1,late=0,t0=0,dead=false,note=null;
+  const page=()=>'https://www.youtube.com/watch?v='+id+(now>2?'&t='+Math.floor(now)+'s':'');a.href=page();a.before(box);st.append(a);box.append(st);
+  const send=o=>{if(f&&f.contentWindow)f.contentWindow.postMessage(JSON.stringify(Object.assign({id,channel:'widget'},o)),'*')},tell=(func,args)=>send({event:'command',func,args:args||''});
+  function load(go){
+   const q=new URLSearchParams({enablejsapi:1,origin:self.origin,playsinline:1,rel:0,fs:finger?0:1});if(now>0)q.set('start',Math.floor(now));if(go)q.set('autoplay',1);
+   f=make('iframe','yf');f.allow='autoplay; fullscreen; encrypted-media; picture-in-picture';f.referrerPolicy='strict-origin-when-cross-origin';f.title='Відео YouTube';f.tabIndex=-1;f.src=YT+'/embed/'+id+'?'+q;st.append(f);if(go)asked=true;
+   const hi=()=>send({event:'listening'});clearInterval(ping);f.onload=hi;ping=setInterval(hi,250);
+  }
+  function drop(){clearInterval(ping);clearTimeout(late);if(f)f.remove();f=null;ready=asked=on=false;play_=-1;box.classList.remove('on','wait');block.classList.remove('going')}
+  function show(){if(on||!f)return;on=true;clearTimeout(late);f.tabIndex=0;box.classList.remove('wait');box.classList.add('on');if(finger)block.classList.add('going')}
+  // що каже програвач: 1 — грає, 2 — пауза, 3 — завантажує, 0 — кінець
+  function state(n){
+   if(n===play_)return;play_=n;if(n===1){hush(me);show()}
+   else if(n===0){now=from;const end=()=>{drop();a.href=page();prep()};if(F&&F.t===me)shut().then(end);else end()}
+  }
+  function hear(d){
+   const i=d.info;if(!ready&&(d.event==='onReady'||d.event==='initialDelivery')){ready=true;clearInterval(ping);tell('addEventListener',['onStateChange']);tell('addEventListener',['onError']);tell('addEventListener',['onAutoplayBlocked']);if(asked){asked=false;tell('playVideo')}}
+   if(d.event==='onError')fail(true);else if(d.event==='onAutoplayBlocked')show();else if(d.event==='onStateChange')state(i);
+   else if(i&&typeof i==='object'){if(typeof i.currentTime==='number'&&play_!==-1)now=i.currentTime;if(typeof i.playerState==='number')state(i.playerState)}
+  }
+  function fail(gone){
+   if(F&&F.t===me)shut(true);drop();a.href=page();if(gone){dead=true;box.classList.add('off')}
+   if(!note){note=make('p','ynote');note.setAttribute('role','status');box.after(note)}note.textContent=gone?'Це відео відкривається лише в YouTube':'YouTube зараз не відповідає';
+  }
+  // обкладинка з колом чекання стоїть, поки відео справді не піде (не з початку воно стартує довше). Браузер не дозволив або минуло 7 секунд — показуємо
+  // програвач: у нього є власна кнопка. Не відповів зовсім — кажемо про це, а наступний дотик спробує знову
+  function wait(){if(!f||on)return;const n=performance.now()-t0;if(ready&&n>7000)show();else if(n>12000)fail();else late=setTimeout(wait,500)}
+  function play(){
+   hush(me);if(note){note.remove();note=null}box.classList.add('wait');t0=performance.now();if(!f)load(true);else if(ready)tell('playVideo');else asked=true;
+   clearTimeout(late);late=setTimeout(wait,2500);
+  }
+  a.addEventListener('click',e=>{
+   if(dead||e.ctrlKey||e.metaKey||e.shiftKey)return;
+   if(window.chapterTube){e.preventDefault();hush();window.chapterTube(a,{id,t:from,tall,rect:()=>Object.assign(place(st),{r:parseFloat(getComputedStyle(st).borderTopLeftRadius)||0}),lift(v){a.style.visibility=v?'hidden':''},back(){a.focus({preventScroll:true})}})}
+   else if(here){e.preventDefault();play()}
+  });
+  if(finger){const r=make('div','yr','<div>'+btn('yg','На весь екран','grow')+'</div>');box.after(r);$('.yg',r).onclick=()=>full(me)}
+  const me={a,id,tall,box,st,block,page,hear,seen:false,win:()=>f&&f.contentWindow,pause(){if(f&&(play_===1||play_===3||asked||box.classList.contains('wait')&&!on)){if(on)tell('pauseVideo');else drop()}},
+   on:()=>on,runs:()=>on&&(play_===1||play_===3),warm(){if(!f&&!dead)load(false)},cool(){if(f&&!on&&!box.classList.contains('wait'))drop()}};
+  return me;
+ }
+ addEventListener('message',e=>{if(e.origin!==YT)return;const t=list.find(t=>t.win()===e.source);if(!t)return;let d;try{d=JSON.parse(e.data)}catch(_){return}if(d&&typeof d==='object')t.hear(d)});
+
+ /* обкладинки стають чіткими й програвачі готуються (iPhone, Safari), коли до відео недалеко */
+ const spy=(f,o)=>{try{return new IntersectionObserver(f,Object.assign({root:D},o))}catch(_){return new IntersectionObserver(f,o)}},whose=n=>list.find(t=>t.st===n||t.block===n);
+ const near=spy(es=>es.forEach(e=>{if(e.isIntersecting){near.unobserve(e.target);P.cover(whose(e.target).a)}}),{rootMargin:'900px 0px'}),sight=spy(es=>es.forEach(e=>{whose(e.target).seen=e.intersectionRatio>.45}),{threshold:[0,.5]});
+ let prepT=0;const prep=()=>{
+  if(!WK||!here||window.chapterTube||F)return;const H=innerHeight,l=list.map(t=>{const r=t.box.getBoundingClientRect();return[t,Math.abs(r.top+r.height/2-H/2)-r.height/2]}).filter(x=>x[1]<H*.9).sort((x,y)=>x[1]-y[1]).slice(0,3).map(x=>x[0]);
+  list.forEach(t=>l.includes(t)?t.warm():t.cool());
+ };
+ list.forEach(t=>{near.observe(t.block);sight.observe(t.st)});if(WK){const soon=()=>{clearTimeout(prepT);prepT=setTimeout(prep,300)};addEventListener('scroll',soon,{passive:true});setTimeout(soon,1200)}
+
+ /* ---------- на весь екран: телефон і планшет ----------
+    Плеєр стає в найвищий шар сторінки (popover; на Android — справжній повний екран) і не переривається: у дереві сторінки він лишається на своєму місці.
+    Коли телефон тримають стоячи, картинка повернута боком, як у застосунку YouTube. Усе рахуємо так, ніби екран уже лежить: VW × VH */
+ const yes=()=>{const o=screen.orientation;return o&&o.type?/^land/.test(o.type):innerWidth>innerHeight},low=make('i');low.style.cssText='position:absolute;left:0;top:0;width:0;height:var(--sab);visibility:hidden';D.body.append(low);
+ let side=yes(),T1='';
+ function fit(){
+  if(!F)return;const{b,t,ui}=F,W=b.clientWidth,H=b.clientHeight,up=H>W,turn=up&&!t.tall,VW=turn?H:W,VH=turn?W:H,R=t.tall?9/16:16/9,top=turn||F.real?0:probe.offsetHeight,foot=turn||F.real?0:low.offsetHeight,edge=Math.max(foot,8),gap=54;
+  // значкам потрібне чорне поле: праворуч або знизу — там, де відео вийде більшим
+  const w1=Math.min(VW-gap,(VH-foot)*R),h2=Math.min(VH-top-edge-gap,VW/R),right=w1*w1>=h2*R*h2*R,w=right?w1:h2*R,h=w/R,x=right?Math.min((VW-w)/2,VW-gap-w):(VW-w)/2,y=right?(VH-foot-h)/2:top+(VH-top-edge-gap-h)/2;
+  const cx=x+w/2-VW/2,cy=y+h/2-VH/2,s=t.st.style;s.width=w+'px';s.height=h+'px';T1='translate(-50%,-50%) translate('+(turn?-cy:cx).toFixed(1)+'px,'+(turn?cx:cy).toFixed(1)+'px) rotate('+(turn?90:0)+'deg)';s.transform=T1;Object.assign(F,{W,H,w,turn});
+  ui.style.width=VW+'px';ui.style.height=VH+'px';ui.style.transform='translate(-50%,-50%) rotate('+(turn?90:0)+'deg)';const[n,o]=ui.children,f=VW-x-w,at=(e,l,t)=>{e.style.left=l+'px';e.style.top=t+'px'};
+  if(right){const l=x+w+(f-44)/2;at(n,l,10);at(o,l,VH-foot-54)}else{const l=(y+h+VH-edge)/2-22;at(n,VW-54,l);at(o,10,l)}
+ }
+ const stir=()=>{if(!F)return;F.ui.classList.remove('idle');clearTimeout(F.rest);F.rest=setTimeout(()=>{if(F)F.ui.classList.add('idle')},3000)};
+ // де відео стоїть на сторінці — тими самими словами, що й T1
+ const home=()=>{const r=F.hold.getBoundingClientRect();return'translate(-50%,-50%) translate('+(r.left+r.width/2-F.W/2).toFixed(1)+'px,'+(r.top+r.height/2-F.H/2).toFixed(1)+'px) rotate(0deg) scale('+(r.width/F.w).toFixed(4)+')'};
+ const move=(n,a,o)=>n.animate?n.animate(a,Object.assign({easing:'cubic-bezier(.32,.72,.2,1)',fill:'none'},o)).finished.catch(()=>{}):Promise.resolve();
+ function full(t,spin){
+  if(F||!t.on()||Viewer.on())return;P.quit();const b=t.box,r=b.getBoundingClientRect(),hold=make('i','vh'),back=make('i','vk'),ui=make('div','yu',btn('yx','Закрити повний екран','x')+'<a class="yo" target="_blank" rel="noopener" aria-label="Відкрити в YouTube">'+svg('tube')+'</a>');
+  hold.style.cssText='width:'+r.width+'px;height:'+r.height+'px;margin:0 auto';b.before(hold);b.prepend(back,ui);b.classList.add('yfull');F={t,b,hold,back,ui,land:yes(),real:false};F.done=new Promise(z=>{F.end=z});const me=F,[x,o]=ui.children;
+  x.onclick=()=>shut();o.onpointerdown=o.onfocus=()=>{o.href=t.page()};o.href=t.page();o.onclick=()=>{o.href=t.page();setTimeout(()=>t.pause(),60)};drag(me);
+  const layer=()=>{if(b.showPopover)try{b.setAttribute('popover','manual');b.showPopover()}catch(_){}},rise=()=>{if(F!==me)return;fit();stir();back.style.opacity=1;if(spin||calm||me.real){move(b,[{opacity:.3},{opacity:1}],{duration:200});return}move(back,[{opacity:0},{opacity:1}],{duration:260});move(t.st,[{transform:home()},{transform:T1}],{duration:400});move(ui,[{opacity:0},{opacity:0,offset:.6},{opacity:1}],{duration:560})};
+  if(!WK&&D.fullscreenEnabled&&b.requestFullscreen)b.requestFullscreen({navigationUI:'hide'}).then(()=>{if(F!==me){if(D.fullscreenElement===b)D.exitFullscreen().catch(()=>{});return}me.real=true;rise()},()=>{if(F===me){layer();rise()}});else{layer();rise()}
+ }
+ function back_(){
+  const{t,b,hold,back,ui,end}=F,s=t.st.style;clearTimeout(F.rest);if(b.hasAttribute('popover')){try{b.hidePopover()}catch(_){}b.removeAttribute('popover')}b.classList.remove('yfull');for(const k of['width','height','transform'])s[k]='';
+  back.remove();ui.remove();hold.remove();F=null;const r=b.getBoundingClientRect();if(r.bottom<SAT+40||r.top>innerHeight-40)goTo(scrollY+r.top-(innerHeight-r.height)/2);end();prep();
+ }
+ function shut(fast){
+  if(!F)return Promise.resolve();const me=F;if(me.out)return me.done;me.out=true;
+  if(me.real){if(D.fullscreenElement===me.b)D.exitFullscreen().catch(()=>{}).then(()=>{if(F===me)back_()});else back_();return me.done}
+  if(fast||calm||!me.b.animate){back_();return me.done}
+  const s=me.t.st,a=getComputedStyle(s).transform,z=home();move(me.ui,[{opacity:getComputedStyle(me.ui).opacity},{opacity:0}],{duration:140,fill:'forwards'});move(me.back,[{opacity:getComputedStyle(me.back).opacity},{opacity:0}],{duration:320,fill:'forwards'});
+  Promise.race([move(s,[{transform:me.pull||T1},{transform:z}],{duration:360,fill:'forwards'}),new Promise(q=>setTimeout(q,900))]).then(()=>{s.getAnimations().forEach(q=>q.cancel());if(F===me)back_()});return me.done;
+ }
+ D.addEventListener('fullscreenchange',()=>{if(F&&F.real&&D.fullscreenElement!==F.b)back_()});
+ // палець на чорному полі: дотик показує значки, змах веде відео за собою й закриває
+ function drag(me){
+  let g=null;const ui=me.ui,mine=e=>g&&[...e.touches].find(t=>t.identifier===g.id);
+  ui.addEventListener('touchstart',e=>{if(e.target.closest('a,button')||g||me.out)return;if(e.cancelable)e.preventDefault();const t=e.touches[0];g={id:t.identifier,x:t.clientX,y:t.clientY,dx:0,dy:0,t:when(e),far:false}},{passive:false});
+  ui.addEventListener('touchmove',e=>{const t=mine(e);if(!t)return;if(e.cancelable)e.preventDefault();g.dx=t.clientX-g.x;g.dy=t.clientY-g.y;const d=Math.hypot(g.dx,g.dy);if(d>9)g.far=true;if(!g.far||me.real)return;
+   me.pull='translate('+g.dx.toFixed(1)+'px,'+g.dy.toFixed(1)+'px) '+T1+' scale('+(1-.2*clamp(d/(me.H*.6))).toFixed(4)+')';me.t.st.style.transform=me.pull;me.back.style.opacity=(1-.8*clamp(d/(Math.min(me.W,me.H)*.7))).toFixed(3)},{passive:false});
+  const up=e=>{if(!g||mine(e))return;const k=g,d=Math.hypot(k.dx,k.dy),fast=d/Math.max(1,when(e)-k.t)>.5;g=null;if(me.out)return;if(!k.far){if(e.type!=='touchcancel')ui.classList.contains('idle')?stir():(clearTimeout(me.rest),ui.classList.add('idle'));return}
+   if(e.type!=='touchcancel'&&(d>90||fast&&d>24)){shut();return}const was=me.pull;me.pull='';me.back.style.opacity=1;me.t.st.style.transform=T1;if(was&&!calm)move(me.t.st,[{transform:was},{transform:T1}],{duration:260})};
+  ui.addEventListener('touchend',up);ui.addEventListener('touchcancel',up);ui.addEventListener('click',e=>{if(!e.target.closest('a,button')&&e.detail&&!finger)stir()});
+ }
+ // телефон повернули: боком — відео, яке грає й видно, розгортається на весь екран; знову стоячи — повертається в розділ
+ function spun(){
+  const l=yes();if(l!==side){side=l;if(!F){const t=l&&finger&&list.find(t=>t.runs()&&t.seen&&!t.tall);if(t)full(t,true)}else if(l)F.land=true;else if(F.land&&!F.t.tall){shut(true);return}}
+  if(F&&!F.out)fit();
+ }
+ addEventListener('orientationchange',spun);addEventListener('resize',spun);
+ addEventListener('keydown',e=>{if(F&&e.key==='Escape'){e.preventDefault();e.stopPropagation();shut()}},true);
+ return{list,on:()=>!!F,shut,full,prep,state:()=>F&&{real:F.real,turn:F.turn,land:F.land,idle:F.ui.classList.contains('idle')}};
+})();
+tubes=Tubes.list;
 
 /* ---------- фото й відео на весь екран ----------
    Правила, через які нічого не спрацьовує випадково:
@@ -621,5 +759,5 @@ addEventListener('resize',()=>{Viewer.resize();cancelAnimationFrame(sizeT);sizeT
 addEventListener('keydown',e=>{if(e.key==='Escape'&&pop){e.preventDefault();e.stopPropagation();menu()}},true);
 layout();seenBg='';shade();
 // для вікна навколо: перерахувати обкладинку (змінили назву), чи відкрито щось поверх сторінки, закрити це
-window.chapterPage={fit(){measure();fitCover();look();shadeSoon()},busy:()=>!!pop||Viewer.on()||P.full(),shut(){menu();Viewer.close();P.shut()},decks,viewer:Viewer,glide,spot};
+window.chapterPage={fit(){measure();fitCover();look();shadeSoon()},busy:()=>!!pop||Viewer.on()||P.full()||Tubes.on(),shut(){menu();Viewer.close();P.shut();Tubes.shut()},decks,viewer:Viewer,tubes:Tubes,glide,spot};
 }

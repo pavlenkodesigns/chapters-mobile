@@ -2,7 +2,9 @@
    Обкладинка одного формату 4:5, така сама, як на сторінці розділу (chapter-page.css). На комп’ютері — миша й коліщатко.
    face(o) — обкладинка як картинка (для майстра): o: { title, sub, when }; у відповідь { node, words(o), show(img, зона) }.
    open(o) — вікно вибору: o: { title, sub, when, photos — [{ path, … }], path — яке фото зараз, focus — [x, y, z],
-   blob(фото) — саме фото (Blob), small(фото) — маленьке для стрічки, note — підказка, done(path, { x, y, z }) }. x, y — місце у відсотках, z — у скільки разів наближено */
+   blob(фото) — саме фото (Blob), small(фото) — маленьке для стрічки, note — підказка, done(path, { x, y, z }) }. x, y — місце у відсотках, z — у скільки разів наближено.
+   Своя обкладинка відео (2.27.0) — те саме вікно без слів, рамка у формі самого відео: o.ratio — ширина, поділена на висоту, o.head — заголовок.
+   pick({ ratio, head, note }) — вибрати фото в телефоні й обрізати його; у відповідь готова картинка (Blob) або null, якщо передумали */
 (function () {
 'use strict';
 const X = window.CSCards, { el, clamp, lerp, px } = X.util, MAX = 4, STRIP = 60, r2 = n => Math.round(n * 100) / 100;
@@ -12,7 +14,7 @@ const drop = im => { if (im && im._u) URL.revokeObjectURL(im._u); };
 
 /* обкладинка: фото, тінь під словами й самі слова. Розмір назви добираємо так само, як на сторінці розділу */
 function face(o) {
-  const pic = el('div', 'cvr-pic'), node = el('div', 'cvr', pic, el('i', 'cvr-veil')); let text = null, at = [50, 50, 1], im = null;
+  const A = o.ratio || .8, pic = el('div', 'cvr-pic'), node = el('div', 'cvr', pic, !o.ratio && el('i', 'cvr-veil')); let text = null, at = [50, 50, 1], im = null;
   const me = {
     node, pic,
     words(n) { const t = X.words({ title: n.title || 'Назва розділу', sub: n.sub, when: n.when }); t.classList.add('page'); if (text) text.replaceWith(t); else node.append(t); text = t; me.fit(); },
@@ -20,16 +22,23 @@ function face(o) {
     // що світліше фото, то щільніша тінь під словами
     shade(z = at) { at = z; const t = im && text && X.tone(im, .8, z[0], z[1], z[2], text.offsetHeight / node.clientHeight); if (t) { node.style.setProperty('--vk', t.low); node.style.setProperty('--vt', t.top); } },
     // фото стоїть частками розміру обкладинки: вона може бути будь-якої ширини
-    show(img, z) { im = img; at = z; const r = img.naturalWidth / img.naturalHeight / .8, w = Math.max(1, r) * z[2] * 100, h = Math.max(1, 1 / r) * z[2] * 100, f = v => v.toFixed(3) + '%'; Object.assign(img.style, { width: f(w), height: f(h), left: f((100 - w) * z[0] / 100), top: f((100 - h) * z[1] / 100) }); if (img.parentNode !== pic) pic.replaceChildren(img); me.shade(); }
+    show(img, z) { im = img; at = z; const r = img.naturalWidth / img.naturalHeight / A, w = Math.max(1, r) * z[2] * 100, h = Math.max(1, 1 / r) * z[2] * 100, f = v => v.toFixed(3) + '%'; Object.assign(img.style, { width: f(w), height: f(h), left: f((100 - w) * z[0] / 100), top: f((100 - h) * z[1] / 100) }); if (img.parentNode !== pic) pic.replaceChildren(img); me.shade(); }
   };
-  me.words(o); return me;
+  if (!o.ratio) me.words(o); return me;
+}
+// те, що в рамці: картинка, в якій більша сторона не довша за side. Службових даних фото (місце, модель телефона) у ній немає: вона намальована заново
+function cut(im, A, [x, y, z], side = 1280) {
+  const W = im.naturalWidth, H = im.naturalHeight, w = Math.min(W, H * A) / z, h = w / A, k = Math.min(1, side / Math.max(w, h)), c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k)); const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high';
+  g.drawImage(im, (W - w) * x / 100, (H - h) * y / 100, w, h, 0, 0, c.width, c.height);
+  return new Promise((res, rej) => c.toBlob(b => { c.width = c.height = 0; b ? res(b) : rej(new Error('cut')); }, 'image/jpeg', .9));
 }
 
 let live = null;
 function open(o) {
   if (live) live.shut(false);
   const calm = X.calm(), cover = face(o), dim = el('div', 'cr-d'), inn = el('div', 'cr-in', dim, el('div', 'cr-f', cover.node)), area = el('div', 'cr-s', inn), strip = el('div', 'cr-p');
-  const no = el('button', 'cr-x', svg('M6 6l12 12M18 6 6 18')), ok = el('button', 'cr-ok', 'Готово'), note = el('p', '', o.note || 'Рухай фото пальцем: у рамці те, що буде на обкладинці. Двома пальцями можна наблизити.'), root = el('div', 'cr', area, el('div', 'cr-t', no, el('b', '', 'Обкладинка'), ok), el('div', 'cr-b', note, strip));
+  const no = el('button', 'cr-x', svg('M6 6l12 12M18 6 6 18')), ok = el('button', 'cr-ok', 'Готово'), note = el('p', '', o.note || 'Рухай фото пальцем: у рамці те, що буде на обкладинці. Двома пальцями можна наблизити.'), root = el('div', o.ratio ? 'cr free' : 'cr', area, el('div', 'cr-t', no, el('b', '', o.head || 'Обкладинка'), ok), el('div', 'cr-b', note, strip)); if (o.ratio) root.style.setProperty('--ar', o.ratio.toFixed(4));
   no.type = ok.type = 'button'; no.setAttribute('aria-label', 'Скасувати'); root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-label', 'Вибір обкладинки'); cover.node.append(el('i', 'cr-g')); document.body.append(root);
   const frame = cover.node, saved = document.activeElement; let path = o.path, zone = o.focus.slice(), sharp = null, back = null, w = 0, h = 0, fw = 0, fh = 0, t = { x: 0, y: 0, z: 1 }, g = null, raf = 0, last = [], seen = 0, run_ = 0, gone = false;
   const lim = z => ({ x: Math.max(0, (w * z - fw) / 2), y: Math.max(0, (h * z - fh) / 2) }), band = (v, m) => Math.abs(v) <= m ? v : Math.sign(v) * (m + (Math.abs(v) - m) * .3);
@@ -53,7 +62,7 @@ function open(o) {
   }
   async function shut(yes) {
     if (gone || (yes && ok.disabled)) return; gone = true; live = null; cancelAnimationFrame(raf); eyes.disconnect(); removeEventListener('keydown', key, true);
-    if (yes) { const s = spot(); o.done(path, { x: s[0], y: s[1], z: s[2] }); }
+    if (yes) { const s = spot(); o.done(path, { x: s[0], y: s[1], z: s[2] }, sharp); } else if (o.gone) o.gone();
     if (!calm) await root.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: yes ? 'none' : 'translateY(28px)' }], { duration: 240, easing: 'ease-in', fill: 'forwards' }).finished.catch(() => {});
     root.remove(); drop(sharp); try { if (saved && saved.isConnected) saved.focus({ preventScroll: true }); } catch (_) {}
   }
@@ -79,5 +88,22 @@ function open(o) {
   return live = { shut, spot, node: root };
 }
 
-window.CSCrop = { open, face, picture, on: () => !!live };
+/* Вибрати фото й обрізати під відео. Вікно вибору файлів відкривається лише просто з натискання, тож викликаємо pick одразу, без чекання.
+   ratio — форма відео або обіцянка форми (0 чи довго мовчить — невідома: тоді рамка має форму самого фото) */
+function pick(o) {
+  return new Promise(res => {
+    const f = el('input'); f.type = 'file'; f.accept = 'image/*'; f.hidden = true; f.className = 'cr-file'; document.querySelectorAll('.cr-file').forEach(x => x.remove()); document.body.append(f);
+    f.oncancel = () => { f.remove(); res(null); };
+    f.onchange = async () => {
+      const file = f.files[0]; f.remove(); if (!file) return res(null); let im, A = 0;
+      try { im = await picture(file); A = Number(await Promise.race([o.ratio, new Promise(r => setTimeout(r, 2500))])) || 0; } catch (_) { if (!im) { if (o.bad) o.bad(); return res(null); } }
+      A = clamp(A || im.naturalWidth / im.naturalHeight, .4, 2.6); drop(im);
+      open({ ratio: A, head: o.head || 'Обкладинка відео', note: o.note || 'Рухай фото пальцем: у рамці те, що буде на відео. Двома пальцями можна наблизити.', photos: [{ path: 'own' }], path: 'own', focus: [50, 50, 1], blob: async () => file, gone: () => res(null),
+        done: (_, s, sharp) => cut(sharp, A, [s.x, s.y, s.z]).then(res, () => { if (o.bad) o.bad(); res(null); }) });
+    };
+    f.click();
+  });
+}
+
+window.CSCrop = { open, face, picture, cut, pick, on: () => !!live };
 })();

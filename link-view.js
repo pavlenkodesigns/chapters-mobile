@@ -94,15 +94,17 @@ async function sorry(code, known) {
 const TAGS = new Set(['header', 'nav', 'main', 'footer', 'section', 'article', 'aside', 'div', 'span', 'p', 'b', 'i', 'em', 'small', 'strong', 'br',
   'h1', 'h2', 'h3', 'h4', 'a', 'button', 'figure', 'figcaption', 'label', 'input', 'img', 'video', 'audio', 'svg', 'path']);
 const ATTRS = new Set(['class', 'id', 'style', 'alt', 'loading', 'type', 'hidden', 'popover', 'popovertarget', 'popovertargetaction', 'aria-label',
-  'href', 'target', 'rel', 'aria-hidden', 'data-s', 'data-d', 'data-g', 'data-doc', 'controls', 'playsinline', 'webkit-playsinline', 'preload', 'viewbox', 'd', 'src', 'poster']);
+  'href', 'target', 'rel', 'aria-hidden', 'data-s', 'data-d', 'data-g', 'data-doc', 'data-yt', 'data-t', 'crossorigin', 'controls', 'playsinline', 'webkit-playsinline', 'preload', 'viewbox', 'd', 'src', 'poster']);
 const DATA_IMG = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;  // маленька обкладинка, яку зробив телефон
+const YT_IMG = /^https:\/\/i\.ytimg\.com\/vi\/[A-Za-z0-9_-]{11}\/hqdefault\.jpg$/;  // обкладинка відео YouTube (2.27.0)
 const BAD_CSS = /url\s*\(|expression|@import|javascript:|behavior|\\|<|>/i;
 const OK_ATTR = {
   href: v => /^#[A-Za-z0-9_-]{1,80}$/.test(v) || /^https?:\/\/[^\s"'<>\\]+$/i.test(v),
-  src: v => DATA_IMG.test(v), poster: v => DATA_IMG.test(v),
+  src: v => DATA_IMG.test(v) || YT_IMG.test(v), poster: v => DATA_IMG.test(v),
   style: v => !BAD_CSS.test(v),
   id: v => /^[A-Za-z0-9_-]{1,80}$/.test(v), popovertarget: v => /^[A-Za-z0-9_-]{1,80}$/.test(v),
   'data-g': v => /^\d{1,6}$/.test(v), 'data-doc': v => /^\d{1,6}$/.test(v), 'data-d': v => /^\d{1,6}(\.\d{1,3})?$/.test(v), 'data-s': v => v.length <= 200,
+  'data-yt': v => /^[A-Za-z0-9_-]{11}$/.test(v), 'data-t': v => /^\d{1,5}$/.test(v), crossorigin: v => v === 'anonymous',
   target: v => v === '_blank', type: v => v === 'button' || v === 'checkbox', d: v => /^[0-9MmLlHhVvCcSsQqTtAaZz .,-]{1,2000}$/.test(v)
 };
 function clean(root) {

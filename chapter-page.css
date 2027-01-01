@@ -36,6 +36,12 @@ i.sat{position:absolute;left:0;top:0;width:0;height:var(--sat);visibility:hidden
 .vw.vmove .vl,.vw.vmove .vb{opacity:0;transition:opacity .12s}
 .vw.vreal{background:#000!important;overflow:hidden}.vreal .vf{inset:0}.vw.vw.vreal>.vf>*{object-fit:contain}.vreal.on.vrest{cursor:none}.vreal::backdrop{background:#000}
 
+/* відео YouTube великою обкладинкою (2.27.0): лише картинка й ▶ посередині. --yr — ширина, поділена на висоту */
+.yb{--yr:1.7778}.yb.tall{--yr:.5625}
+.yt{position:relative;display:block;width:min(100%,calc(var(--vmax,85vh)*var(--yr)));aspect-ratio:var(--yr);margin:0 auto;overflow:hidden;border-radius:var(--ir,16px);background:#1b1b1e;cursor:pointer;-webkit-touch-callout:none}
+.yt.yt>img{position:absolute;inset:0;display:block;width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;border-radius:0;object-fit:cover;background:none}
+.yt .vb{width:60px;height:60px;margin:-30px 0 0 -30px}.yt .vb svg{width:26px;height:26px}
+
 /* довгий текст тане, під ним неяскраве «Читати далі». Тане сам текст (маска), а не колір поверх нього: під плашкою видно світло. --pk — висота туману, --m — 1, коли розгорнуто */
 .fold{position:relative}.fold .ftx{overflow:hidden;cursor:pointer}
 .ftx.dim{--f:#000 calc(100% - var(--pk)),rgba(0,0,0,calc(.44 + .56*var(--m))) calc(100% - .66*var(--pk)),rgba(0,0,0,calc(.08 + .92*var(--m))) calc(100% - .42*var(--pk)),rgba(0,0,0,var(--m)) calc(100% - .3*var(--pk));-webkit-mask-image:linear-gradient(var(--f));mask-image:linear-gradient(var(--f))}
@@ -49,7 +55,7 @@ i.sat{position:absolute;left:0;top:0;width:0;height:var(--sat);visibility:hidden
 /* матове скло (2.24.0). Увесь вміст днів лежить на напівпрозорих плашках зі світлим краєм і дрібним зерном (--pl, --ed, --grain), а за ними — м’яке світло
    з найближчого фото: .amb, його малює скрипт. Біля обкладинки й у кінці розділу світла немає (.veil, footer::before): там просто колір сторінки.
    Слова автора — вступ і опис дня — плашки не мають (2.26.0). Один запис — одна плашка: посилання й документи лежать під його словами, на ній самій */
-.note,.zam,.vid,.vid-c,.audio,.post,.rows,.day>.gr,.g-grid,.g-mas,.lk,.pdf,.docs.pl{background:var(--grain),var(--pl);box-shadow:var(--ed);border-radius:var(--cr)}
+.note,.zam,.vid,.vid-c,.audio,.post,.rows,.day>.gr,.g-grid,.g-mas,.lk,.pdf,.docs.pl,.yb{background:var(--grain),var(--pl);box-shadow:var(--ed);border-radius:var(--cr)}
 .amb,.veil{position:fixed;z-index:-2;inset:-60px 0;overflow:hidden;pointer-events:none;background:var(--bg)}
 .amb canvas{position:absolute;inset:0;width:100%;height:100%;opacity:0}.amb::after{content:"";position:absolute;z-index:3;inset:0;background:var(--grain);opacity:.4}
 .veil{position:absolute;z-index:-1;inset:0 0 auto;height:var(--vh,0);background:linear-gradient(var(--bg) calc(100% - 150*var(--u)),transparent)}
@@ -92,7 +98,7 @@ main{max-width:calc(var(--col) + 2*var(--side));margin:0 auto;padding:0 var(--si
 /* опис дня — одне ціле з його заголовком: одразу під ним, трохи дрібніший і спокійніший */
 .dtx{margin:0 0 calc(24*var(--u));font-size:calc(18.5*var(--u));line-height:1.5;letter-spacing:-.005em;color:var(--t);color:color-mix(in srgb,var(--t) 80%,var(--bg));white-space:pre-wrap;text-wrap:pretty;overflow-wrap:break-word}.dh+.dtx{margin-top:calc(-13*var(--u))}
 .note.fold{padding-bottom:calc(4*var(--u))}.dtx.fold{margin-bottom:calc(12*var(--u))}
-:is(main,.intro) a:not(.lk):not(.pdf){color:inherit;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;text-decoration-color:var(--t2)}
+:is(main,.intro) a:not(.lk):not(.pdf):not(.yt):not(.yo){color:inherit;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;text-decoration-color:var(--t2)}
 
 img.z{cursor:pointer;-webkit-user-drag:none;user-select:none;-webkit-user-select:none}
 .gr{display:flex;gap:calc(8*var(--u));align-items:flex-start;margin:0 0 calc(8*var(--u))}
@@ -162,6 +168,32 @@ figure.zam,.vid{margin:0 calc(-1*var(--pp)) var(--gp);padding:var(--in)}
 .lk em{display:grid;place-items:center;background:var(--soft);color:var(--t2)}
 .lk em svg{width:calc(24*var(--u));height:calc(24*var(--u));stroke-width:1.7}
 .lk>svg{width:calc(14*var(--u));height:calc(14*var(--u));color:var(--t2);opacity:.8}
+
+/* відео YouTube великою обкладинкою (2.27.0): обкладинка й програвач — в одній рамці .ys. Сама — на своїй плашці, як і власне відео; під словами запису — на його плашці.
+   .yr — значок «на весь екран» під відео, поки воно грає (на телефоні). На весь екран: .vk — чорне тло, .yu — поля навколо відео зі значками */
+.yb{margin:0 calc(-1*var(--pp)) var(--gp);padding:var(--in)}
+.yw{position:relative;width:min(100%,calc(85vh*var(--yr)));aspect-ratio:var(--yr);margin:0 auto}
+.ys{position:absolute;inset:0;overflow:hidden;border-radius:var(--ir);background:#000}
+.ys .yt{position:absolute;inset:0;width:auto;height:auto;aspect-ratio:auto;border-radius:inherit;outline-offset:-4px}
+.yf{position:absolute;inset:0;width:100%;height:100%;border:0;opacity:0;pointer-events:none;transition:opacity .25s}
+.yw.on .yf{opacity:1;pointer-events:auto}.yw.on .yt{visibility:hidden;transition:visibility 0s .3s}
+.yw.wait .vb::after{content:"";position:absolute;inset:-6px;border-radius:50%;border:2.5px solid rgba(255,255,255,.18);border-top-color:#fff;animation:ch-turn .8s linear infinite}
+.ynote{margin:calc(9*var(--u)) 0 calc(4*var(--u));font-size:calc(14*var(--u));line-height:1.4;text-align:center;color:var(--t2)}
+.yr{display:grid;grid-template-rows:0fr;transition:grid-template-rows .35s cubic-bezier(.3,.7,.2,1)}.yr>div{min-height:0;overflow:hidden;text-align:right}.going>.yr{grid-template-rows:1fr}
+.yg{display:inline-grid;place-items:center;width:calc(48*var(--u));height:calc(36*var(--u));margin-top:calc(3*var(--u));color:var(--t2)}.yg:active{opacity:.5}
+.yg svg,.yx svg{width:calc(18*var(--u));height:calc(18*var(--u));fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+:where(.note,.post,.zam,.vid,.vid-c,.audio,.docs.pl)>.yb{margin:calc(8*var(--u)) 0 0;padding:0;border-radius:0;background:none;box-shadow:none;text-align:left;white-space:normal}
+.note>.yb{margin:calc(13*var(--u)) calc(var(--in) - 17*var(--u)) calc(var(--in) - 17*var(--u))}.note.fold>.yb{margin:calc(4*var(--u)) calc(var(--in) - 17*var(--u)) calc(var(--in) - 4*var(--u))}
+.post>.yb{margin:0 calc(var(--in) - var(--pp)) calc(8*var(--u))}.post>.yb:first-child{margin-top:calc(var(--in) - 16*var(--u))}.post>.yb:last-child{margin-bottom:calc(var(--in) - 16*var(--u))}
+.audio>.yb{margin:calc(12*var(--u)) calc(var(--in) - 14*var(--u)) calc(var(--in) - 16*var(--u))}.vid-c>.yb{margin:calc(16*var(--u)) 0 calc(var(--in) - 18*var(--u))}.docs.pl>.yb{margin:0}
+/* кілька таких блоків одного запису поспіль: нижній відступ — лише в останнього */
+:is(.note,.audio,.vid-c)>:is(.lks,.yb):has(+:is(.lks,.yb)){margin-bottom:0}:is(.note,.audio,.vid-c)>:is(.lks,.yb)+:is(.lks,.yb){margin-top:calc(8*var(--u))}
+.yw.yfull{position:fixed!important;inset:0!important;z-index:90;width:auto!important;height:auto!important;max-width:none!important;max-height:none!important;aspect-ratio:auto!important;margin:0!important;padding:0;border:0;overflow:hidden;background:none!important;color:#fff;touch-action:none;outline:0}
+.yfull .ys{inset:auto;left:50%;top:50%;z-index:2;border-radius:0;will-change:transform}.yfull .yt{display:none}.yfull::backdrop{background:#000}
+.yu{position:absolute;z-index:1;left:50%;top:50%;touch-action:none}
+.yu>*{position:absolute;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;color:#fff;transition:opacity .35s}.yu>:active{opacity:.4}
+.yu .yx{opacity:.6}.yu .yo{opacity:.92}.yu.idle .yx{opacity:.32}.yu.idle .yo{opacity:0;pointer-events:none}
+.yu .yx svg{width:21px;height:21px}.yu .yo svg{width:27px;height:27px;fill:currentColor}
 
 /* документи. PDF — картка з обкладинкою (це перша сторінка): стояча обкладинка — ліворуч від назви, лежача — на всю ширину. Інші файли — рядком, як посилання */
 .docs{display:grid;gap:calc(10*var(--u));margin:0 calc(-1*var(--pp)) var(--gp)}
