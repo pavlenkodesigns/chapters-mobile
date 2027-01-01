@@ -67,7 +67,7 @@ button, input, select, textarea {
   justify-content: space-between;
   gap: 12px;
   padding: calc(env(safe-area-inset-top) + 12px) 20px 12px;
-  background: rgba(11, 11, 13, 0.76);
+  background: rgba(11, 11, 13, 0.52);
   -webkit-backdrop-filter: saturate(180%) blur(24px);
   backdrop-filter: saturate(180%) blur(24px);
   border-bottom: 0.5px solid var(--line);
@@ -1005,29 +1005,6 @@ body.hello .hello-box {
   display: none;
 }
 
-.ctx-clamp {
-  max-height: 132px;
-  overflow: hidden;
-  position: relative;
-  cursor: pointer;
-}
-.ctx-clamp::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 46px;
-  background: linear-gradient(to bottom, rgba(22, 22, 24, 0), var(--s1) 92%);
-  pointer-events: none;
-}
-.ctx-clamp.ctx-expanded {
-  max-height: none;
-}
-.ctx-clamp.ctx-expanded::after {
-  display: none;
-}
-
 .ptr-bar {
   display: flex;
   align-items: center;
@@ -1914,7 +1891,7 @@ button.cnote.cphoto {
 .gx { position: absolute; inset: 0; z-index: 4; overflow: hidden; pointer-events: none; will-change: transform; }
 .gx-low { position: absolute; inset: 0; background: var(--page); }
 /* та сама тінь, що й на обкладинці сторінки (.cveil у chapter-page.css) */
-.gx-veil, .cvr-veil { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(rgba(0, 0, 0, calc(.2 + .14 * var(--vt, .35))), rgba(0, 0, 0, 0) 36%), linear-gradient(rgba(0, 0, 0, 0) calc(70% - var(--tx, 41%)), rgba(0, 0, 0, calc(.24 + .2 * var(--vk, .45))) calc(101% - var(--tx, 41%)), rgba(0, 0, 0, calc(.5 + .14 * var(--vk, .45)))); }
+.gx-veil, .cvr-veil { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(rgba(0, 0, 0, calc(.2 + .14 * var(--vt, .35))), rgba(0, 0, 0, 0) 23%), linear-gradient(rgba(0, 0, 0, 0) calc(81% - var(--tx, 28%)), rgba(0, 0, 0, calc(.24 + .2 * var(--vk, .45))) calc(101% - var(--tx, 28%)), rgba(0, 0, 0, calc(.5 + .14 * var(--vk, .45)))); }
 .gx-pic { position: absolute; overflow: hidden; background: var(--page); }
 .gx-sh { position: absolute; left: 0; top: 0; transform-origin: 0 0; opacity: var(--p, 1); will-change: transform; }
 .gx-ph, .gx-twin { position: absolute; left: 0; top: 0; display: block; width: 100%; height: 100%; max-width: none; }
@@ -2327,24 +2304,6 @@ button.cnote.cphoto {
   to { transform: rotate(360deg); }
 }
 
-.ch-create-btn {
-  background: var(--accent);
-  color: var(--accent-ink);
-  border: 0;
-  border-radius: 999px;
-  padding: 9px 18px;
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: transform 0.12s ease, opacity 0.15s ease;
-}
-.ch-create-btn:active {
-  transform: scale(0.95);
-  opacity: 0.9;
-}
-
 #bottom-nav button {
   position: relative;
   flex: 1;
@@ -2500,7 +2459,7 @@ body.lb-open {
 .lightbox {
   position: fixed;
   inset: 0;
-  z-index: 40;
+  z-index: 47;  /* і над майстром розділу (45): там теж відкривають фото */
   background: rgba(0, 0, 0, 0.95);
   touch-action: none;
   overscroll-behavior: none;
@@ -3121,8 +3080,7 @@ body.sheet-open {
   color: rgba(245, 245, 247, 0.6);
 }
 
-.ch-wiz-presets,
-.ch-wiz-filters {
+.ch-wiz-presets {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -3148,17 +3106,6 @@ body.sheet-open {
 .ch-wiz-pill:active {
   transform: scale(0.95);
 }
-.ch-wiz-link-act {
-  margin-left: auto;
-  padding: 6px 4px;
-  border: none;
-  background: none;
-  color: rgba(245, 245, 247, 0.68);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
 .ch-wiz-dates {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -3217,146 +3164,43 @@ body.sheet-open {
   font-size: 14px;
 }
 
-.ch-wiz-day {
-  margin-bottom: 22px;
-}
-.ch-wiz-day-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 10px;
-}
-.ch-wiz-day-head b {
-  font-size: 15px;
-  font-weight: 600;
-}
-.ch-wiz-day-tog {
-  padding: 5px 11px;
-  border-radius: 999px;
-  border: 0.5px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.04);
-  color: rgba(245, 245, 247, 0.55);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.ch-wiz-day-tog.on {
-  background: rgba(245, 245, 247, 0.14);
-  color: #f5f5f7;
-}
-
-.ch-wiz-mgrid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
-  margin-bottom: 8px;
-}
-.ch-wiz-mtile {
-  position: relative;
-  aspect-ratio: 1 / 1;
-  padding: 0;
-  border: none;
-  border-radius: 10px;
-  overflow: hidden;
-  background: #1c1c1e;
-  cursor: pointer;
-  transition: opacity 0.15s, transform 0.12s;
-}
-.ch-wiz-mtile:active {
-  transform: scale(0.95);
-}
-.ch-wiz-mtile.off {
-  opacity: 0.32;
-}
-.ch-wiz-mtile img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-.ch-wiz-vbadge {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: rgba(245, 245, 247, 0.9);
-  background: linear-gradient(160deg, #252529, #151518);
-}
-.ch-wiz-check {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  font-weight: 700;
-  border: 1.5px solid rgba(255, 255, 255, 0.78);
-  background: rgba(0, 0, 0, 0.45);
-  color: #0b0b0d;
-}
-.ch-wiz-mtile.on .ch-wiz-check,
-.ch-wiz-tcard.on .ch-wiz-check {
-  background: #f5f5f7;
-  border-color: #f5f5f7;
-}
-
-.ch-wiz-tlist {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.ch-wiz-tcard {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  padding: 12px 14px;
-  border-radius: 14px;
-  background: #161618;
-  border: 0.5px solid rgba(255, 255, 255, 0.1);
-  color: #f5f5f7;
-  text-align: left;
-  cursor: pointer;
-}
-.ch-wiz-tcard.off {
-  opacity: 0.36;
-}
-.ch-wiz-tcard .ch-wiz-check {
-  position: static;
-  flex: 0 0 22px;
-}
-.ch-wiz-ttxt {
-  font-size: 13.5px;
-  line-height: 1.4;
-}
+/* хронологія розділу в майстрі (2.26.0): ті самі дні й картки, що в «Хронології»; заголовок дня й кілька слів — поля без рамок */
+.ch-tl .tl-dh { position: relative; min-height: 38px; margin-bottom: 8px; }
+.ch-tl .tl-dh b { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+.ch-tl .tl-dh .more-wrap { position: absolute; right: 2px; top: 1px; }
+.ch-tl textarea:not(.cen textarea) { display: block; width: 100%; min-height: 0; margin: 0; padding: 3px 10px; border: 0; border-radius: 12px; outline: 0; background: none; text-align: center; resize: none; overflow: hidden; transition: background-color 0.2s; }
+.ch-tl textarea:not(.cen textarea):focus { background: rgba(255, 255, 255, 0.055); }
+.ch-tl .ch-d-t { font-size: 20px; font-weight: 650; line-height: 1.3; letter-spacing: -0.02em; }
+.ch-tl .ch-d-x.ch-d-x { margin-bottom: 14px; font-size: 16px; line-height: 1.45; color: rgba(245, 245, 247, 0.72); }
+.ch-tl .ch-d-t::placeholder, .ch-tl .ch-d-x::placeholder { color: rgba(245, 245, 247, 0.34); font-weight: 400; }
+.ch-gone { display: flex; align-items: center; gap: 10px; min-height: 42px; margin-bottom: 12px; padding: 0 6px 0 16px; border-radius: 14px; background: rgba(255, 255, 255, 0.03); color: rgba(245, 245, 247, 0.42); font-size: 14px; }
+.ch-gone span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-gone button { flex: none; min-height: 0; margin: 0; padding: 9px 10px; border: 0; background: none; color: rgba(245, 245, 247, 0.78); font-size: 14px; font-weight: 550; cursor: pointer; }
+.ch-gone button:active { opacity: 0.55; }
+.ch-d.out .tl-dh b { opacity: 0.42; }
+.ch-d.out .tl-dh .more-wrap { display: none; }
+.ch-tl-end { display: block; height: 1px; }
 
 /* обкладинка в майстрі (2.22.0) — така, якою буде на сторінці розділу; торкнулися — вибір фото й зони (crop.js) */
-.ch-wiz-cov { position: relative; display: block; width: 100%; margin: 0 0 12px; padding: 0; border: 0; background: none; color: #fff; text-align: left; cursor: pointer; }
+.ch-wiz-cov { position: relative; display: block; width: min(264px, 100%); margin: 0 auto 12px; padding: 0; border: 0; background: none; color: #fff; text-align: left; cursor: pointer; }
 .ch-wiz-cov:active { opacity: .86; }
 .ch-wiz-cov-do { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; color: rgba(245, 245, 247, .72); font-size: 14px; font-weight: 500; }
 .ch-wiz-cov-do svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
-.cvr { position: relative; width: 100%; aspect-ratio: 390 / 312; overflow: hidden; border-radius: calc(10 * var(--u, 1px)) calc(10 * var(--u, 1px)) calc(38 * var(--u, 1px)) calc(38 * var(--u, 1px)); background: #222; }
+.cvr { position: relative; width: 100%; aspect-ratio: 390 / 488; overflow: hidden; border-radius: calc(10 * var(--u, 1px)) calc(10 * var(--u, 1px)) calc(38 * var(--u, 1px)) calc(38 * var(--u, 1px)); background: #222; }
 .cvr-pic { position: absolute; inset: 0; overflow: hidden; }
 .cvr-pic img { position: absolute; display: block; max-width: none; -webkit-user-drag: none; }
 
 /* вибір зони обкладинки (crop.js): рамка — сама обкладинка, фото під нею рухають пальцем */
 .cr { --u: min(calc(100vw / 390), 1.16px); position: fixed; inset: 0; z-index: 60; overflow: hidden; background: #0b0b0d; color: #f5f5f7; font-size: calc(15 * var(--u)); -webkit-user-select: none; user-select: none; }
 .cr-s { position: absolute; inset: 0; overflow: hidden; touch-action: none; cursor: grab; }
-.cr-in { position: absolute; left: 50%; top: 43%; width: 0; height: 0; }
+/* рамка стоїть посередині між верхніми кнопками й підказкою знизу і завжди вміщається цілою: --fh — її висота */
+.cr-in { position: absolute; left: 50%; top: calc(50% + (env(safe-area-inset-top) - env(safe-area-inset-bottom)) / 2 - 56 * var(--u)); width: 0; height: 0; --fh: min(425 * var(--u), 100vh - 256 * var(--u) - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+@supports (height: 1dvh) { .cr-in { --fh: min(425 * var(--u), 100dvh - 256 * var(--u) - env(safe-area-inset-top) - env(safe-area-inset-bottom)); } }
 .cr-d { position: absolute; left: 0; top: 0; opacity: .34; }
 .cr-d img { position: absolute; display: block; max-width: none; will-change: transform; -webkit-user-drag: none; }
-.cr-f { position: absolute; left: calc(-169.650 * var(--u)); top: calc(-135.720 * var(--u)); width: calc(339.300 * var(--u)); }
+.cr-f { position: absolute; left: calc(var(--fh) * -.39959); top: calc(var(--fh) * -.5); width: calc(var(--fh) * .79918); }
 .cr-f .cvr-pic img { will-change: transform; }
-.cr-f::after { content: ""; position: absolute; inset: 0; border-radius: calc(8.700 * var(--u)) calc(8.700 * var(--u)) calc(33.060 * var(--u)) calc(33.060 * var(--u)); box-shadow: 0 0 0 max(1px, calc(1.200 * var(--u))) rgba(255, 255, 255, .75), 0 calc(14 * var(--u)) calc(50 * var(--u)) rgba(0, 0, 0, .45); pointer-events: none; }
+.cr-f::after { content: ""; position: absolute; inset: 0; border-radius: calc(var(--fh) * .0205) calc(var(--fh) * .0205) calc(var(--fh) * .0779) calc(var(--fh) * .0779); box-shadow: 0 0 0 max(1px, calc(1.200 * var(--u))) rgba(255, 255, 255, .75), 0 calc(14 * var(--u)) calc(50 * var(--u)) rgba(0, 0, 0, .45); pointer-events: none; }
 .cr-f .gc-ttl, .cr-f .cvr-veil { transition: opacity .22s; }
 .hold .gc-ttl { opacity: .34; }
 .hold .cvr-veil { opacity: .5; }
@@ -3537,86 +3381,35 @@ body.sheet-open {
 }
 
 /* ---------- Inline Video Player, Export Progress & Selection Captions ---------- */
-.cv-video {
-  width: 100%;
-  height: auto;
-  max-height: 70dvh;
-  border-radius: 16px;
-  display: block;
-  background: #000;
-  object-fit: contain;
-}
-
-/* Відео з хмари: обкладинка з кнопкою ▶, саме відео вантажиться після дотику */
-.cm.vpost {
-  position: relative;
-  cursor: pointer;
-}
-.cm.vpost img {
-  cursor: pointer;
-}
-/* Відео без обкладинки (ПК її ще не зробив): сіре поле з кнопкою ▶ */
-.cm .vph {
-  width: 100%;
-  height: 180px;
+/* Плеєр — спільний із розділом (parts.css, 2.26.0): лише прозора риска внизу, двічі — на весь екран. Тут — як він стоїть у картці запису.
+   Відео з хмари: поверх плеєра обкладинка з кнопкою ▶, саме відео вантажиться після дотику */
+.cm.vw {
+  --vmax: 70vh;
+  margin: 0 auto 10px;
   border-radius: var(--r-md);
   background: var(--s2);
 }
-.cm-grid .cm .vph {
-  height: auto;
-  aspect-ratio: 1;
+@supports (height: 1dvh) {
+  .cm.vw {
+    --vmax: 70dvh;
+  }
 }
-.cm.vload > .vph {
-  position: absolute;
-  inset: 0;
-  height: 100%;
-  z-index: 1;
+.cm.vw:last-child {
+  margin-bottom: 0;
 }
-/* Поки відео вантажиться, плеєр уже стоїть на сторінці, а обкладинка лежить поверх нього */
-.cm.vload > img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  max-height: none;
-  margin: 0;
-  z-index: 1;
-}
-.vplay {
-  position: absolute;
-  z-index: 2;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  width: 58px;
-  height: 58px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #fff;
-  background: rgba(0, 0, 0, 0.5);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
-  pointer-events: none;
-}
-.vplay svg {
-  margin-left: 3px;
-}
-.vplay.loading b {
-  font-size: 13px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
+/* Відео без обкладинки (ПК її ще не зробив): сіре поле з кнопкою ▶ */
+.vph {
+  background: var(--s2);
 }
 /* відео готується: комп’ютер ще робить легку копію (2.13.2) */
 .vplay.wait .spinner {
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   border: 2.5px solid rgba(255, 255, 255, 0.28);
   border-top-color: #fff;
 }
-.cm > .cnote.vwait {
+/* пояснення лежить на самому кадрі, внизу */
+.cm.vw > .cnote {
   position: absolute;
   z-index: 3;
   left: 10px;
@@ -3628,10 +3421,12 @@ body.sheet-open {
   background: rgba(0, 0, 0, 0.6);
   color: #fff;
   text-align: center;
+  pointer-events: none;
 }
-.cm-grid .vplay {
-  width: 44px;
-  height: 44px;
+.cm.vw.vfull > .cnote {
+  left: 24px;
+  right: 24px;
+  bottom: calc(env(safe-area-inset-bottom) + 24px);
 }
 
 .ch-export-overlay {
@@ -3795,20 +3590,6 @@ body.sheet-open {
   font-size: 15px;
 }
 
-.ch-wiz-tmeta {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-.ch-wiz-caplbl {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  color: rgba(245, 245, 247, 0.46);
-}
 .ch-sync-badge {
   display: inline-block;
   margin-top: 2px;
@@ -3829,56 +3610,6 @@ body.sheet-open {
   line-height: 1.45;
   font-family: inherit;
 }
-.ch-wiz-day-det {
-  margin: 0 0 10px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.035);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  padding: 6px 10px;
-}
-.ch-wiz-day-det > summary {
-  font-size: 12px;
-  font-weight: 500;
-  color: rgba(245, 245, 247, 0.62);
-  cursor: pointer;
-  list-style: none;
-  user-select: none;
-  padding: 2px 0;
-}
-.ch-wiz-day-det > summary::-webkit-details-marker {
-  display: none;
-}
-.ch-wiz-day-det > summary::before {
-  content: '+ ';
-  opacity: 0.7;
-}
-.ch-wiz-day-det[open] > summary::before {
-  content: '− ';
-}
-.ch-wiz-day-inp,
-.ch-wiz-day-ta {
-  width: 100%;
-  box-sizing: border-box;
-  margin-top: 8px;
-  padding: 9px 11px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(0, 0, 0, 0.25);
-  color: #f5f5f7;
-  font: inherit;
-  font-size: 14px;
-  outline: none;
-}
-.ch-wiz-day-inp:focus,
-.ch-wiz-day-ta:focus {
-  border-color: rgba(255, 255, 255, 0.3);
-}
-.ch-wiz-day-ta {
-  resize: vertical;
-  min-height: 58px;
-  line-height: 1.45;
-}
-
 /* ---------- Повна версія глави (збирає програма на ПК) ---------- */
 .ch-full {
   display: grid;
@@ -3935,7 +3666,7 @@ body.sheet-open {
   color: var(--t2);
 }
 
-/* Підпис замітки: дрібний і неяскравий, до трьох рядків, дотик показує весь */
+/* Підпис замітки: дрібний і неяскравий; довгий тане, як і всі тексти (parts.css) */
 .ccap {
   white-space: pre-wrap;
   word-break: break-word;
@@ -3947,19 +3678,12 @@ body.sheet-open {
 .cm + .ccap {
   margin-top: -2px;
 }
-.ccap.ccap-clamp {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
-  overflow: hidden;
-  cursor: pointer;
+/* довгий текст тане й розгортається (parts.css): «Читати далі» тихіше, а під ним немає зайвого місця */
+.cen .fold > .more {
+  font-size: 14px;
 }
-.ccap.ccap-clamp.ccap-expanded {
-  display: block;
-  -webkit-line-clamp: unset;
-  line-clamp: unset;
-  overflow: visible;
+.cen .cbody > .fold:last-child {
+  margin-bottom: -8px;
 }
 
 /* Кілька фото й відео в публікації: гортаються вбік, кожне цілком; під ними крапки */
@@ -4001,20 +3725,28 @@ body.sheet-open {
   align-items: center;
   justify-content: center;
 }
-.ccar-slide > .cm > img,
-.ccar-slide > .cm > video,
-.ccar-slide > .cm > .cv-video,
-.ccar-slide > .cm > .vph {
+.ccar-slide > .cm > img {
   width: 100%;
   height: 100%;
   max-height: none;
-  aspect-ratio: auto !important;
   object-fit: contain;
   border-radius: 0;
   background: transparent;
 }
-.ccar-slide > .cm > .vph {
-  background: var(--s2);
+/* відео: рамка плеєра — рівно кадр, посередині стрічки */
+.ccar-slide {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ccar-slide > .cm.vw {
+  display: block;
+  flex: none;
+  margin: 0;
+  width: min(100%, calc(100% * var(--r, 1.7778) / var(--car, 1)));
+  height: auto;
+  border-radius: 0;
+  background: transparent;
 }
 .ccar-slide .cnote {
   position: absolute;
@@ -4150,7 +3882,9 @@ body.sheet-open {
   background: var(--grain);
   opacity: 0.4;
 }
-#tab-arch {
+#tab-arch,
+.ch-tl,
+#w-line {
   --t2: rgba(255, 255, 255, 0.6);
   --t3: rgba(255, 255, 255, 0.38);
   --s1: var(--grain), var(--plate);

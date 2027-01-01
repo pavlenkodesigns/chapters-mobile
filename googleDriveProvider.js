@@ -521,7 +521,7 @@ function create(opts) {
       blob = new Blob(parts, { type: r.headers.get('content-type') || '' });
     } else blob = await r.blob();
     if (opt.noCache) { const w = blurs.get(path); if (w) sharpen(Object.assign({ blob }, w)); return blob; }
-    await keepBlob(path, blob); return blob;
+    await keepBlob(path, blob).catch(() => {}); return blob;  // (2.26.0) пам’ять телефона повна або закрита (приватне вікно Safari): фото однаково показуємо
   }
   /* (2.23.0) файл у Google Drive, який можна читати частинами: { size, all(хід) → увесь файл, read(від, до) → шматок }. Так великий PDF
      відкривається, не завантажений цілим. Невеликий беремо цілим і пам’ятаємо в телефоні: удруге він відкриється одразу.

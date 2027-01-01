@@ -1,0 +1,23 @@
+/* Rozdily: вигляд спільних частин (parts.js, 2.26.0): відео без плеєра браузера й довгий текст, що тане. Те саме лежить у chapter-page.css і в програмі
+   на комп’ютері: правити тут, а тоді запустити tests/phone/sync_chapter_page.py */
+.vw{position:relative;display:block;width:min(100%,calc(var(--vmax,85vh)*var(--r,1.7778)));aspect-ratio:var(--r,1.7778);margin:0 auto;overflow:hidden;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.vf{position:absolute;inset:0;overflow:hidden}.vw.vw>.vf>*{position:absolute;inset:0;display:block;width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;border-radius:0;object-fit:cover;cursor:inherit}.vw.vw>.vf>video{background:transparent}
+.vb{position:absolute;z-index:3;left:50%;top:50%;width:52px;height:52px;margin:-26px 0 0 -26px;border-radius:50%;background:rgba(11,11,13,.5);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);display:flex;align-items:center;justify-content:center;color:#fff;font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums;pointer-events:none;transition:opacity .2s}
+.vb svg{width:22px;height:22px;display:block;fill:currentColor;margin-left:2px}.vw.on .vb{opacity:0}.vw.wait .vb{opacity:.6}.vw.wait video{opacity:.55;transition:opacity .2s}
+.vl{position:absolute;z-index:4;left:0;right:0;bottom:0;height:34px;touch-action:none;opacity:0;pointer-events:none;transition:opacity .2s}.vw.st .vl{opacity:1;pointer-events:auto}
+.vl::before,.vl i{content:"";position:absolute;left:14px;right:14px;bottom:12px;height:3px;border-radius:2px}.vl::before{background:rgba(255,255,255,.35);box-shadow:0 0 3px rgba(0,0,0,.35)}.vl i{background:#fff;transform-origin:0 50%;transform:scaleX(var(--p,0))}
+/* на весь екран: плеєр стоїть над усім, на його місці лишається порожня рамка .vh, за ним — чорне тло .vk */
+.vh{display:block;flex:none;visibility:hidden}
+.vw.vfull{position:fixed!important;inset:0!important;z-index:90;width:auto!important;height:auto!important;max-width:none!important;max-height:none!important;min-width:0;aspect-ratio:auto!important;margin:0!important;padding:0;border:0;border-radius:0!important;overflow:visible;background:none!important;box-shadow:none;transform:none!important;color:#fff;touch-action:none;outline:0}
+.vk{position:absolute;inset:-90px 0;background:#000;opacity:0}.vfull .vf{inset:auto;will-change:transform}.vfull .vb{width:60px;height:60px;margin:-30px 0 0 -30px}
+.vfull .vl{bottom:calc(10px + var(--sab,env(safe-area-inset-bottom,0px)));height:44px}.vfull .vl::before,.vfull .vl i{left:20px;right:20px;bottom:20px}
+.vw.vmove .vl,.vw.vmove .vb{opacity:0;transition:opacity .12s}
+.vw.vreal{background:#000!important;overflow:hidden}.vreal .vf{inset:0}.vw.vw.vreal>.vf>*{object-fit:contain}.vreal.on.vrest{cursor:none}.vreal::backdrop{background:#000}
+
+/* довгий текст тане, під ним неяскраве «Читати далі». Тане сам текст (маска), а не колір поверх нього: під плашкою видно світло. --pk — висота туману, --m — 1, коли розгорнуто */
+.fold{position:relative}.fold .ftx{overflow:hidden;cursor:pointer}
+.ftx.dim{--f:#000 calc(100% - var(--pk)),rgba(0,0,0,calc(.44 + .56*var(--m))) calc(100% - .66*var(--pk)),rgba(0,0,0,calc(.08 + .92*var(--m))) calc(100% - .42*var(--pk)),rgba(0,0,0,var(--m)) calc(100% - .3*var(--pk));-webkit-mask-image:linear-gradient(var(--f));mask-image:linear-gradient(var(--f))}
+.fold>.more{position:relative;z-index:2;display:flex;align-items:center;gap:calc(5*var(--u,1px));width:auto;height:auto;min-height:0;margin:0 auto;padding:calc(11*var(--u,1px)) calc(16*var(--u,1px));border:0;border-radius:0;background:none;box-shadow:none;color:var(--t2);font-family:inherit;font-size:calc(15*var(--u,1px));font-weight:500;line-height:1.2;letter-spacing:normal;white-space:nowrap;cursor:pointer;transition:opacity .2s}
+.fold>.more:active{opacity:.55}
+.fold>.more svg{flex:none;width:calc(12*var(--u,1px));height:calc(12*var(--u,1px));fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;transition:transform .5s cubic-bezier(.3,.8,.2,1)}
+.fold.open>.more svg{transform:rotate(180deg)}

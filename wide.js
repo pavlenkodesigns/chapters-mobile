@@ -95,8 +95,9 @@ function mount(K) {
     for (const p of small ? [m.thumb, m.view, onlyFull(m)] : [m.view, m.thumb, onlyFull(m)]) if (p && !K.isVidPath(p)) { try { return await cloud.getMedia(p); } catch (e) { if (e && e.code === 'offline' && !K.isPoster(m.poster)) throw e; } }
     return K.isPoster(m.poster) ? K.posterBlob(m.poster) : null;
   }
-  const eyes = 'IntersectionObserver' in window ? new IntersectionObserver(es => es.forEach(x => { if (x.isIntersecting) { eyes.unobserve(x.target); const f = x.target._near; x.target._near = null; if (f) f(); } }), { rootMargin: '1100px 0px' }) : null;
-  const near = (n, fn) => { if (!eyes) { fn(); return n; } n._near = fn; eyes.observe(n); return n; };
+  const watcher = root => 'IntersectionObserver' in window ? new IntersectionObserver((es, o) => es.forEach(x => { if (x.isIntersecting) { o.unobserve(x.target); const f = x.target._near; x.target._near = null; if (f) f(); } }), { root: root || null, rootMargin: '1100px 0px' }) : null;
+  const eyes = watcher(); let env = null;  // env — картку робимо не для архіву, а для хронології розділу в майстрі: { eyes, acts(e) } (2.26.0)
+  const near = (n, fn) => { const o = env ? env.eyes : eyes; if (!o) { fn(); return n; } n._near = fn; o.observe(n); return n; };
   // прибираємо зі сторінки разом із картинками, які вона тримала в пам’яті
   function drop(n) { if (growth) (n.matches('.w-e') ? [n] : $$('.w-e', n)).forEach(c => growth.unobserve(c)); $$('.vp', n).forEach(x => x._off && x._off()); $$('img[src^="blob:"],video[src^="blob:"]', n).concat(n.matches('img[src^="blob:"]') ? [n] : []).forEach(x => { if (x.tagName === 'VIDEO') x.pause(); URL.revokeObjectURL(x.src); }); n.remove(); }
 
@@ -125,7 +126,8 @@ function mount(K) {
     arch = el('div', 'only-wide', modes, here, ruler, feed, one); arch.id = 'w-arch';
 
     shelf = el('div'); shelf.id = 'w-shelf';
-    chapters = el('div', 'only-wide', el('header', 'w-top', el('h1', '', 'Розділи'), btn('w-white', '', () => K.newChapter(), ic('plus'), el('span', '', 'Створити розділ'))), shelf); chapters.id = 'w-chapters';
+    const extra = btn('w-ico', 'Новий розділ', () => addNew(), ic('plus')); extra.id = 'w-plus';  // видно лише тоді, коли панель із кнопкою «+» сховали
+    chapters = el('div', 'only-wide', el('header', 'w-top', el('h1', '', 'Розділи'), extra), shelf); chapters.id = 'w-chapters';
     qbox = el('input'); qbox.type = 'search'; qbox.id = 'w-q'; qbox.placeholder = 'Слово, місяць або рік'; qbox.autocomplete = 'off'; qbox.setAttribute('aria-label', 'Пошук в архіві');
     found = el('div'); found.id = 'w-found';
     search = el('div', 'only-wide', el('label', 'w-find', ic('find'), qbox), found); search.id = 'w-search';
@@ -283,12 +285,13 @@ function mount(K) {
   // слова запису й рядки його посилань з картинками — ті самі, що на телефоні й у розділі (cloudview.js, linksOf; 2.24.0)
   const split = e => { const x = K.linksOf(e, () => reflow(x.el)); return x; };
   const alink = (p, t) => { p.innerHTML = K.chLinkifyHtml(K.escHtml(t)); return p; };
-  // у картці виділяють текст мишею: це не натиск
-  const noTap = ev => !!ev.target.closest('a') || !!String(getSelection());
-  // підпис замітки: дрібний, неяскравий, до трьох рядків; натиск показує весь
-  const cap = t => { const p = t ? alink(el('p', 'w-cap'), t) : null; if (p) p.onclick = ev => { if (noTap(ev) || !(p.classList.contains('open') || p.scrollHeight > p.clientHeight + 2)) return; p.classList.toggle('open'); reflow(p); }; return p; };
-  // повний текст нотатки чи публікації; надто довгий згорне tuck()
-  const para = t => { const p = t ? alink(el('p', 'w-word'), t) : null; if (p) p._raw = true; return p; };
+  // довгий текст тане й розгортається так само, як на телефоні й у розділі (parts.js, 2.26.0). Поки він росте, картки під ним їдуть разом із ним
+  // і не перестрибують в інші колонки (_still)
+  const long_ = (cls, t, o) => { if (!t) return null; const p = alink(el('p', cls), t), home = () => p.closest('.w-stuff'); p._long = window.CSParts.tuck(p, Object.assign({ floor: () => HEAD, stop: () => { const s = home(); if (s) s._still = true; }, grown: () => { const s = home(); if (s && s._W) lay([s]); } }, o)); return p; };
+  // підпис замітки: дрібний, неяскравий
+  const cap = t => long_('w-cap', t, { seen: 150, long: 240, rows: 4, tall: 8, peek: 2.2 });
+  // повний текст нотатки чи публікації
+  const para = t => long_('w-word', t);
   // час і те, чи запис уже надісланий
   const WAY = { queued: 'очікує відправки', sending: 'надсилається', failed: 'не надіслано' };
   const stampText = e => [e.time ? e.time.slice(0, 5) : '', e.pending === 'sent' ? (K.hasPc() ? 'надіслано, чекає на ПК' : '') : WAY[e.pending] ? K.sentText(WAY[e.pending], e.pending, e.id) : ''].filter(Boolean).join(' · ');
@@ -310,7 +313,7 @@ function mount(K) {
     };
     return box;
   }
-  const acts = e => dots('Дії з записом', () => [['Змінити', () => edit(e.id)], ['Видалити', () => remove(e.id), 'w-bad']]);
+  const acts = e => env ? env.acts(e) : dots('Дії з записом', () => [['Змінити', () => edit(e.id)], ['Видалити', () => remove(e.id), 'w-bad']]);
 
   // фото: рамка потрібної форми стоїть одразу, саме фото приходить, коли до нього догортали
   function shot(e, m) {
@@ -343,30 +346,14 @@ function mount(K) {
       catch (x) { delete b.dataset.busy; p.textContent = 'Фото не завантажилось · спробувати ще раз'; }
     };
   }
-  // відео: рамка стоїть одразу, плеєр (той самий, що на телефоні) приходить, коли до неї догортали
+  // відео: рамка стоїть одразу, плеєр (той самий, що на телефоні й у розділі) приходить, коли до неї догортали
   function film(e, m) {
     const b = el('div', 'w-shot w-film'); b.dataset.m = m.id; b._m = m;
-    b._load = () => { b._load = null; if (b.isConnected) b.prepend(K.mediaEl(m, entry(e.id) || e, false, player)); };
+    b._load = () => { b._load = null; if (b.isConnected) b.prepend(K.mediaEl(m, entry(e.id) || e, false)); };
     b.addEventListener('load', ev => { const i = ev.target; if (i.tagName !== 'IMG') return; haze(b, i.src); if (!known(m)) shaped(b, m, i.naturalWidth, i.naturalHeight); }, true);
     // справжня форма відома лише самому відео: якщо обкладинка збрехала, рамка підлаштується, і смуг по боках не буде
     b.addEventListener('loadedmetadata', ev => shaped(b, m, ev.target.videoWidth, ev.target.videoHeight), true);
     return b;
-  }
-  /* коли відео заграло: кнопка в куті й смужка внизу, як у програмі на комп’ютері. На весь екран — звичайний плеєр браузера */
-  function player(v, box) {
-    const go_ = btn('w-play', 'Відтворити', null, ic('play')), fill_ = el('i'), bar_ = el('div', 'w-bar', fill_), full_ = v.requestFullscreen ? btn('w-big', 'На весь екран', null, ic('full')) : null;
-    const show_ = () => {
-      const now = !v.paused && !v.ended; if (now !== box.classList.contains('w-on')) { box.classList.toggle('w-on', now); go_.replaceChildren(ic(now ? 'pause' : 'play')); go_.setAttribute('aria-label', now ? 'Зупинити' : 'Відтворити'); go_.title = ''; }
-      if (v.duration > 0 && isFinite(v.duration)) fill_.style.width = (v.currentTime / v.duration * 100).toFixed(2) + '%';
-    };
-    const turn = ev => { ev.stopPropagation(); if (v.controls) return; if (v.paused || v.ended) { delete v.dataset.held; v.play().catch(() => {}); } else v.pause(); };
-    const seek = ev => { const r = bar_.getBoundingClientRect(); if (v.duration > 0 && isFinite(v.duration)) { v.currentTime = clamp((ev.clientX - r.left) / r.width, 0, 1) * v.duration; show_(); } };
-    go_.onclick = v.onclick = turn; bar_.onclick = ev => ev.stopPropagation();
-    bar_.onpointerdown = ev => { if (ev.button) return; ev.stopPropagation(); bar_.setPointerCapture(ev.pointerId); bar_.onpointermove = seek; seek(ev); };
-    bar_.onpointerup = bar_.onpointercancel = () => { bar_.onpointermove = null; };
-    if (full_) { full_.onclick = v.ondblclick = ev => { ev.stopPropagation(); if (!v.controls) v.requestFullscreen().catch(() => {}); }; v.addEventListener('fullscreenchange', () => { v.controls = document.fullscreenElement === v; show_(); }); }
-    ['play', 'playing', 'pause', 'timeupdate', 'seeked', 'loadedmetadata'].forEach(n => v.addEventListener(n, show_)); v.addEventListener('ended', () => { v.currentTime = 0; show_(); });
-    v.controls = false; v.tabIndex = -1; box.append(...[bar_, full_, go_].filter(Boolean)); show_();
   }
   const lazy = b => near(b, () => wake(b));
   /* форма рамки. Одне фото чи відео — рівно своя, тож смуг по боках не буває. Кільком файлам форму задає перший; решту видно цілком, а якщо форма майже та сама, знімок просто заповнює рамку */
@@ -455,35 +442,32 @@ function mount(K) {
       if (c === next && c) { next = c.nextElementSibling; continue; }
       if (!c || !keep.has(g.k)) { c = g.make(); c._k = g.k; if (growth) growth.observe(c); } moved = true; stuff.insertBefore(c, next);
     }
-    $$('.w-time[data-p]', stuff).forEach(restamp);
+    $$('.w-time[data-p]', stuff).forEach(restamp); if (moved) stuff._still = false;
     return moved;
   }
 
   /* ---------- місце карток. Як у програмі на комп’ютері: кілька колонок, кожна наступна картка стає туди, де вище вільно.
      Записів у дні менше, ніж колонок, — вони стоять посередині: стрічка тримається осі екрана, а не тулиться ліворуч ---------- */
-  const GAP = 20, WANT = 320, TALL = 236;  // WANT — ширина картки, до якої прагнемо: у програмі вона 305–336 (найбільшу дають #w-feed і #w-one у wide.css)
-  function lay(list) {  // спершу всі ширини, потім усі висоти: сторінка перераховується один раз, а не на кожну картку
+  const GAP = 20, WANT = 320;  // WANT — ширина картки, до якої прагнемо: у програмі вона 305–336 (найбільшу дають #w-feed і #w-one у wide.css)
+  let laying = false;
+  function lay(list) { if (laying) return; laying = true; try { spread(list); } finally { laying = false; } }  // довгі тексти згортаються всередині самої розкладки: вдруге її не починаємо
+  function spread(list) {  // спершу всі ширини, потім усі висоти: сторінка перераховується один раз, а не на кожну картку
     const work = [];
     for (const s of list) if (s) { s._W = s.clientWidth; const kids = s._W ? [...s.children].filter(c => c.matches('.w-e')) : []; if (kids.length) work.push({ s, kids }); else if (s._W) s.style.height = ''; }
-    for (const x of work) { x.n = Math.max(1, Math.round((x.s._W + GAP) / (WANT + GAP))); x.w = Math.floor((x.s._W - GAP * (x.n - 1)) / x.n); x.kids.forEach(c => { c.style.width = x.w + 'px'; }); }
-    tuck(work.flatMap(x => x.kids));
+    for (const x of work) { x.n = Math.max(1, Math.round((x.s._W + GAP) / (WANT + GAP))); x.w = Math.floor((x.s._W - GAP * (x.n - 1)) / x.n); if (x.s._n !== x.n) { x.s._n = x.n; x.s._still = false; } x.kids.forEach(c => { c.style.width = x.w + 'px'; }); }
+    window.CSParts.measure(work.flatMap(x => x.kids).flatMap(c => $$('.w-word,.w-cap', c)).map(p => p._long).filter(Boolean));
     work.forEach(x => { x.h = x.kids.map(c => c.offsetHeight); });
     for (const x of work) {
       const col = Array(x.n).fill(0), aside = Math.max(0, x.n - x.kids.length) / 2;
-      x.kids.forEach((c, i) => { let k = 0; col.forEach((y, j) => { if (y < col[k] - .5) k = j; }); c.style.left = Math.round((k + aside) * (x.s._W + GAP) / x.n) + 'px'; c.style.top = col[k] + 'px'; c._h = x.h[i]; col[k] += x.h[i] + GAP; });
+      x.kids.forEach((c, i) => { let k = c._col; if (!x.s._still || !(k >= 0 && k < x.n)) { k = 0; col.forEach((y, j) => { if (y < col[k] - .5) k = j; }); } c._col = k; c.style.left = Math.round((k + aside) * (x.s._W + GAP) / x.n) + 'px'; c.style.top = col[k] + 'px'; c._h = x.h[i]; col[k] += x.h[i] + GAP; });
       x.s.style.height = Math.max(...col) - GAP + 'px';
     }
   }
-  // довгий текст згортається до кількох рядків, далі — натиском
-  function tuck(cards) {
-    const l = cards.flatMap(c => $$('.w-word', c)).filter(p => p._raw).map(p => [p, p.offsetHeight]);
-    for (const [p, h] of l) {
-      p._raw = false; if (h < TALL) continue; p.classList.add('w-clip');
-      const b = btn('w-rest', '', () => { b.textContent = p.classList.toggle('open') ? 'Згорнути' : 'Читати повністю'; reflow(p); }, 'Читати повністю'); p.after(b); p.onclick = ev => { if (!noTap(ev) && !p.classList.contains('open')) b.click(); };
-    }
+  // картка сама стала вищою чи нижчою (розгорнули посилання): сусідні стають на нові місця, а її початок лишається на екрані
+  function reflow(n) {
+    const s = n.closest('.w-stuff'), c = n.closest('.w-e'), box = n.closest('#w-line'); if (!s) return; steady(() => lay([s]));
+    const y = c.getBoundingClientRect().top - (box ? box.getBoundingClientRect().top : 0); if (y < 0) (box || window).scrollBy({ top: y - (box ? 20 : HEAD), behavior: 'instant' });
   }
-  // картка сама стала вищою чи нижчою (розгорнули текст): сусідні стають на нові місця, а її початок лишається на екрані
-  function reflow(n) { const s = n.closest('.w-stuff'), c = n.closest('.w-e'); if (!s) return; steady(() => lay([s])); const y = c.getBoundingClientRect().top; if (y < 0) scrollBy({ top: y - HEAD, behavior: 'instant' }); }
   // дні, які малювали, поки їх не було видно, і всі дні, коли змінилася ширина вікна
   function relay() { const l = $$('.w-b:not([hidden]) .w-stuff', feed).concat($('.w-stuff', one)).filter(s => s.clientWidth && s.clientWidth !== s._W); if (l.length) lay(l); }
   // запобіжник: висота картки змінилася з іншої причини (прийшов рядок стану, фото виявилося іншої форми)
@@ -576,7 +560,8 @@ function mount(K) {
     steady(() => { const n = block(d), k = b < 0 ? a + 1 : b; feed.insertBefore(n, rows.get(win[k]) || null); win.splice(k, 0, d); heads(); settle([n]); });
     return true;
   }
-  function redo(list) { steady(() => { const b = list.map(d => rows.get(d)).filter(Boolean); b.forEach(paintDay); heads(); settle(b); }); }
+  const watched = fn => { if (!window.CSParts.full()) return false; window.CSParts.idle().then(fn); return true; };  // поки відео на весь екран, записи під ним не перемальовуємо
+  function redo(list) { if (watched(() => redo(list))) return; steady(() => { const b = list.map(d => rows.get(d)).filter(Boolean); b.forEach(paintDay); heads(); settle(b); }); }
 
   function render(list) {
     gen++; busy = { up: false, down: false }; feed.getAnimations().forEach(a => a.cancel());
@@ -662,6 +647,7 @@ function mount(K) {
     const ids = new Set(list.map(x => x.date)), g = gen, y0 = scrollY;
     await pool([...need].filter(d => ids.has(d) || d === cur || doc.has(d)), 4, d => readDay(d, { force }).then(() => shapes(d)));
     if (window.CSOpen) await window.CSOpen.done;  // анімація відкриття ще летить до верхнього запису: хай спершу стане на місце
+    await window.CSParts.idle();
     if (!on) return; ver = newV; const top = !win.length || !D.length || win[0] === D[0].date; setDates(list); listed = true;
     if (!list.length) { emptyCheck(); cal(); if (mode === 'day') paintOne(); return; }
     if (g !== gen) { cal(); return; }  // стрічку тим часом намалювали заново: вона вже свіжа
@@ -704,7 +690,7 @@ function mount(K) {
   }
   const sides = () => [(D.find(x => x.date < cur && alive(x)) || {}).date, ([...D].reverse().find(x => x.date > cur && alive(x)) || (cur < today() ? { date: today() } : {})).date];
   function paintOne(wait_) {
-    if (mode !== 'day') return;
+    if (mode !== 'day' || watched(() => paintOne(wait_))) return;
     const t = at(cur), n = count(cur), [a, b] = sides(), go_ = (d, i, label) => { const x = btn('w-ico', label, () => show('day', d), ic(i)); if (d) x.title = long(d); else x.disabled = true; return x; };
     const head = $('header', one), f = head.contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : '';
     head.replaceChildren(el('b', '', String(t.getDate())), el('p', '', `${MON[t.getMonth()]} ${t.getFullYear()}`, el('small', '', WEEK[t.getDay()] + (cur === today() ? ', сьогодні' : '') + (n ? ' · ' + notesOf(n) : ''))), go_(a, 'prev', 'Попередній день'), go_(b, 'next', 'Наступний день'));
@@ -729,7 +715,7 @@ function mount(K) {
   function leave(name) { if (name === view) return; kept[view] = scrollY; K.hush(); shut(); }
   function nav(name) {
     const was = view; view = name; build();
-    $$('nav [data-go]', side).forEach(b => { const x = b.dataset.go === name; b.classList.toggle('on', x); if (x) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+    $$('nav [data-go]', side).forEach(b => { const x = b.dataset.go === name; b.classList.toggle('on', x); if (x) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }); $('#w-add span', side).textContent = name === 'chapters' ? 'Новий розділ' : 'Новий запис';
     relay(); seat(); trail(); if (name === 'search') { hunt(); qbox.focus({ preventScroll: true }); }
     if (name === was) return; hold = Date.now() + 120; scrollTo({ top: name === 'arch' ? kept.arch || 0 : 0, behavior: 'instant' }); if (name === 'arch') { wasY = scrollY; edges(); }
   }
@@ -753,16 +739,17 @@ function mount(K) {
 
   /* змінити текст запису */
   let editing = null;
-  function edit(id) {
-    const e = entry(id); if (!e) return; const ret = back(), old = words(e), t = el('textarea'), only = !(e.media || []).length;
+  // own — запис відкрито в майстрі розділу: { e, after() — текст змінили, out() — від запису без фото не лишилося нічого }
+  function edit(id, own) {
+    const e = own ? own.e : entry(id); if (!e) return; const ret = back(), old = words(e), t = el('textarea'), only = !(e.media || []).length;
     t.value = K.textOf(e); t.placeholder = only ? 'Текст запису' : 'Підпис'; t.setAttribute('aria-label', 'Текст запису'); grow(t);
     const ok = btn('w-white', '', () => done(), 'Зберегти'), box = el('div', 'w-back only-wide', el('div', 'w-win', el('header', '', el('b', '', 'Змінити запис')), t, el('footer', '', btn('w-chip', '', () => editing(), 'Скасувати'), ok))); box.id = 'w-edit';
     const close = () => { editing = null; box.remove(); lock(); ret(); };
     async function done() {
-      const v = t.value.trim(); if (v === old) return close(); if (!v && only) { close(); remove(id); return; }
-      ok.disabled = true; const now = entry(id) || e;
+      const v = t.value.trim(); if (v === old) return close(); if (!v && only) { close(); if (own) own.out(); else remove(id); return; }
+      ok.disabled = true; const now = (!own && entry(id)) || e;
       try { await cloud.editEntry(now, { text: t.value }); } catch (x) { ok.disabled = false; app.toast('Не вдалося зберегти. Спробуй ще раз.'); return; }
-      close(); touched(now.date || (byId.get(id) || {}).d); app.toast('Зміни збережено');
+      close(); if (own) own.after(); touched(now.date || (byId.get(id) || {}).d); app.toast('Зміни збережено');
     }
     editing = async () => { if (t.value.trim() !== old && !(await ask('Закрити без змін?', 'Закрити'))) return; if (editing) close(); }; editing.dirty = () => t.value.trim() !== old;
     box.onmousedown = ev => { if (ev.target === box) editing(); };
@@ -839,7 +826,7 @@ function mount(K) {
     if (!near) { boxed = true; seat(); return false; }
     widen(true); scrollTo({ top: 0, behavior: calm.matches ? 'instant' : 'smooth' }); txt.focus({ preventScroll: true }); return true;
   }
-  function addNew() { app.openComposer('note'); }
+  function addNew() { if (view === 'chapters') K.newChapter(); else app.openComposer('note'); }  // кнопка «+»: у «Розділах» — новий розділ (2.26.0)
   function composed() { if (seated()) { theDay(); txt.blur(); widen(false); } }  // форму щойно очистили після збереження
   function refit() { if (seated()) widen(false); }  // запис голосу згорнувся: порожнє поле знову стає одним рядком (2.24.0)
   const hint = () => { const d = $('#day').value; return on && d && d !== today() ? `Що було ${long(d)}?` : ''; };
@@ -898,7 +885,8 @@ function mount(K) {
 
   /* ---------- фото на весь екран ---------- */
   let viewer = null, vList = [], vAt = 0, vBack = null, vRun = 0;
-  const vItems = () => (mode === 'day' ? [cur] : win).flatMap(d => seen(d).flatMap(e => visual(e).filter(isSeen).map(m => ({ k: e.id + ':' + m.id, m, e, d }))));
+  const shotsOf = (d, list) => list.flatMap(e => visual(e).filter(isSeen).map(m => ({ k: e.id + ':' + m.id, m, e, d })));
+  const vItems = () => wiz ? wiz.shots() : (mode === 'day' ? [cur] : win).flatMap(d => shotsOf(d, seen(d)));
   function open(id, mid) { const l = vItems(), i = l.findIndex(x => x.k === id + ':' + mid); if (i < 0) return; look(l, i); }
   // обкладинка відео, самого якого тут немає
   const light = (src, text) => look([{ k: '', src, text }], 0);
@@ -919,7 +907,7 @@ function mount(K) {
     const free = () => { clearTimeout(slow); box.classList.remove('w-busy'); mine.forEach(u => URL.revokeObjectURL(u)); box._old = []; };
     if (x.m && x.m.kind === 'video') { box.replaceChildren(K.mediaEl(x.m, x.e, false)); free(); }
     else {
-      const img = el('img'); img.alt = ''; const near_ = x.m && $(`#w-arch [data-e="${CSS.escape(x.e.id)}"] [data-m="${CSS.escape(x.m.id)}"] img`);
+      const img = el('img'); img.alt = ''; const near_ = x.m && $(`${wiz ? '#w-line' : '#w-arch'} [data-e="${CSS.escape(x.e.id)}"] [data-m="${CSS.escape(x.m.id)}"] img`);
       const put = b => { const u = URL.createObjectURL(b); box._u.push(u); return u; };
       if (x.src) img.src = x.src; else if (near_ && near_.naturalWidth) img.src = near_.src; else { const b = await later(() => run === vRun ? picture(x.m) : null).catch(() => null); if (run !== vRun || !viewer) return clearTimeout(slow); if (b) img.src = put(b); }
       // попереднє фото лишається, доки нове не готове: між ними немає порожнього екрана
@@ -933,13 +921,13 @@ function mount(K) {
       }, 350);
     }
     [1, -1].forEach(k => { const n = vList[vAt + k]; if (n && n.m && n.m.kind === 'image') picture(n.m).catch(() => {}); });
-    if (mode === 'feed' && x.d && vAt > vList.length - 4) more(1).then(() => { if (!viewer || run !== vRun) return; const l = vItems(), i = l.findIndex(y => y.k === x.k); if (i >= 0) { vList = l; vAt = i; $('.r', viewer).hidden = vAt >= vList.length - 1; } });
+    if (!wiz && mode === 'feed' && x.d && vAt > vList.length - 4) more(1).then(() => { if (!viewer || run !== vRun) return; const l = vItems(), i = l.findIndex(y => y.k === x.k); if (i >= 0) { vList = l; vAt = i; $('.r', viewer).hidden = vAt >= vList.length - 1; } });
   }
   const step = n => { if (vList[vAt + n]) { vAt += n; paintView(); } };
   function leaveView() {
     const x = vList[vAt]; vRun++; const p_ = $('.w-pic', viewer); (p_._u || []).concat(p_._old || []).forEach(u => URL.revokeObjectURL(u)); $$('video', viewer).forEach(v => v.pause()); viewer.remove(); viewer = null; lock();
-    const b = x && x.d && $(`${mode === 'day' ? '#w-one' : '#w-feed'} [data-e="${CSS.escape(x.e.id)}"] [data-m="${CSS.escape(x.m.id)}"]`), r = b && b.getBoundingClientRect();
-    if (r) { const t = b.closest('.w-tr'); if (t) t.scrollTo({ left: [...t.children].indexOf(b) * (t.clientWidth + 2), behavior: 'instant' }); if (r.bottom < 60 || r.top > innerHeight - 60) { hold = Date.now() + 200; b.scrollIntoView({ block: 'center', behavior: 'instant' }); mark(x.d); setTimeout(edges, 240); } }
+    const b = x && x.d && $(`${wiz ? '#w-line' : mode === 'day' ? '#w-one' : '#w-feed'} [data-e="${CSS.escape(x.e.id)}"] [data-m="${CSS.escape(x.m.id)}"]`), r = b && b.getBoundingClientRect();
+    if (r) { const t = b.closest('.w-tr'); if (t) t.scrollTo({ left: [...t.children].indexOf(b) * (t.clientWidth + 2), behavior: 'instant' }); if (r.bottom < 60 || r.top > innerHeight - 60) { hold = Date.now() + 200; b.scrollIntoView({ block: 'center', behavior: 'instant' }); if (!wiz) { mark(x.d); setTimeout(edges, 240); } } }
     if (vBack) vBack();
   }
 
@@ -1080,15 +1068,17 @@ function mount(K) {
     pg.draw(ch); $('.w-white', box).focus({ preventScroll: true }); return film.grown;
   }
 
-  /* ---------- новий розділ: ліворуч налаштування, праворуч сам розділ, зміни видно одразу ---------- */
+  /* ---------- новий розділ: ліворуч налаштування, праворуч хронологія розділу або його готовий вигляд ----------
+     Хронологія розділу (2.26.0) — усе за обрані дні тими самими картками, що в архіві, від першого дня до останнього. Тут дають дню заголовок
+     і кілька слів, правлять тексти, а зайвий запис чи день прибирають цілком: підпис від свого фото чи відео не відділяється. На місці
+     прибраного лишається тонка картка, з якої його можна повернути */
   let wiz = null;
   const periods = () => { const t = today(), y = +t.slice(0, 4), m = +t.slice(5, 7); return [['7 днів', add(t, -6), t], ['30 днів', add(t, -29), t], ['Цей місяць', t.slice(0, 8) + '01', t], ['Минулий місяць', iso(new Date(y, m - 2, 1, 12)), iso(new Date(y, m - 1, 0, 12))], ['Цей рік', y + '-01-01', t]]; };
-  const WEEK_S = ['нд', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
   function wizard(existing) {
     if (wiz) wiz.close(true); if (reader) reader.close(); K.hush(); shut();
-    const dr = K.draftOf(existing), S = dr.state, ret = back(), thumbs = new Map(), days_l = new Map(); if (!existing) { S.start = add(today(), -29); S.end = today(); }
+    const dr = K.draftOf(existing), S = dr.state, ret = back(), thumbs = new Map(); if (!existing) { S.start = add(today(), -29); S.end = today(); }
     let every = false, timer = 0, timerTo, busy_ = 0, saving = false, dead = false, loaded = false;
-    const pg = page({ edit: true, min: 1280, focus(x, y, z) { S.coverFocus = { x, y, z }; nearer(); }, day(d) { const a = $(`.w-wd[data-d="${d}"]`, items_); if (!a) return; a.scrollIntoView({ block: 'center', behavior: 'instant' }); $('input', a).focus({ preventScroll: true }); } });
+    const pg = page({ edit: true, min: 1280, focus(x, y, z) { S.coverFocus = { x, y, z }; nearer(); }, day(d) { turn('line'); reach(d, true); } });
     const id = (n, i) => { n.id = i; return n; }, field = (n, label, ph) => { n.setAttribute('aria-label', label); if (ph) n.placeholder = ph; n.autocomplete = 'off'; return n; };
     const date = (label, v) => { const i = el('input'); i.type = 'date'; i.max = today(); i.value = v; return el('label', 'w-fl', el('small', '', label), i); };
     const from = date('З дати', S.start), till = date('По дату', S.end), pills = id(el('div', 'w-pills'), 'w-pills');
@@ -1097,26 +1087,37 @@ function mount(K) {
     const moreC = btn('', '', () => { every = !every; coversOf(); }), covers_ = id(el('div'), 'w-covers'), zoom_ = el('input'), zoomBox = el('label', 'w-zoom', el('span', '', 'Наближення'), zoom_), covBox = el('section', '', el('h2', '', 'Обкладинка', moreC), covers_, zoomBox);
     zoom_.type = 'range'; zoom_.min = 100; zoom_.max = 400; zoom_.step = 1;
     const nearer = () => { const z = S.coverFocus.z || 1; zoom_.value = Math.round(z * 100); zoom_.style.setProperty('--p', ((z - 1) / 3 * 100).toFixed(1) + '%'); };
-    zoom_.oninput = () => { const z = zoom_.value / 100; S.coverFocus = Object.assign({}, S.coverFocus, { z }); pg.near(z); nearer(); }; zoom_.onpointerdown = () => pg.goTo('top');
-    const themes = id(el('div'), 'w-themes'), num = el('small'), items_ = id(el('div'), 'w-items'), pcNote = el('p', 'w-tip'); pcNote.hidden = true;
+    zoom_.oninput = () => { const z = zoom_.value / 100; S.coverFocus = Object.assign({}, S.coverFocus, { z }); pg.near(z); nearer(); }; zoom_.onpointerdown = () => turn('look', 'top');
+    const themes = id(el('div'), 'w-themes'), pcNote = el('p', 'w-tip'); pcNote.hidden = true;
     const panel_ = el('div', 'w-panel',
-      el('section', '', el('h2', '', 'Період'), pills, el('div', 'w-two', from, till)),
+      el('section', '', el('h2', '', 'Період'), pills, el('div', 'w-two', from, till), pcNote),
       el('section', '', el('h2', '', 'Назва'), el('label', 'w-fl', title), el('label', 'w-fl', sub), el('label', 'w-fl', intro)), covBox,
-      el('section', '', el('h2', '', 'Тема'), themes),
-      el('section', '', el('h2', '', 'Дні та записи', num), el('p', 'w-dim', 'Дай дню заголовок, а зайве прибери: натисни на фото чи текст.'), pcNote, items_));
+      el('section', '', el('h2', '', 'Тема'), themes));
     const ok = btn('w-white', '', () => save_(), existing ? 'Зберегти зміни' : 'Створити розділ');
-    const box = el('div', 'only-wide', el('header', '', el('b', '', existing ? 'Змінити розділ' : 'Новий розділ'), pg.seg, el('div', 'w-acts', btn('w-chip', '', () => wiz.esc(), 'Закрити'), ok)), panel_, pg.box);
+    // що праворуч: «Хронологія» — з чого складається розділ, «Вигляд» — яким він буде
+    let tab = 'line', stale = true;
+    const num = el('b'), end = el('i'), line = id(el('div', '', el('header', 'w-lh', num, el('p', '', 'Дай дню заголовок, а зайве прибери через «⋯».')), end), 'w-line'); line.tabIndex = -1;
+    const tabs = el('div', 'w-seg', [['line', 'Хронологія'], ['look', 'Вигляд']].map(([k, t]) => { const b = btn('', '', () => { if (tab !== k) turn(k); }, t); b.dataset.tab = k; return b; })); tabs.setAttribute('role', 'group'); tabs.setAttribute('aria-label', 'Що показати');
+    const box = el('div', 'only-wide', el('header', '', el('b', '', existing ? 'Змінити розділ' : 'Новий розділ'), el('div', 'w-mid', tabs, pg.seg), el('div', 'w-acts', btn('w-chip', '', () => wiz.esc(), 'Закрити'), ok)), panel_, line, pg.box);
     box.id = 'w-wiz'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', existing ? 'Змінити розділ' : 'Новий розділ');
+    function turn(t, to) {
+      const was = tab; tab = t; [...tabs.children].forEach(b => { const x = b.dataset.tab === t; b.classList.toggle('on', x); b.setAttribute('aria-pressed', String(x)); });
+      [[line, 'line'], [pg.box, 'look']].forEach(([n, k]) => { n.classList.toggle('w-hid', k !== t); n.inert = k !== t; }); pg.seg.hidden = t !== 'look'; shut();
+      if (t === 'look') { if (was !== t) { K.hush(); to = to || spotDay(); } if (stale) soon(to, 0); else if (to) pg.goTo(to); }
+      if (was !== t && !calm.matches) (t === 'line' ? line : pg.box).animate([{ opacity: 0 }, { opacity: 1 }], 220);
+    }
 
-    const print = () => JSON.stringify([S.title.trim(), S.subtitle.trim(), S.style, S.start, S.end, Object.entries(S.dayTitles).filter(x => x[1].trim()), Object.entries(S.dayTexts).filter(x => x[1].trim()), S.style.cover === 'minimal' ? 0 : [S.coverPath, S.coverFocus], [...S.excludedMedia].sort(), [...S.excludedText].sort()]);
+    let fixed = 0;  // скільки разів правили самі записи: у готовий розділ ці зміни підуть лише після «Зберегти зміни»
+    const print = () => JSON.stringify([S.title.trim(), S.subtitle.trim(), S.style, S.start, S.end, Object.entries(S.dayTitles).filter(x => x[1].trim()), Object.entries(S.dayTexts).filter(x => x[1].trim()), S.style.cover === 'minimal' ? 0 : [S.coverPath, S.coverFocus], ...[S.excludedEntries, S.excludedMedia, S.excludedText].map(x => [...x].sort()), existing ? fixed : 0]);
     let clean = '';
     wiz = {
-      close() { dead = true; unmake(); clearTimeout(timer); pg.end(); eyes_.disconnect(); thumbs.forEach(p => p.then(u => u && URL.revokeObjectURL(u))); box.remove(); wiz = null; lock(); ret(); },
+      close() { dead = true; unmake(); clearTimeout(timer); K.hush(); wipe(); near_.disconnect(); next_.disconnect(); if (wide_) wide_.disconnect(); pg.end(); thumbs.forEach(p => p.then(u => u && URL.revokeObjectURL(u))); box.remove(); wiz = null; lock(); ret(); },
       dirty: () => loaded && !saving && print() !== clean,
-      async esc() { if (saving || pg.inner(true)) return; if (loaded && print() !== clean && !(await ask('Закрити без збереження? Зміни в розділі пропадуть.', 'Закрити', 'Лишитися'))) return; if (wiz && !dead) wiz.close(); }
+      async esc() { if (saving || pg.inner(true)) return; if (loaded && print() !== clean && !(await ask('Закрити без збереження? Зміни в розділі пропадуть.', 'Закрити', 'Лишитися'))) return; if (wiz && !dead) wiz.close(); },
+      shots: () => dr.filtered().days.flatMap(d => shotsOf(d.date, d.entries))
     };
-    // зліва тицьнули кілька разів поспіль — сторінку складаємо один раз
-    function soon(to) { if (to) timerTo = to; clearTimeout(timer); timer = setTimeout(() => { const t = timerTo; timerTo = null; pg.draw(look_(), t); }, 130); }
+    // змінили кілька речей поспіль — сторінку складаємо один раз, і лише тоді, коли її видно
+    function soon(to, ms) { stale = true; if (to) timerTo = to; clearTimeout(timer); if (tab === 'look') timer = setTimeout(async () => { const t = timerTo; timerTo = null; stale = false; await pg.draw(look_(), t); pg.near(S.coverFocus.z || 1); }, ms == null ? 130 : ms); }
     const look_ = () => Object.assign(dr.preview(), { title: S.title.trim() });
     const spoken = () => pg.names({ title: S.title, subtitle: S.subtitle, intro: S.style.intro, dayTitles: S.dayTitles, dayTexts: S.dayTexts });
     const thumb = (m, key) => { if (!thumbs.has(key)) thumbs.set(key, later(() => dead ? null : picture(m, true)).then(b => b ? URL.createObjectURL(b) : '').catch(() => '')); return thumbs.get(key); };
@@ -1125,48 +1126,80 @@ function mount(K) {
     function chrome() {
       pills.replaceChildren(...periods().map(([t, a, b]) => btn(a === S.start && b === S.end ? 'on' : '', '', () => range(a, b), t)));
       $('input', from).value = S.start; $('input', till).value = S.end;
-      themes.replaceChildren(...Object.entries(K.CH_THEMES).map(([k, x]) => btn(k + (S.style.theme === k ? ' on' : ''), '', () => { S.style.theme = k; pg.theme(k); chrome(); }, el('b', '', x.label))));
+      themes.replaceChildren(...Object.entries(K.CH_THEMES).map(([k, x]) => btn(k + (S.style.theme === k ? ' on' : ''), '', () => { S.style.theme = k; pg.theme(k); chrome(); turn('look'); }, el('b', '', x.label))));
     }
     function coversOf() {
       dr.keepCover(); const p = dr.photos(), pic = S.style.cover !== 'minimal'; covBox.hidden = !p.length; if (covBox.hidden) return; zoomBox.hidden = !pic; nearer();
       moreC.hidden = p.length <= 10; moreC.textContent = every ? 'Згорнути' : `Усі ${p.length}`;
-      covers_.replaceChildren(...p.slice(0, every ? 400 : 10).map((x, i) => { const b = btn('w-th' + (pic && x.path === S.coverPath ? ' on' : ''), 'Фото ' + (i + 1), () => { if (pic && x.path === S.coverPath) return; dr.setCover(x.path); coversOf(); soon('top'); }); b.removeAttribute('title'); dressTile(b, x.m); return b; }));
+      covers_.replaceChildren(...p.slice(0, every ? 400 : 10).map((x, i) => { const b = btn('w-th' + (pic && x.path === S.coverPath ? ' on' : ''), 'Фото ' + (i + 1), () => { if (!(pic && x.path === S.coverPath)) { dr.setCover(x.path); coversOf(); stale = true; } turn('look', 'top'); }); b.removeAttribute('title'); dressTile(b, x.m); return b; }));
     }
-    // що є в дні: кожне фото, відео, голосове й текст окремо
-    const parts = d => d.entries.flatMap((e, i) => { const ek = K.entryKey(d.date, e, i), t = words(e); return [...(e.media || []).map((m, mi) => ({ e, m, set: S.excludedMedia, k: K.mediaKey(ek, m, mi) })), ...(t ? [{ e, t, set: S.excludedText, k: ek }] : [])]; });
-    const pics_ = m => (m.kind === 'image' || m.kind === 'video') && hasPic(m);
-    const eyes_ = new IntersectionObserver(es => es.forEach(x => { if (!x.isIntersecting) return; eyes_.unobserve(x.target); $$('.w-th', x.target).forEach(b => { if (b._m) dressTile(b, b._m); }); }), { root: panel_, rootMargin: '900px 0px' });
-    function dayBox(d) {
-      const t = at(d.date), w = long(d.date), list = parts(d), g = el('div', 'w-g'), a = field(el('input'), 'Заголовок дня, ' + w, 'Заголовок дня'), b = field(el('textarea'), 'Підзаголовок дня, ' + w, 'Підзаголовок або кілька слів'), all = btn('all', 'Прибрати весь день, ' + w);
-      a.type = 'text'; a.value = S.dayTitles[d.date] || ''; b.rows = 1; b.value = S.dayTexts[d.date] || ''; grow(b);
-      const n = el('article', 'w-wd', el('header', '', el('b', '', String(t.getDate())), el('small', '', WEEK_S[t.getDay()])), el('div', '', all, a, b, el('p', 'w-gone', 'Цього дня в розділі не буде'), g)); n.dataset.d = d.date;
-      a.oninput = () => { S.dayTitles[d.date] = a.value; spoken(); }; b.oninput = () => { S.dayTexts[d.date] = b.value; spoken(); };
-      a.onfocus = b.onfocus = () => pg.goTo(d.date); a.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); b.focus(); } };
-      list.forEach(x => {
-        const pic = x.m && pics_(x.m), say_ = x.t || (x.m && (x.m.kind === 'audio' ? 'Голосове' + (x.m.duration ? ', ' + K.fmtSec(x.m.duration) : '') : x.m.kind === 'image' ? 'Фото: ' + (x.m.name || '') : x.m.kind === 'video' ? 'Відео' : (window.CSDocs.isPdf(x.m) ? 'PDF: ' : 'Файл: ') + window.CSDocs.nameOf(x.m)));
-        const c = pic ? btn('w-th', (x.m.kind === 'video' ? 'Відео' : 'Фото') + ', ' + w, null, x.m.kind === 'video' && ic('play')) : btn('w-t', '', null, el('span', '', say_)); if (pic) { c._m = x.m; c.title = words(x.e).slice(0, 200) || w; } else c.title = say_.slice(0, 300);
-        c.onclick = () => { x.set.has(x.k) ? x.set.delete(x.k) : x.set.add(x.k); changed(d.date); }; x.n = c; g.append(c);
-      });
-      all.onclick = () => { const on_ = list.some(x => !x.set.has(x.k)); list.forEach(x => on_ ? x.set.add(x.k) : x.set.delete(x.k)); changed(d.date); };
-      const state = () => { const k = list.filter(x => !x.set.has(x.k)).length; n.classList.toggle('skip', !k); all.className = 'all' + (k === list.length ? ' on' : k ? ' part' : ''); all.title = k ? 'Прибрати весь день' : 'Повернути день'; all.setAttribute('aria-label', all.title + ', ' + w); all.setAttribute('aria-pressed', String(!!k)); list.forEach(x => { const off = x.set.has(x.k); x.n.classList.toggle('off', off); x.n.setAttribute('aria-pressed', String(!off)); }); return [k, list.length]; };
-      days_l.set(d.date, state); state(); eyes_.observe(n); return n;
+    function tally() {
+      const f = dr.filtered(), v = K.hasPc() && !K.pcDrive() ? K.chPcOnlyVideos(f.days) : 0; num.textContent = loaded ? f.count ? `${daysOf(f.days.length)}, ${notesOf(f.count)}` : S.daysData.length ? 'У розділі поки порожньо' : 'У цьому періоді немає записів' : '';
+      ok.disabled = saving || !loaded || !f.count; line.classList.toggle('w-empty', loaded && !S.daysData.length); pcNote.hidden = !v; if (v) pcNote.textContent = K.chOrigText(v) + ' Повну версію збере програма Rozdily на комп’ютері з архівом.';
     }
-    function tally() { let k = 0, n = 0; days_l.forEach(f => { const [a, b] = f(); k += a; n += b; }); num.textContent = n ? `${k} з ${n}` : ''; ok.disabled = saving || !loaded || !k; const v = K.hasPc() && !K.pcDrive() ? K.chPcOnlyVideos(dr.filtered().days) : 0; pcNote.hidden = !v; if (v) pcNote.textContent = K.chOrigText(v) + ' Повну версію збере програма Rozdily на комп’ютері з архівом.'; }
-    function changed(d) { tally(); coversOf(); soon(d); }
-    function listDays() {
-      days_l.clear(); eyes_.disconnect(); const l = S.daysData, many_ = new Set(l.map(d => d.date.slice(0, 7))).size > 1; let was = '';
-      items_.replaceChildren(...l.flatMap(d => { const k = d.date.slice(0, 7), out = []; if (many_ && k !== was) out.push(el('h3', '', MONTH[+k.slice(5) - 1] + (k.slice(0, 4) === today().slice(0, 4) ? '' : ' ' + k.slice(0, 4)))); was = k; out.push(dayBox(d)); return out; }));
-      if (!l.length) items_.append(el('p', 'w-load', 'У цьому періоді немає записів.'));
+    function changed() { tally(); coversOf(); soon(); }
+
+    /* хронологія розділу */
+    const near_ = watcher(line), blocks_ = new Map();  // день → { b, a, d }: блок, поле заголовка, сам день
+    const next_ = new IntersectionObserver(es => { if (es.some(x => x.isIntersecting)) onward(); }, { root: line, rootMargin: '1400px 0px' });
+    const wide_ = window.ResizeObserver ? new ResizeObserver(() => { const l = $$('.w-stuff', line).filter(s => s.clientWidth && s.clientWidth !== s._W); if (l.length) lay(l); }) : null; if (wide_) wide_.observe(line);
+    const left = d => d.entries.filter((e, i) => dr.kept(d, e, i)).length, hour = e => e.time ? ', ' + e.time.slice(0, 5) : '';
+    // тонка картка на місці прибраного
+    const stub = (k, text, word, fn) => ({ k: k + '|out', make: () => { const n = el('article', 'w-e w-off', el('span', '', text), btn('', '', fn, word)); n.dataset.e = k; return n; } });
+    function dayBlock(d, mon) {
+      const t = at(d.date), w = long(d.date), a = field(el('textarea'), 'Заголовок дня, ' + w, 'Заголовок дня'), b = field(el('textarea'), 'Підзаголовок дня, ' + w, 'Кілька слів про день'), stuff = el('div', 'w-stuff'); a.className = 'w-dt'; b.className = 'w-dx';
+      a.rows = b.rows = 1; a.value = S.dayTitles[d.date] || ''; b.value = S.dayTexts[d.date] || ''; const fits = [grow(a), grow(b)];
+      a.addEventListener('input', () => { S.dayTitles[d.date] = a.value.replace(/\s*\n\s*/g, ' '); spoken(); }); b.addEventListener('input', () => { S.dayTexts[d.date] = b.value; spoken(); });
+      a.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); b.focus(); } };  // заголовок — один рядок, хай і довгий
+      const day = el('section', 'w-day', el('header', 'w-date', el('b', '', String(t.getDate())), el('span', '', MON[t.getMonth()]), el('small', '', WEEK[t.getDay()]), dots('Дії з днем', () => [['Прибрати день', () => move(() => dr.takeDay(d, false))]])), el('div', '', a, b, stuff));
+      const n = el('div', 'w-b', mon && el('h2', 'w-mon', mon), day); n.dataset.d = d.date;
+      const find = ek => d.entries.findIndex((x, i) => K.entryKey(d.date, x, i) === ek);
+      const list = () => {
+        const on_ = left(d) > 0, own = d.entries.length > 0 && d.entries.every(e => e.private); day.classList.toggle('w-out', !on_);
+        if (!on_) return [stub('d' + d.date, own ? 'Тут лише приватні записи' : 'Цього дня в розділі не буде', own ? 'Додати' : 'Повернути', () => move(() => dr.takeDay(d, true)))];
+        return d.entries.map((e, i) => {
+          const ek = K.entryKey(d.date, e, i), k = dr.kept(d, e, i), set = v => { const j = find(ek); if (j >= 0) dr.take(d, d.entries[j], j, v); };
+          if (!k) return stub(ek, (e.private ? 'Приватний запис' : 'Прибрано: ' + K.kindOf(e)) + hour(e), e.private ? 'Додати' : 'Повернути', () => move(() => set(true), ek));
+          const out = () => move(() => { if (left(d) < 2) dr.takeDay(d, false); else set(false); }, ek), part = dr.partial(d, e, i), [g] = groups([k]);
+          const menu = () => dots('Дії з записом', () => [!d.kept && ['Змінити', () => edit(e.id, { e, out, after: async () => { fixed++; await dr.renew(d); await Promise.all(d.entries.flatMap(visual).map(shape)); if (!dead) { move(); } } })], part && ['Повернути прибране', () => move(() => { const j = find(ek); if (j >= 0) dr.whole(d, d.entries[j], j); })], ['Прибрати з розділу', out]].filter(Boolean));
+          return { k: ek + g.k + (part ? '|part' : ''), make: () => { env = { eyes: near_, acts: menu }; try { const c = g.make(); c.dataset.e = e.id; c._ek = ek; return c; } finally { env = null; } } };
+        });
+      };
+      const paint = () => { fill(stuff, list()); };
+      // картки плавно переїжджають на нові місця, а замість прибраної проступає тонка
+      function move(fn, ek) {
+        const key = c => c._ek || c.dataset.e, was = new Map([...stuff.children].map(c => [key(c), { c, r: c.getBoundingClientRect() }])), h0 = stuff.offsetHeight, inside = stuff.contains(document.activeElement) || day.contains(document.activeElement);
+        if (fn) fn(); paint(); lay([stuff]); fits.forEach(f => f()); changed(); const o = { duration: 320, easing: 'cubic-bezier(.3,.7,.2,1)' };
+        if (ek && inside) { const f = [...stuff.children].find(c => key(c) === ek), x = f && $(f.matches('.w-off') ? 'button' : '.w-more>button', f); if (x) x.focus({ preventScroll: true }); }
+        if (calm.matches || !stuff.animate) return; const h1 = stuff.offsetHeight; if (h0 !== h1) stuff.animate([{ height: h0 + 'px' }, { height: h1 + 'px' }], o);
+        [...stuff.children].forEach(c => { const p = was.get(key(c)), r = c.getBoundingClientRect(), x = p ? p.r.left - r.left : 0, y = p ? p.r.top - r.top : 0, same = p && p.c === c; if (!same || Math.abs(x) + Math.abs(y) > 1) c.animate([{ transform: `translate(${x}px,${y}px)`, opacity: same ? 1 : 0 }, { transform: 'none', opacity: 1 }], o); });
+      }
+      blocks_.set(d.date, { b: n, a, d }); paint(); n._fit = () => fits.forEach(f => f()); return n;
+    }
+    let at_ = 0, mon_ = '', drawing = null, turn_ = 0;
+    function wipe(...kids) { turn_++; blocks_.clear(); near_.disconnect(); next_.disconnect(); [...$$('.w-e', line)].forEach(drop); [...line.children].forEach(c => { if (c !== end && !c.matches('.w-lh')) c.remove(); }); end.before(...kids); at_ = 0; mon_ = ''; drawing = null; line.scrollTop = 0; }
+    // дні з’являються потроху, поки до них гортають: розділ може бути й за цілий рік
+    const onward = () => { if (drawing) return drawing; const p = onward_().finally(() => { if (drawing === p) drawing = null; }); return drawing = p; };
+    async function onward_() {
+      const run = turn_, l = S.daysData, list = [], many_ = new Set(l.map(d => d.date.slice(0, 7))).size > 1; for (let n = 0; at_ < l.length && n < 26; at_++) { list.push(l[at_]); n += l[at_].entries.length + 1; } if (!list.length) return;
+      await Promise.race([pool(list.flatMap(d => d.entries).flatMap(visual), 6, shape), wait(600)]); if (run !== turn_ || dead) return;
+      const blocks = list.map(d => { const k = d.date.slice(0, 7), m = many_ && k !== mon_ ? MONTH[+k.slice(5) - 1] + (k.slice(0, 4) === today().slice(0, 4) ? '' : ' ' + k.slice(0, 4)) : ''; mon_ = k; return dayBlock(d, m); });
+      end.before(...blocks); blocks.forEach(b => b._fit()); settle(blocks); next_.unobserve(end); if (at_ < l.length) next_.observe(end);
+    }
+    // день, до якого догортали: з нього й починається «Вигляд»
+    const spotDay = () => { if (line.scrollTop < 60) return 'top'; const y = line.getBoundingClientRect().top + line.clientHeight * .35, l = [...blocks_.values()].filter(x => x.b.getBoundingClientRect().top < y); return l.length ? l[l.length - 1].d.date : 'top'; };
+    async function reach(d, type) {
+      const run = turn_; while (!blocks_.has(d) && at_ < S.daysData.length && run === turn_ && !dead) await onward(); const x = blocks_.get(d); if (!x || dead) return;
+      x.b.scrollIntoView({ block: 'start', behavior: 'instant' }); line.scrollBy({ top: -24, behavior: 'instant' }); if (type) x.a.focus({ preventScroll: true });
     }
     async function range(a, b) {
-      S.start = a <= b ? a : b; S.end = a <= b ? b : a; chrome(); const n = ++busy_, info = el('p', 'w-load', 'Завантажую дні…'), t = setTimeout(() => { if (n === busy_ && !dead) { items_.replaceChildren(info); num.textContent = ''; } }, loaded ? 200 : 0); ok.disabled = true;
-      try { await dr.load((k, all) => { if (all > 12) info.textContent = `Завантажую дні… ${k} з ${all}`; }); dr.split(); } catch (e) {}
+      S.start = a <= b ? a : b; S.end = a <= b ? b : a; chrome(); const n = ++busy_, info = el('p', 'w-load', 'Завантажую дні…'), t = setTimeout(() => { if (n === busy_ && !dead) { wipe(info); num.textContent = ''; } }, loaded ? 200 : 0); ok.disabled = true;
+      try { await dr.load((k, all) => { if (all > 12) info.textContent = `Завантажую дні… ${k} з ${all}`; }); } catch (e) {}
       clearTimeout(t); if (n !== busy_ || dead) return;
-      await Promise.race([pool(S.daysData.slice(0, 40).flatMap(d => d.entries).flatMap(visual), 6, shape), wait(700)]); if (n !== busy_ || dead) return;
-      listDays(); coversOf(); const first = !loaded; loaded = true; tally(); if (first) clean = print(); timerTo = null; clearTimeout(timer); pg.draw(look_(), first ? null : 'top');
+      const first = !loaded; loaded = true; wipe(); coversOf(); tally(); if (first) clean = print(); timerTo = null; soon(first ? null : 'top'); await onward();
     }
     title.oninput = () => { S.title = title.value; spoken(); }; sub.oninput = () => { S.subtitle = sub.value; spoken(); }; intro.oninput = () => { S.style.intro = intro.value; spoken(); };
-    title.onfocus = sub.onfocus = intro.onfocus = () => pg.goTo('top');
+    title.onfocus = sub.onfocus = intro.onfocus = () => { if (tab === 'look') pg.goTo('top'); };
     // (2.23.2) дату набирають цифрами, і вже перша з них — теж дата («3», а мало бути «31»). Чекаємо, поки наберуть, інакше збилися б і друга дата, і обкладинка
     const picked = (i, f) => {
       const n = $('input', i); let t = 0, typed = 0;
@@ -1187,7 +1220,7 @@ function mount(K) {
       try { if (!existing) { const m = made && made.m; made = null; await K.birth(dr, m, done); return; } await dr.save(); } catch (e) { saving = false; ok.disabled = false; ok.textContent = existing ? 'Зберегти зміни' : 'Створити розділ'; app.toast('Не вдалося зберегти розділ. Спробуй ще раз.'); return; }
       done(); K.drawChapters(); app.toast('Зміни збережено');
     }
-    document.body.append(box); lock(); chrome(); tally(); pg.fit(); if (!existing) title.focus({ preventScroll: true }); range(S.start, S.end);
+    document.body.append(box); lock(); chrome(); tally(); turn('line'); pg.fit(); if (!existing) title.focus({ preventScroll: true }); range(S.start, S.end);
   }
 
   /* ---------- пошук ---------- */

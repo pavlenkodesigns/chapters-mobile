@@ -23,13 +23,13 @@ const run = (ms, step) => new Promise(done => {
 });
 
 /* ---------- обкладинка на сторінці розділу (2.22.0) ----------
-   Один формат 5:4. На телефоні вона від краю до краю, разом зі смугою годинника, і скруглена внизу; на комп’ютері — картка посередині.
+   Один формат 4:5, стоячий (2.26.0). На телефоні вона від краю до краю, разом зі смугою годинника, і скруглена внизу; на комп’ютері — картка посередині.
    Числа ті самі, що й у chapter-page.css. coverAt — де вона у вікні w × h: x, y, w, h, скруглення r (low — лише нижні кути),
    u — одиниця макета в точках екрана, room — скільки місця мають слова під кнопками */
 let probe = null; const sat = () => { if (!probe || !probe.isConnected) document.body.append(probe = el('i', 'gc-sat')); return probe.offsetHeight; };
 function coverAt(w, h, gutter = 0) {
-  if (w <= 640) { const u = w / 390, s = sat(), hh = 312 * u + Math.max(0, s - 59 * u); return { x: 0, y: 0, w, h: hh, r: 38 * u, low: true, u, room: hh - s - 90 * u }; }
-  const cw = Math.max(480, Math.min(w - 48, 860, (h - 96) * 1.25)), u = cw / 390; return { x: (w - gutter - cw) / 2, y: 28, w: cw, h: 312 * u, r: 36, u, room: 222 * u };
+  if (w <= 640) { const u = w / 390, s = sat(), hh = 488 * u + Math.max(0, s - 59 * u); return { x: 0, y: 0, w, h: hh, r: 38 * u, low: true, u, room: hh - s - 90 * u }; }
+  const cw = Math.max(400, Math.min(w - 48, 640, (h - 96) * .8)), u = cw / 390; return { x: (w - gutter - cw) / 2, y: 28, w: cw, h: 488 * u, r: 36, u, room: 398 * u };
 }
 /* Назва стає дрібнішою, доки всі слова не вмістяться, — те саме правило, що й fitCover на сторінці розділу, тож розмір виходить той самий.
    list — тексти карток (.gc-ttl) однієї ширини: усі міряємо разом, щоб список не перераховувався для кожної картки окремо */
@@ -116,7 +116,7 @@ function fly(o) {
   const img = s && copy(s.img), twin = s && !s.light && copy(s.img); if (twin) twin.className = 'gx-twin'; if (img) { img.className = 'gx-ph'; sh.append(img); if (twin) sh.append(twin); pic.append(sh); }
   text.classList.add('page'); pic.append(dim, veil, text); host.append(root); fitWords([text], to.u, to.room);
   const big = !!(o.photo && s && !s.light), th = text.offsetHeight; to.h = Math.max(to.h, th); if (!big) { veil.remove(); pic.style.background = `linear-gradient(rgba(255,255,255,.05),rgba(255,255,255,0) 60%) ${o.plain}`; }
-  pic.style.setProperty('--tx', clamp(th / to.h * 100, 36, 78).toFixed(1) + '%'); if (big) { const t = tone(s.img, to.w / to.h, o.fx, o.fy, o.fz || 1, th / to.h); if (t) { pic.style.setProperty('--vk', t.low); pic.style.setProperty('--vt', t.top); } }
+  pic.style.setProperty('--tx', clamp(th / to.h * 100, 23, 80).toFixed(1) + '%'); if (big) { const t = tone(s.img, to.w / to.h, o.fx, o.fy, o.fz || 1, th / to.h); if (t) { pic.style.setProperty('--vk', t.low); pic.style.setProperty('--vt', t.top); } }
   // текст картки, якщо він не такий, як на сторінці: гасне на початку. Скло й значки — теж із картки
   let old = null, glass = null, full = 0, tops = null;
   if (o.card) {
@@ -192,7 +192,7 @@ function tone(img, ratio, fx, fy, fz, words) {
   try {
     const g = mini.getContext('2d', { willReadFrequently: true }), r = (img.naturalWidth || img.width) / (img.naturalHeight || img.height) / ratio, w = Math.max(1, r) * fz * 40, h = Math.max(1, 1 / r) * fz * 32; g.drawImage(img, (40 - w) * fx / 100, (32 - h) * fy / 100, w, h);
     const d = g.getImageData(0, 0, 40, 32).data, light = (a, b) => { const l = []; for (let i = a * 160; i < b * 160; i += 4) l.push(d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11); return clamp((l.sort((x, y) => x - y)[Math.floor(l.length * .8)] - 110) / 110).toFixed(3); };
-    return { low: light(Math.min(24, Math.floor(32 * (1 - clamp(words, .36, .78)))), 31), top: light(0, 8) };
+    return { low: light(Math.floor(32 * (1 - clamp(words, .23, .8))), 31), top: light(0, 6) };
   } catch (_) { return null; }
 }
 

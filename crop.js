@@ -1,5 +1,5 @@
 /* Rozdily: вибір зони обкладинки (2.22.0). Рамка — це сама обкладинка зі своїми словами, фото під нею рухають пальцем, двома пальцями наближують.
-   Обкладинка одного формату 5:4, така сама, як на сторінці розділу (chapter-page.css). На комп’ютері — миша й коліщатко.
+   Обкладинка одного формату 4:5, така сама, як на сторінці розділу (chapter-page.css). На комп’ютері — миша й коліщатко.
    face(o) — обкладинка як картинка (для майстра): o: { title, sub, when }; у відповідь { node, words(o), show(img, зона) }.
    open(o) — вікно вибору: o: { title, sub, when, photos — [{ path, … }], path — яке фото зараз, focus — [x, y, z],
    blob(фото) — саме фото (Blob), small(фото) — маленьке для стрічки, note — підказка, done(path, { x, y, z }) }. x, y — місце у відсотках, z — у скільки разів наближено */
@@ -16,11 +16,11 @@ function face(o) {
   const me = {
     node, pic,
     words(n) { const t = X.words({ title: n.title || 'Назва розділу', sub: n.sub, when: n.when }); t.classList.add('page'); if (text) text.replaceWith(t); else node.append(t); text = t; me.fit(); },
-    fit() { const w = node.clientWidth, u = w / 390; if (!w || !text) return; node.style.setProperty('--u', u.toFixed(5) + 'px'); node.style.setProperty('--vw', px(w)); X.fitWords([text], u, 222 * u); node.style.setProperty('--tx', clamp(text.offsetHeight / node.clientHeight * 100, 36, 78).toFixed(1) + '%'); me.shade(); },
+    fit() { const w = node.clientWidth, u = w / 390; if (!w || !text) return; node.style.setProperty('--u', u.toFixed(5) + 'px'); node.style.setProperty('--vw', px(w)); X.fitWords([text], u, 398 * u); node.style.setProperty('--tx', clamp(text.offsetHeight / node.clientHeight * 100, 23, 80).toFixed(1) + '%'); me.shade(); },
     // що світліше фото, то щільніша тінь під словами
-    shade(z = at) { at = z; const t = im && text && X.tone(im, 1.25, z[0], z[1], z[2], text.offsetHeight / node.clientHeight); if (t) { node.style.setProperty('--vk', t.low); node.style.setProperty('--vt', t.top); } },
+    shade(z = at) { at = z; const t = im && text && X.tone(im, .8, z[0], z[1], z[2], text.offsetHeight / node.clientHeight); if (t) { node.style.setProperty('--vk', t.low); node.style.setProperty('--vt', t.top); } },
     // фото стоїть частками розміру обкладинки: вона може бути будь-якої ширини
-    show(img, z) { im = img; at = z; const r = img.naturalWidth / img.naturalHeight / 1.25, w = Math.max(1, r) * z[2] * 100, h = Math.max(1, 1 / r) * z[2] * 100, f = v => v.toFixed(3) + '%'; Object.assign(img.style, { width: f(w), height: f(h), left: f((100 - w) * z[0] / 100), top: f((100 - h) * z[1] / 100) }); if (img.parentNode !== pic) pic.replaceChildren(img); me.shade(); }
+    show(img, z) { im = img; at = z; const r = img.naturalWidth / img.naturalHeight / .8, w = Math.max(1, r) * z[2] * 100, h = Math.max(1, 1 / r) * z[2] * 100, f = v => v.toFixed(3) + '%'; Object.assign(img.style, { width: f(w), height: f(h), left: f((100 - w) * z[0] / 100), top: f((100 - h) * z[1] / 100) }); if (img.parentNode !== pic) pic.replaceChildren(img); me.shade(); }
   };
   me.words(o); return me;
 }

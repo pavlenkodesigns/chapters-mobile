@@ -1,4 +1,5 @@
-/* Rozdily: сторінка розділу (новий вигляд, 2.22.0). Розміри — в одиницях --u: ширина телефона поділена на 390 */
+/* Rozdily: сторінка розділу (новий вигляд, 2.22.0). Розміри — в одиницях --u: ширина телефона поділена на 390.
+   Між позначками «parts» — спільне зі стрічкою записів (parts.css): правити там, а тоді запустити tests/phone/sync_chapter_page.py */
 @property --vk{syntax:"<number>";inherits:true;initial-value:0}
 @property --vt{syntax:"<number>";inherits:true;initial-value:0}
 :root{--bg:#1c1c1e;--card:#262628;--t:#f5f5f7;--t2:#98989f;--t3:#5c5c60;--s2:#333336;--line:#38383b;--plain:#2a2a2d;--soft:rgba(120,120,128,.2);--rim:255,255,255;
@@ -16,11 +17,39 @@ i.sat{position:absolute;left:0;top:0;width:0;height:var(--sat);visibility:hidden
 
 .gl{position:relative;display:inline-flex;align-items:center;justify-content:center;height:calc(42*var(--u));padding:0 calc(18*var(--u));border-radius:99px;color:var(--t);font-size:calc(15*var(--u));font-weight:500;line-height:1;letter-spacing:-.005em;white-space:nowrap;text-decoration:none;background:var(--soft);transition:color .3s,background-color .3s,opacity .2s}
 .gl:active{opacity:.55}
-.gl svg,.more svg,.lk>svg,.lk em svg,.pdf svg{flex:none;width:calc(18*var(--u));height:calc(18*var(--u));fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.gl svg,.lk>svg,.lk em svg,.pdf svg{flex:none;width:calc(18*var(--u));height:calc(18*var(--u));fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+
+/*parts>*/
+/* Rozdily: вигляд спільних частин (parts.js, 2.26.0): відео без плеєра браузера й довгий текст, що тане. Те саме лежить у chapter-page.css і в програмі
+   на комп’ютері: правити тут, а тоді запустити tests/phone/sync_chapter_page.py */
+.vw{position:relative;display:block;width:min(100%,calc(var(--vmax,85vh)*var(--r,1.7778)));aspect-ratio:var(--r,1.7778);margin:0 auto;overflow:hidden;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.vf{position:absolute;inset:0;overflow:hidden}.vw.vw>.vf>*{position:absolute;inset:0;display:block;width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;border-radius:0;object-fit:cover;cursor:inherit}.vw.vw>.vf>video{background:transparent}
+.vb{position:absolute;z-index:3;left:50%;top:50%;width:52px;height:52px;margin:-26px 0 0 -26px;border-radius:50%;background:rgba(11,11,13,.5);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);display:flex;align-items:center;justify-content:center;color:#fff;font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums;pointer-events:none;transition:opacity .2s}
+.vb svg{width:22px;height:22px;display:block;fill:currentColor;margin-left:2px}.vw.on .vb{opacity:0}.vw.wait .vb{opacity:.6}.vw.wait video{opacity:.55;transition:opacity .2s}
+.vl{position:absolute;z-index:4;left:0;right:0;bottom:0;height:34px;touch-action:none;opacity:0;pointer-events:none;transition:opacity .2s}.vw.st .vl{opacity:1;pointer-events:auto}
+.vl::before,.vl i{content:"";position:absolute;left:14px;right:14px;bottom:12px;height:3px;border-radius:2px}.vl::before{background:rgba(255,255,255,.35);box-shadow:0 0 3px rgba(0,0,0,.35)}.vl i{background:#fff;transform-origin:0 50%;transform:scaleX(var(--p,0))}
+/* на весь екран: плеєр стоїть над усім, на його місці лишається порожня рамка .vh, за ним — чорне тло .vk */
+.vh{display:block;flex:none;visibility:hidden}
+.vw.vfull{position:fixed!important;inset:0!important;z-index:90;width:auto!important;height:auto!important;max-width:none!important;max-height:none!important;min-width:0;aspect-ratio:auto!important;margin:0!important;padding:0;border:0;border-radius:0!important;overflow:visible;background:none!important;box-shadow:none;transform:none!important;color:#fff;touch-action:none;outline:0}
+.vk{position:absolute;inset:-90px 0;background:#000;opacity:0}.vfull .vf{inset:auto;will-change:transform}.vfull .vb{width:60px;height:60px;margin:-30px 0 0 -30px}
+.vfull .vl{bottom:calc(10px + var(--sab,env(safe-area-inset-bottom,0px)));height:44px}.vfull .vl::before,.vfull .vl i{left:20px;right:20px;bottom:20px}
+.vw.vmove .vl,.vw.vmove .vb{opacity:0;transition:opacity .12s}
+.vw.vreal{background:#000!important;overflow:hidden}.vreal .vf{inset:0}.vw.vw.vreal>.vf>*{object-fit:contain}.vreal.on.vrest{cursor:none}.vreal::backdrop{background:#000}
+
+/* довгий текст тане, під ним неяскраве «Читати далі». Тане сам текст (маска), а не колір поверх нього: під плашкою видно світло. --pk — висота туману, --m — 1, коли розгорнуто */
+.fold{position:relative}.fold .ftx{overflow:hidden;cursor:pointer}
+.ftx.dim{--f:#000 calc(100% - var(--pk)),rgba(0,0,0,calc(.44 + .56*var(--m))) calc(100% - .66*var(--pk)),rgba(0,0,0,calc(.08 + .92*var(--m))) calc(100% - .42*var(--pk)),rgba(0,0,0,var(--m)) calc(100% - .3*var(--pk));-webkit-mask-image:linear-gradient(var(--f));mask-image:linear-gradient(var(--f))}
+.fold>.more{position:relative;z-index:2;display:flex;align-items:center;gap:calc(5*var(--u,1px));width:auto;height:auto;min-height:0;margin:0 auto;padding:calc(11*var(--u,1px)) calc(16*var(--u,1px));border:0;border-radius:0;background:none;box-shadow:none;color:var(--t2);font-family:inherit;font-size:calc(15*var(--u,1px));font-weight:500;line-height:1.2;letter-spacing:normal;white-space:nowrap;cursor:pointer;transition:opacity .2s}
+.fold>.more:active{opacity:.55}
+.fold>.more svg{flex:none;width:calc(12*var(--u,1px));height:calc(12*var(--u,1px));fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;transition:transform .5s cubic-bezier(.3,.8,.2,1)}
+.fold.open>.more svg{transform:rotate(180deg)}
+/*<parts*/
+.vw{border-radius:var(--ir);background:var(--s2)}
 
 /* матове скло (2.24.0). Увесь вміст днів лежить на напівпрозорих плашках зі світлим краєм і дрібним зерном (--pl, --ed, --grain), а за ними — м’яке світло
-   з найближчого фото: .amb, його малює скрипт. Біля обкладинки й у кінці розділу світла немає (.veil, footer::before): там просто колір сторінки */
-.intro,.dtx,.note,.zam,.vid,.vid-c,.audio,.post,.rows,.day>.gr,.g-grid,.g-mas,.lk,.pdf{background:var(--grain),var(--pl);box-shadow:var(--ed);border-radius:var(--cr)}
+   з найближчого фото: .amb, його малює скрипт. Біля обкладинки й у кінці розділу світла немає (.veil, footer::before): там просто колір сторінки.
+   Слова автора — вступ і опис дня — плашки не мають (2.26.0). Один запис — одна плашка: посилання й документи лежать під його словами, на ній самій */
+.note,.zam,.vid,.vid-c,.audio,.post,.rows,.day>.gr,.g-grid,.g-mas,.lk,.pdf,.docs.pl{background:var(--grain),var(--pl);box-shadow:var(--ed);border-radius:var(--cr)}
 .amb,.veil{position:fixed;z-index:-2;inset:-60px 0;overflow:hidden;pointer-events:none;background:var(--bg)}
 .amb canvas{position:absolute;inset:0;width:100%;height:100%;opacity:0}.amb::after{content:"";position:absolute;z-index:3;inset:0;background:var(--grain);opacity:.4}
 .veil{position:absolute;z-index:-1;inset:0 0 auto;height:var(--vh,0);background:linear-gradient(var(--bg) calc(100% - 150*var(--u)),transparent)}
@@ -29,27 +58,27 @@ html.glow{background:var(--bg)}html.glow body{background:none}
 @media(min-width:641px){.amb canvas{inset:-40px;width:calc(100% + 80px);height:calc(100% + 80px);filter:blur(14px)}}
 @media(prefers-reduced-transparency:reduce){:root{--pl:linear-gradient(var(--card),var(--card))}.amb{display:none}}
 
-/* обкладинка: один формат 5:4. Фото — фон самої .hero, показує його .cpic; --fx, --fy, --z — яку частину фото вибрала людина.
+/* обкладинка: один формат 4:5, стоячий (2.26.0; до того був 5:4 — здавалася обрізаною). Фото — фон самої .hero, показує його .cpic; --fx, --fy, --z — яку частину фото вибрала людина.
    Нижні кути фото не обрізані, а замальовані кольором сторінки (.hero.img::before): матове скло .cfrost розмиває все, що під ним, і за обрізаними кутами
    воно зачепило б саму сторінку, на світлому вигляді кути світилися б. Скло на точку довше за фото, а зайве теж замальоване: край без різкої смужки. --pull — сторінку тягнуть униз.
    --tx — скільки обкладинки займають слова, --vk і --vt — наскільки світле фото під словами й під кнопками вгорі, 0…1 */
-.hero{--vk:.45;--vt:.35;position:relative;overflow-x:clip;display:flex;flex-direction:column;justify-content:flex-end;min-height:calc(312*var(--u) + max(0px,var(--sat) - 59*var(--u)));border-radius:0 0 calc(38*var(--u)) calc(38*var(--u));background-color:var(--plain);background-repeat:no-repeat;background-size:0 0;color:var(--t);line-height:1.3}
+.hero{--vk:.45;--vt:.35;position:relative;overflow-x:clip;display:flex;flex-direction:column;justify-content:flex-end;min-height:calc(488*var(--u) + max(0px,var(--sat) - 59*var(--u)));border-radius:0 0 calc(38*var(--u)) calc(38*var(--u));background-color:var(--plain);background-repeat:no-repeat;background-size:0 0;color:var(--t);line-height:1.3}
 .hero.img{color:#fff;background-color:transparent;transition:--vk .35s,--vt .35s}
 .hero.img::before{content:"";--q:calc(38*var(--u));position:absolute;z-index:1;inset:auto -1px -3px;height:calc(var(--q) + 3px);background:radial-gradient(circle at 100% 0,transparent calc(var(--q) - .5px),var(--bg) calc(var(--q) + .5px)) 0 0/calc(var(--q) + 1px) 100% no-repeat,radial-gradient(circle at 0 0,transparent calc(var(--q) - .5px),var(--bg) calc(var(--q) + .5px)) 100% 0/calc(var(--q) + 1px) 100% no-repeat,linear-gradient(var(--bg) 0 0) 0 100%/100% 3px no-repeat;pointer-events:none}
 .js .hero.img{cursor:pointer}
 .cpic{position:absolute;inset:0;overflow:hidden;background:inherit;background-color:#222;box-shadow:0 2px #2a2a2a}.pull .cpic{transform:scale(var(--pull));transform-origin:50% 100%}
 .cpic::before{content:"";position:absolute;inset:0;background:inherit;background-size:cover;transform:scale(var(--z,1));transform-origin:var(--fx,50%) var(--fy,50%)}
-.cveil{position:absolute;inset:0 -1px -2px;background:linear-gradient(rgba(0,0,0,calc(.2 + .14*var(--vt))),rgba(0,0,0,0) 36%),linear-gradient(rgba(0,0,0,0) calc(70% - var(--tx,41%)),rgba(0,0,0,calc(.24 + .2*var(--vk))) calc(101% - var(--tx,41%)),rgba(0,0,0,calc(.5 + .14*var(--vk))));pointer-events:none}
-.cfrost{position:absolute;inset:calc(85% - var(--tx,41%)) 0 -1px;-webkit-backdrop-filter:blur(calc(10*var(--u)));backdrop-filter:blur(calc(10*var(--u)));-webkit-mask-image:linear-gradient(transparent,#000 78%);mask-image:linear-gradient(transparent,#000 78%);pointer-events:none}
+.cveil{position:absolute;inset:0 -1px -2px;background:linear-gradient(rgba(0,0,0,calc(.2 + .14*var(--vt))),rgba(0,0,0,0) 23%),linear-gradient(rgba(0,0,0,0) calc(81% - var(--tx,28%)),rgba(0,0,0,calc(.24 + .2*var(--vk))) calc(101% - var(--tx,28%)),rgba(0,0,0,calc(.5 + .14*var(--vk))));pointer-events:none}
+.cfrost{position:absolute;inset:calc(90% - var(--tx,28%)) 0 -1px;-webkit-backdrop-filter:blur(calc(10*var(--u)));backdrop-filter:blur(calc(10*var(--u)));-webkit-mask-image:linear-gradient(transparent,#000 78%);mask-image:linear-gradient(transparent,#000 78%);pointer-events:none}
 .hero:not(.img){background:linear-gradient(rgba(var(--rim),.05),rgba(var(--rim),0) 60%) var(--plain)}.hero:not(.img) .cpic,.hero:not(.img) .cfrost{display:none}
 .hero .in{position:relative;padding:calc(var(--sat) + 66*var(--u)) var(--side) calc(24*var(--u));pointer-events:none}
 .js .hero .in{padding-top:0}
 h1{margin:0;font-size:calc(var(--h,40)*var(--u));font-weight:700;line-height:1.02;letter-spacing:-.034em;text-wrap:balance;overflow-wrap:break-word}
 .sub{margin:calc(9*var(--u)) 0 0;font-size:calc(17*var(--u));font-weight:500;line-height:1.3;letter-spacing:-.01em;opacity:.94;text-wrap:pretty;overflow-wrap:break-word}
 .meta{margin:calc(7*var(--u)) 0 0;font-size:calc(14*var(--u));line-height:1.35;letter-spacing:.005em;opacity:.74}
-@media(min-width:641px){.hero{--cw:max(480px,min(100vw - 48px,860px,(100vh - 96px)*1.25));--u:calc(var(--cw)/390);--side:calc(20*var(--u));width:var(--cw);min-height:calc(312*var(--u));margin:calc(var(--sat) + 28px) auto 0;border-radius:36px;overflow-x:visible}.hero.img::before{--q:36px}.cpic{border-radius:36px 36px 0 0}.hero .in{padding-top:calc(24*var(--u))}}
+@media(min-width:641px){.hero{--cw:max(400px,min(100vw - 48px,640px,(100vh - 96px)*.8));--u:calc(var(--cw)/390);--side:calc(20*var(--u));width:var(--cw);min-height:calc(488*var(--u));margin:calc(var(--sat) + 28px) auto 0;border-radius:36px;overflow-x:visible}.hero.img::before{--q:36px}.cpic{border-radius:36px 36px 0 0}.hero .in{padding-top:calc(24*var(--u))}}
 
-.intro{width:calc(100% - 2*var(--side) + 2*var(--pp));max-width:calc(var(--col) + 2*var(--pp));margin:calc(30*var(--u)) auto 0;padding:calc(25*var(--u)) calc(22*var(--u)) calc(28*var(--u));font-size:calc(20*var(--u));line-height:1.6;text-align:center;text-wrap:pretty;white-space:pre-wrap;overflow-wrap:break-word}
+.intro{width:calc(100% - 2*var(--side));max-width:var(--col);margin:calc(44*var(--u)) auto 0;padding:0 calc(4*var(--u));font-size:calc(20*var(--u));line-height:1.6;text-align:center;text-wrap:pretty;white-space:pre-wrap;overflow-wrap:break-word}
 main{max-width:calc(var(--col) + 2*var(--side));margin:0 auto;padding:0 var(--side)}
 .month{margin:calc(76*var(--u)) 0 0;text-align:center;font-size:calc(32*var(--u));font-weight:300;line-height:1.1;letter-spacing:-.02em}
 .month small{display:block;margin-bottom:calc(10*var(--u));font-size:calc(12*var(--u));font-weight:500;letter-spacing:.2em;color:var(--t2)}
@@ -59,10 +88,11 @@ main{max-width:calc(var(--col) + 2*var(--side));margin:0 auto;padding:0 var(--si
 .dnum{font-size:calc(60*var(--u));font-weight:200;line-height:.9;letter-spacing:-.04em;font-variant-numeric:lining-nums}
 .dmeta{font-size:calc(15*var(--u));line-height:1.35;color:var(--t2)}.dmeta b{display:block;font-size:calc(17*var(--u));font-weight:600;color:var(--t)}
 .dtt{flex-basis:100%;margin:calc(12*var(--u)) 0 0;font-size:calc(25*var(--u));font-weight:600;line-height:1.2;letter-spacing:-.015em;text-wrap:balance;overflow-wrap:break-word}
-.dtx,.note{margin:0 calc(-1*var(--pp)) var(--gp);padding:calc(15*var(--u)) calc(17*var(--u)) calc(17*var(--u));white-space:pre-wrap;overflow-wrap:break-word}
-.dtx{font-size:calc(19*var(--u));line-height:1.65}
-.note.fold,.dtx.fold{padding-bottom:calc(4*var(--u))}
-main a:not(.lk):not(.pdf){color:inherit;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;text-decoration-color:var(--t2)}
+.note{margin:0 calc(-1*var(--pp)) var(--gp);padding:calc(15*var(--u)) calc(17*var(--u)) calc(17*var(--u));white-space:pre-wrap;overflow-wrap:break-word}
+/* опис дня — одне ціле з його заголовком: одразу під ним, трохи дрібніший і спокійніший */
+.dtx{margin:0 0 calc(24*var(--u));font-size:calc(18.5*var(--u));line-height:1.5;letter-spacing:-.005em;color:var(--t);color:color-mix(in srgb,var(--t) 80%,var(--bg));white-space:pre-wrap;text-wrap:pretty;overflow-wrap:break-word}.dh+.dtx{margin-top:calc(-13*var(--u))}
+.note.fold{padding-bottom:calc(4*var(--u))}.dtx.fold{margin-bottom:calc(12*var(--u))}
+:is(main,.intro) a:not(.lk):not(.pdf){color:inherit;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;text-decoration-color:var(--t2)}
 
 img.z{cursor:pointer;-webkit-user-drag:none;user-select:none;-webkit-user-select:none}
 .gr{display:flex;gap:calc(8*var(--u));align-items:flex-start;margin:0 0 calc(8*var(--u))}
@@ -97,11 +127,7 @@ figure.zam,.vid{margin:0 calc(-1*var(--pp)) var(--gp);padding:var(--in)}
 .aud{margin:0 0 calc(12*var(--u))}
 .pone{margin:0 calc(var(--in) - var(--pp)) calc(14*var(--u))}.post>.pone:first-child{margin-top:calc(var(--in) - 16*var(--u))}.post>.pone:last-child{margin-bottom:calc(var(--in) - 16*var(--u))}
 .pnote{margin:calc(-6*var(--u)) 0 calc(12*var(--u));font-size:calc(13*var(--u));line-height:1.4;color:var(--t2)}
-.vw{position:relative;display:block;width:100%;margin:0 auto;border-radius:var(--ir);overflow:hidden;background:var(--s2);cursor:pointer;-webkit-user-select:none;user-select:none}.vw[style*="--r"]{width:min(100%,calc(85vh*var(--r)));aspect-ratio:var(--r)}
-.vw video{display:block;width:100%;height:100%;max-height:85vh;margin:0;object-fit:cover;border-radius:0;background:transparent;cursor:pointer}.vw.wait video{opacity:.55;transition:opacity .2s}
-.vb{position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px 0 0 -26px;border-radius:50%;background:rgba(11,11,13,.5);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);display:flex;align-items:center;justify-content:center;color:#fff;pointer-events:none;transition:opacity .2s}.vb svg{width:22px;height:22px;display:block;fill:currentColor;margin-left:2px}.vw.on .vb{opacity:0}.vw.wait .vb{opacity:.6}
-.vp{position:absolute;left:0;right:0;bottom:0;height:34px;touch-action:none;opacity:0;pointer-events:none;transition:opacity .2s}.vw.st .vp{opacity:1;pointer-events:auto}.vp::before,.vp i{content:"";position:absolute;left:14px;right:14px;bottom:12px;height:3px;border-radius:2px}.vp::before{background:rgba(255,255,255,.35);box-shadow:0 0 3px rgba(0,0,0,.35)}.vp i{background:#fff;transform-origin:0 50%;transform:scaleX(var(--p,0))}
-.vw.c{width:240px;height:240px;aspect-ratio:auto;border-radius:50%}.vw.c video{border-radius:50%}.vr{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg);pointer-events:none}.vr circle{fill:none;stroke:rgba(255,255,255,.14);stroke-width:3}.vr circle+circle{stroke:var(--t);stroke-linecap:round;stroke-dasharray:684.9;stroke-dashoffset:684.9}
+.vw.c{width:240px;height:240px;aspect-ratio:auto;border-radius:50%}.vw.c .vf{border-radius:50%}.vr{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg);pointer-events:none}.vr circle{fill:none;stroke:rgba(255,255,255,.14);stroke-width:3}.vr circle+circle{stroke:var(--t);stroke-linecap:round;stroke-dasharray:684.9;stroke-dashoffset:684.9}
 
 /* карусель: фото стоять кільцем, місце кожного задає скрипт. Без скриптів — рядок, що гортається вбік */
 .car{position:relative;margin:0 calc(-1*var(--pp)) calc(14*var(--u))}
@@ -122,9 +148,14 @@ figure.zam,.vid{margin:0 calc(-1*var(--pp)) var(--gp);padding:var(--in)}
 @media not all and (hover:hover){.dkb{display:none}}
 
 .lks{display:grid;gap:calc(8*var(--u));margin:0 calc(-1*var(--pp)) var(--gp)}
-:is(.post,.note,.dtx,.zam,.vid,.vid-c,.audio,.docs)+.lks,.post+.docs.in{margin-top:calc(-6*var(--u))}
 .lk{display:grid;grid-template-columns:calc(76*var(--u)) minmax(0,1fr) calc(16*var(--u));align-items:center;gap:calc(14*var(--u));padding:calc(10*var(--u)) calc(18*var(--u)) calc(10*var(--u)) calc(10*var(--u));color:var(--t);text-decoration:none;line-height:1.3;transition:opacity .2s}
 .lk:active{opacity:.6}
+/* посилання й документи під словами свого запису: рядки лежать на його плашці, тому самі плашок не мають, лише трохи світліше поле */
+:is(.note,.post,.zam,.vid,.vid-c,.audio,.docs.pl)>:is(.lks,.docs.in){margin:calc(8*var(--u)) 0 0;text-align:left;white-space:normal}.note>.lks{margin:calc(13*var(--u)) calc(-9*var(--u)) calc(-9*var(--u))}.note.fold>.lks{margin:calc(4*var(--u)) calc(-9*var(--u)) calc(4*var(--u))}
+.post>:is(.lks,.docs.in){margin:0 calc(var(--in) - var(--pp)) calc(8*var(--u))}.post>:is(.lks,.docs.in):last-child{margin-bottom:calc(var(--in) - 16*var(--u))}.audio>.lks{margin:calc(12*var(--u)) calc(-6*var(--u)) calc(-8*var(--u))}.vid-c>.lks{margin:calc(16*var(--u)) 0 calc(-10*var(--u))}
+.docs.pl{gap:calc(8*var(--u));padding:var(--in)}.docs.pl>.lks{margin:0}.docs.pl>figcaption{padding:calc(1*var(--u)) calc(9*var(--u)) calc(5*var(--u))}
+:is(.note,.post,.zam,.vid,.vid-c,.audio,.docs.pl) :is(.lk,.pdf){background:var(--soft);box-shadow:none;border-radius:var(--ir)}
+:is(.note,.post,.zam,.vid,.vid-c,.audio,.docs.pl) .lk{grid-template-columns:calc(66*var(--u)) minmax(0,1fr) calc(15*var(--u));gap:calc(12*var(--u));padding:calc(7*var(--u)) calc(15*var(--u)) calc(7*var(--u)) calc(7*var(--u))}:is(.note,.post,.zam,.vid,.vid-c,.audio,.docs.pl) :is(.lk img,.lk em){width:calc(66*var(--u));height:calc(66*var(--u));border-radius:calc(9*var(--u))}:is(.note,.post,.zam,.vid,.vid-c,.audio,.docs.pl) .lk b{font-size:calc(16*var(--u))}
 .lk b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;font-size:calc(17*var(--u));font-weight:600;letter-spacing:-.01em}
 .lk small{display:block;margin-top:calc(3*var(--u));font-size:calc(13.5*var(--u));color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lk img,.lk em{width:calc(76*var(--u));height:calc(76*var(--u));border-radius:calc(14*var(--u));object-fit:cover}
@@ -153,14 +184,6 @@ button.pdf:active,a.pdf:active{opacity:.6}
 .bare .sheet{aspect-ratio:1;border-radius:calc(14*var(--u));background:var(--soft)}.bare .sheet::after{content:none}
 .bare .sheet svg{width:calc(24*var(--u));height:calc(24*var(--u));margin:calc(-12*var(--u));color:var(--t2);stroke-width:1.7}
 .bare .pt b{-webkit-line-clamp:2;font-size:calc(17*var(--u));letter-spacing:-.01em;line-height:inherit}.bare .pt small{margin-top:calc(3*var(--u))}
-
-/* довгий текст тане, під ним неяскраве «Читати далі». Тане сам текст (маска), а не колір поверх нього: під плашкою видно світло. --pk — висота туману, --m — 1, коли розгорнуто */
-.fold{position:relative}.fold .txt{overflow:hidden;cursor:pointer}
-.fold .txt.dim{--f:#000 calc(100% - var(--pk)),rgba(0,0,0,calc(.44 + .56*var(--m))) calc(100% - .66*var(--pk)),rgba(0,0,0,calc(.08 + .92*var(--m))) calc(100% - .42*var(--pk)),rgba(0,0,0,var(--m)) calc(100% - .3*var(--pk));-webkit-mask-image:linear-gradient(var(--f));mask-image:linear-gradient(var(--f))}
-.more{position:relative;z-index:2;display:flex;align-items:center;gap:calc(5*var(--u));margin:0 auto;padding:calc(11*var(--u)) calc(16*var(--u));color:var(--t2);font-size:calc(15*var(--u));font-weight:500;line-height:1.2;white-space:nowrap;transition:opacity .2s}
-.more:active{opacity:.55}
-.more svg{width:calc(12*var(--u));height:calc(12*var(--u));stroke-width:2.4;transition:transform .5s cubic-bezier(.3,.8,.2,1)}
-.fold.open .more svg{transform:rotate(180deg)}
 
 footer{padding:calc(64*var(--u)) var(--side) calc(40*var(--u) + var(--sab));text-align:center}
 footer .gl{padding:0 calc(20*var(--u)) 0 calc(16*var(--u));gap:calc(8*var(--u));color:color-mix(in srgb,var(--t) 84%,var(--bg))}

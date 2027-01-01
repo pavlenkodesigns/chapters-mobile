@@ -1,6 +1,6 @@
 'use strict';
 /* Rozdily (мобільний; до 24.12.2026 — Chapters): повноцінний клієнт архіву + надійна черга відправки (Google Drive та Telegram). */
-const VERSION = '2.25.0';
+const VERSION = '2.26.0';
 const CFG = window.CHAPTERS_CONFIG || {};
 const GW = String(CFG.gateway || '').replace(/\/+$/, '');
 const TG_MAX_FILE = 50 * 1024 * 1024;
@@ -52,8 +52,10 @@ function showNav(name) {
   });
   document.querySelectorAll('#bottom-nav button').forEach(b => b.classList.toggle('on', b.dataset.nav === name));
   if ($('#page-title')) $('#page-title').textContent = TITLES[name] || 'Rozdily';
-  if ($('#fab-add')) $('#fab-add').hidden = (name !== 'arch' && name !== 'chapters');
+  // «+» в архіві додає запис, а в розділах — новий розділ (2.26.0)
+  const plus = $('#fab-add'); if (plus) { plus.hidden = name !== 'arch' && name !== 'chapters'; plus.setAttribute('aria-label', name === 'chapters' ? 'Новий розділ' : 'Додати запис'); }
   if (w) w.nav(name); else window.scrollTo(0, 0);
+  if (name === 'chapters' && cloudViewRef) cloudViewRef.atChapters();
   window.CSFrost.show(name === 'arch');  // м’яке світло за плашками — лише в архіві (frost.js)
 }
 document.querySelectorAll('#bottom-nav button').forEach(b => { b.onclick = () => showNav(b.dataset.nav); });
@@ -609,7 +611,7 @@ if ($('#day')) $('#day').addEventListener('change', () => {
   updDayLabel();
 });
 
-$('#fab-add').onclick = () => openComposer('note');
+$('#fab-add').onclick = () => { if (currentNav === 'chapters' && cloudViewRef) cloudViewRef.newChapter(); else openComposer('note'); };
 $('#amx').onclick = () => { $('#add-menu').hidden = true; };
 $('#add-menu').onclick = e => { if (e.target.id === 'add-menu') $('#add-menu').hidden = true; };
 if ($('#cmx')) $('#cmx').onclick = closeComposer;
@@ -1398,7 +1400,7 @@ function drawTip(any) {
   box.hidden = !show;
   if (!show || box.firstChild) return;
   box.append(
-    el('img', { src: 'icons/icon-192.png?v=85', width: '46', height: '46', alt: '' }),
+    el('img', { src: 'icons/icon-192.png?v=86', width: '46', height: '46', alt: '' }),
     el('div', {}, el('b', { text: 'Rozdily завжди під рукою' }), el('p', { text: 'Додай значок на початковий екран, щоб відкривати одним дотиком.' }),
       el('button', { class: 'chip', type: 'button', text: 'Показати як', onclick: addIcon })),
     el('button', { class: 'tip-x', type: 'button', 'aria-label': 'Закрити підказку', text: '✕', onclick: () => { ls.set('lf_tip_icon', 1); drawTip(tipFor); } }));
