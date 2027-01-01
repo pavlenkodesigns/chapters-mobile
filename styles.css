@@ -129,6 +129,36 @@ button, input, select, textarea {
   font: 600 11.5px/1 var(--font-sans);
   letter-spacing: 0;
 }
+/* тестова версія (config.js): позначка, щоб не сплутати її з основною. У людей її немає */
+.is-test :is(#top h1, .hello-box h2, .w-brand .w-logo)::after,
+.is-test .hello-box::before {
+  content: "тест";
+  flex: none;
+  align-self: center;
+  margin-left: 9px;
+  padding: 3px 7px 4px;
+  border-radius: 99px;
+  background: #ffbf5e;
+  color: #1c1c1e;
+  font: 650 11.5px/1 var(--font-sans);
+  letter-spacing: 0;
+}
+.is-test .w-brand .w-logo::after {
+  margin-left: 0;
+}
+.is-test .hello-box,
+.is-test .hello-box h2 {
+  position: relative;
+}
+/* на комп’ютері назви на першому екрані не видно, тому там позначка стоїть біля значка (wide.css) */
+.is-test .hello-box::before {
+  display: none;
+}
+.is-test .hello-box h2::after {
+  position: absolute;
+  top: 9px;
+  left: 100%;
+}
 /* інструкція закрила весь екран: застосунок під нею не малюємо */
 .g-on body > :not(#guide):not(#toast) {
   visibility: hidden;

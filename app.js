@@ -1,8 +1,10 @@
 'use strict';
 /* Rozdily (мобільний; до 24.12.2026 — Chapters): повноцінний клієнт архіву + надійна черга відправки (Google Drive та Telegram). */
-const VERSION = '2.28.0';
+const VERSION = '2.29.0';
 const CFG = window.CHAPTERS_CONFIG || {};
 const GW = String(CFG.gateway || '').replace(/\/+$/, '');
+if (CFG.test) document.documentElement.classList.add('is-test');  // тестова версія (config.js): позначка біля логотипа
+const VER = `Rozdily · ${CFG.test ? 'тестова версія' : 'версія'} ${VERSION}`;
 const TG_MAX_FILE = 50 * 1024 * 1024;
 const TG_MAX_PHOTO = 10 * 1024 * 1024;
 const $ = s => document.querySelector(s);
@@ -24,7 +26,7 @@ const isAndroid = /Android/.test(navigator.userAgent);
 const standalone = window.navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
 
 /* ---------- Google Drive ---------- */
-const CLOUD = window.GoogleDriveProvider ? window.GoogleDriveProvider.create({ clientId: CFG.googleClientId || '', redirectUri: CFG.googleRedirectUri || '',
+const CLOUD = window.GoogleDriveProvider ? window.GoogleDriveProvider.create({ clientId: CFG.googleClientId || '', redirectUri: CFG.googleRedirectUri || '', rootName: CFG.rootName || '',
   // (2.18.0) архів без програми на ПК складає сам застосунок (keeper.js). strong — комп’ютер: з Drive можна брати й великі оригінали фото
   keeper: CFG.keeper === true, strong: () => !!window.matchMedia && matchMedia('(min-width: 901px) and (pointer: fine)').matches }) : null;
 const DRIVE_MAX_FILE = (CLOUD && CLOUD.MAX_FILE) || 200e6;
@@ -1326,7 +1328,7 @@ function drawPair() {
 function pmHint() { $('#pmhint').textContent = $('#pmode').value === 'original' ? 'Фото надходить файлом без втрати якості (до 50 МБ).' : 'Фото стискається до 2560 пікселів і займає менше місця.'; }
 $('#pmode').value = ls.get('lf_pmode', 'original'); pmHint();
 $('#pmode').onchange = e => { ls.set('lf_pmode', e.target.value); pmHint(); drawTray(); };
-$('#ver').textContent = 'Rozdily · версія ' + VERSION;
+$('#ver').textContent = VER;
 // дотик до номера версії показує, як минуло останнє відкриття: так видно, чи встигає телефон за анімацією (2.16.0)
 $('#ver').onclick = () => {
   const r = window.CSOpen && window.CSOpen.report(); if (!r || !r.how) return;
@@ -1362,7 +1364,7 @@ if ('serviceWorker' in navigator) {
   }).catch(() => {});
   navigator.serviceWorker.addEventListener('controllerchange', async () => {
     if (!mark || !window.caches || !(await caches.keys()).some(k => /^chapters-m-\d+$/.test(k) && +k.slice(11) > +mark)) return;
-    $('#ver').textContent = `Rozdily · версія ${VERSION}. ` + (wide() ? 'Новіша вже готова: онови сторінку.' : 'Новіша вже в телефоні: закрий застосунок повністю й відкрий знову.');
+    $('#ver').textContent = VER + '. ' + (wide() ? 'Новіша вже готова: онови сторінку.' : 'Новіша вже в телефоні: закрий застосунок повністю й відкрий знову.');
     // вкладку на комп’ютері не закривають днями. Оновлюємо сторінку самі, поки на неї ніхто не дивиться і на ній нічого не відкрито, не набрано й не грає
     const turn = () => { if (document.hidden && wide() && wide().rested()) location.reload(); }, soon = () => { if (document.hidden) setTimeout(turn, 30000); };
     soon(); document.addEventListener('visibilitychange', soon);
@@ -1425,7 +1427,7 @@ function drawTip(any) {
   box.hidden = !show;
   if (!show || box.firstChild) return;
   box.append(
-    el('img', { src: 'icons/icon-192.png?v=88', width: '46', height: '46', alt: '' }),
+    el('img', { src: 'icons/icon-192.png?v=89', width: '46', height: '46', alt: '' }),
     el('div', {}, el('b', { text: 'Rozdily завжди під рукою' }), el('p', { text: 'Додай значок на початковий екран, щоб відкривати одним дотиком.' }),
       el('button', { class: 'chip', type: 'button', text: 'Показати як', onclick: () => (installEvt ? install() : openGuide('icon')) })),
     el('button', { class: 'tip-x', type: 'button', 'aria-label': 'Закрити підказку', text: '✕', onclick: () => { ls.set('lf_tip_icon', 1); drawTip(tipFor); } }));
@@ -1433,9 +1435,21 @@ function drawTip(any) {
 $('#help-icon').hidden = !canIcon();
 $('#help-icon').onclick = () => openGuide('icon');
 $('#help-chapter').onclick = () => openGuide('chap');
+// Чим людина користується: цей рядок стоїть унизу листа, інакше помилку не відтворити (2.29.0)
+function device() {
+  const u = navigator.userAgent, v = (r, n) => { const m = r.exec(u); return m ? n + ' ' + m[1] : ''; };
+  const what = isIOS ? (/iPhone|iPod/.test(u) ? 'iPhone' : 'iPad') : isAndroid ? v(/Android (\d+)/, 'Android') || 'Android' : /Windows/.test(u) ? 'Windows' : /Mac/.test(u) ? 'Mac' : 'комп’ютер';
+  const br = v(/EdgA?\/(\d+)/, 'Edge') || v(/OPR\/(\d+)/, 'Opera') || v(/SamsungBrowser\/(\d+)/, 'Samsung') || v(/(?:CriOS|Chrome)\/(\d+)/, 'Chrome') || v(/(?:FxiOS|Firefox)\/(\d+)/, 'Firefox') || v(/Version\/(\d+)/, 'Safari');
+  return [what, br, standalone ? 'зі значка' : 'у браузері'].filter(Boolean).join(', ');
+}
 if (CFG.support) {  // куди пише людина: пошта (mailto:…) або Telegram
-  const w = $('#help-write'); w.href = CFG.support; w.hidden = false;
-  if (/^mailto:/.test(CFG.support)) w.removeAttribute('target');  // лист відкриває пошта телефона, нова порожня сторінка ні до чого
+  const w = $('#help-write'), to = (/^mailto:([^?]+)$/.exec(CFG.support) || [])[1]; w.href = CFG.support; w.hidden = false;
+  if (to) {
+    w.removeAttribute('target');  // лист відкриває пошта телефона, нова порожня сторінка ні до чого
+    w.href = `mailto:${to}?subject=${encodeURIComponent('Rozdily ' + VERSION)}&body=${encodeURIComponent(`\r\n\r\n\r\n—\r\nНе стирай цей рядок, за ним ми швидше знайдемо причину:\r\n${VER}, ${device()}`)}`;
+    // пошти на пристрої може й не бути, і тоді після дотику не сталося б нічого: адресу показуємо окремо
+    w.addEventListener('click', () => toast(to, { text: 'Скопіювати', run: async () => { try { await navigator.clipboard.writeText(to); toast('Адресу скопійовано'); } catch (e) { toast(to); } } }));
+  }
 }
 
 /* ---------- Google Drive і головні екрани ---------- */

@@ -1,7 +1,7 @@
 // Rozdily: застосунок відкривається з пам’яті телефона, не чекаючи інтернету (2.16.0).
 // Файли однієї версії лежать в одній коробці V, тому старі з новими не змішуються.
 // Нова версія тихо завантажується, поки застосунок відкритий, і з’являється після наступного відкриття.
-const V = 'chapters-m-88', Q = '?v=' + V.slice(11);
+const V = 'chapters-m-89', Q = '?v=' + V.slice(11);
 
 // без цих файлів застосунок не працює: або складаємо всі разом, або лишаємося на попередній версії
 const SHELL = [
@@ -43,7 +43,9 @@ async function fill() {
   const got = await Promise.all(SHELL.map(async (f) => {
     const r = await net(f);
     if (!r.ok) throw new Error(f + ' ' + r.status);
-    return [f, r];
+    // тестова версія на Cloudflare: звідти chapter-view.html приходить після переадресації, а таку відповідь браузер у вікні не відкриє.
+    // Кладемо ту саму сторінку як звичайну (2.29.0)
+    return [f, r.redirected ? new Response(await r.blob(), { headers: { 'content-type': r.headers.get('content-type') || 'text/html' } }) : r];
   }));
   // сайт ще роздає сторінку іншої версії: нічого не складаємо, спробуємо наступного разу
   if (!(await got[0][1].clone().text()).includes('app.js' + Q)) throw new Error('інша версія');

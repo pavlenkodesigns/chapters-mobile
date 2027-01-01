@@ -300,7 +300,7 @@ function page() {
     if (/[#&](access_token|error)=/.test(location.hash)) return true;
     try {
       const n = performance.getEntriesByType('navigation')[0], type = n ? n.type : '', left = +sessionStorage.getItem('cs_left') || 0, from = doc.referrer ? new URL(doc.referrer) : null;
-      return type !== 'reload' && ((type === 'back_forward' && Date.now() - left < 6e5) || (!!from && from.origin === location.origin && /\/privacy\.html$/.test(from.pathname)));
+      return type !== 'reload' && ((type === 'back_forward' && Date.now() - left < 6e5) || (!!from && from.origin === location.origin && /\/privacy(\.html)?$/.test(from.pathname)));
     } catch (e) { return false; }
   };
   addEventListener('pagehide', () => { try { sessionStorage.setItem('cs_left', Date.now()); } catch (e) {} });

@@ -56,7 +56,7 @@ let root, veil, box, tabsBox, pagesBox, tabs, pages, thumb, ready = null, drawn 
 // оболонка й вигляд: один раз. Поки вигляд не завантажився, нічого не показуємо
 const build = () => ready || (ready = new Promise((ok, no) => {
   root = host.shadowRoot || host.attachShadow({ mode: 'open' });
-  root.innerHTML = `<link rel="stylesheet" href="guide.css?v=88"><div class="veil"></div><div class="g" tabindex="-1" role="dialog" aria-modal="true" aria-label="Як це працює"><div class="g-top"><button type="button" class="g-logo" aria-label="Закрити інструкцію"><span>Rozdily</span></button><span class="g-sub">як це працює</span><button type="button" class="g-x" aria-label="Закрити">${ic('x', 2)}</button></div><div class="g-tabs" role="tablist" aria-label="Сторінки інструкції"></div><div class="g-pages"></div></div>`;
+  root.innerHTML = `<link rel="stylesheet" href="guide.css?v=89"><div class="veil"></div><div class="g" tabindex="-1" role="dialog" aria-modal="true" aria-label="Як це працює"><div class="g-top"><button type="button" class="g-logo" aria-label="Закрити інструкцію"><span>Rozdily</span></button><span class="g-sub">як це працює</span><button type="button" class="g-x" aria-label="Закрити">${ic('x', 2)}</button></div><div class="g-tabs" role="tablist" aria-label="Сторінки інструкції"></div><div class="g-pages"></div></div>`;
   const q = s => root.querySelector(s), css = q('link'); veil = q('.veil'); box = q('.g'); tabsBox = q('.g-tabs'); pagesBox = q('.g-pages'); drawn = ''; css.onload = ok; css.onerror = no;
   box.addEventListener('click', click); veil.addEventListener('click', () => shut());
   pagesBox.addEventListener('scroll', () => { slide(); clearTimeout(settle); settle = setTimeout(arrive, 110); }, { passive: true });

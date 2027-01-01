@@ -542,7 +542,10 @@ function create(k) {
     let mine = has('keeper.json');
     if (!mine.length) {
       if (['calendar.json', 'days', 'search'].some(n => has(n).length)) return '';
-      if (k.elsewhere && (await files("(name='manifest.json' or name='calendar.json')")).length) return '';
+      if (k.elsewhere) {  // архів тестової версії (config.js, 2.29.0) чужим не вважаємо: основна версія складає поруч свій
+        const far = await files("(name='manifest.json' or name='calendar.json')"), test = far.length ? await files("name='Rozdily тест'") : [];
+        if (far.some(f => !test.some(t => (f.parents || []).includes(t.id)))) return '';
+      }
       const body = JSON.stringify({ v: VERSION, app: 'rozdily', by: 'web', since: iso(clock()) }); alive();
       await k.send(async () => ({ method: 'POST', url: UP, meta: { name: 'keeper.json', parents: [r] } }), new Blob([body], { type: JSON_T }), JSON_T);
       mine = await files(`'${r}' in parents and name='keeper.json'`); if (!mine.length) return '';
